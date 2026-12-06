@@ -1,0 +1,90 @@
+#!/bin/sh
+# Desk test harness for the Carlinkit dongle. Everything here lives in RAM; a power cycle undoes it.
+#   desk.sh record [seconds]          stand-in head unit records what the hub sends (default 300 s)
+#   desk.sh inject [seconds] [file]   same, but the phone's video is replaced by an H.264 file
+#   desk.sh car [seconds] [file] [show]  in the car (stick in before power-up): test clip on the real screen for [show] s
+#   desk.sh tidy                      remove duplicate CarPlay launcher loops
+#   desk.sh stop                      stop the test and give the socket back to the real fakeiOSDevice
+#   desk.sh status
+T=/tmp
+case "$1" in
+record|inject)
+  SECS=${2:-300}; VID=${3:-$T/test.h264}
+  $0 stop quiet
+  rm -f /tmp/update_status /tmp/update_progress $T/hu_video.h264
+  FP=`pidof fakeiOSDevice`
+  if [ -n "$FP" ]; then PP=`awk '{print $4}' /proc/$FP/stat`; kill -STOP $PP; echo $PP > $T/desk.stopped; kill $FP; sleep 0.4; fi
+  wc -l < /tmp/ttyLog > $T/desk.l0
+  if [ "$1" = inject ]; then
+    (nohup $T/hu -F -F -p /var/run/phonemirror.real -t $SECS > $T/hu.log 2>&1 &)
+    sleep 0.5
+    (nohup $T/mitm -v $VID -a 60 -t $SECS > $T/mitm.log 2>&1 &)
+  else
+    (nohup $T/hu -F -F -t $SECS > $T/hu.log 2>&1 &)
+  fi
+  # stop the recording before the RAM disk fills
+  (nohup sh -c 'while pidof hu >/dev/null; do s=`ls -l /tmp/hu_video.h264 2>/dev/null | awk "{print \\$5}"`; [ "${s:-0}" -gt 30000000 ] && killall hu mitm; sleep 2; done' >/dev/null 2>&1 &)
+  # the hub normally keeps exactly one CarPlay launcher alive; only start one if there is none
+  ps | grep -q "[p]hone_link_deamon.sh CarPlay" || (nohup /script/phone_link_deamon.sh CarPlay start > /dev/console 2>&1 &)
+  sleep 5; $0 tidy; $0 status ;;
+car)
+  # In the car, WITHOUT restarting anything: the stick must be in the dongle when it powers up.
+  # This waits for the car-facing program to create its socket, slips the pass-through in front of it
+  # before the hub connects, shows the test clip for a while once CarPlay is on screen, then hands the
+  # picture back to the phone. (Restarting the car-facing program while a car is attached reboots the dongle.)
+  SECS=${2:-3600}; VID=${3:-$T/test.h264}; SHOW=${4:-20}
+  L=$T/car.log; [ -d /mnt/UPAN/logs ] && { n=1; while [ -e /mnt/UPAN/logs/car$n.log ]; do n=$((n+1)); done; L=/mnt/UPAN/logs/car$n.log; }
+  echo $L > $T/car.logpath
+  S=/var/run/phonemirror
+  {
+  echo "== car mode start `date` uptime=`cut -d' ' -f1 /proc/uptime` secs=$SECS show=$SHOW"
+  ino0=`ls -i $S 2>/dev/null | awk '{print $1}'`
+  if [ -n "$ino0" ] && [ -z "$FORCE" ]; then
+    echo "the socket already exists, so the hub is already connected - not touching anything."
+    echo "For the car test, plug the stick in BEFORE powering the dongle."
+    sync; exit 1
+  fi
+  i=0
+  while [ $i -lt 9000 ]; do
+    ino=`ls -i $S 2>/dev/null | awk '{print $1}'`
+    [ -n "$ino" ] && [ "$ino" != "$ino0" ] && break
+    usleep 10000; i=$((i+1))
+  done
+  if [ $i -ge 9000 ]; then echo "no new socket within 90 s - giving up, nothing changed"; sync; exit 1; fi
+  mv $S $S.real
+  (nohup $T/mitm -R -l $S -u $S.real -v $VID -a 150 -d $SHOW -t $SECS >> $L 2>&1 &)
+  echo "socket appeared after $i polls (uptime `cut -d' ' -f1 /proc/uptime`); pass-through started"
+  sleep 6
+  grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
+  } >> $L 2>&1
+  sync
+  # keep the stick copy of the log current, and save the dongle's own log next to it
+  (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; sync; k=\$((k+1)); [ \$k = 15 ] && tail -n 6000 /tmp/ttyLog > $L.ttylog; done; tail -n 9000 /tmp/ttyLog > $L.ttylog; sync" >/dev/null 2>&1 &)
+  tail -n 4 $L ;;
+tidy)
+  # The hub can leave old CarPlay launcher loops running after the head-unit side reconnects; several
+  # at once fight over the phone. Keep the newest, stop the rest together with the helper each started.
+  keep=`ps | grep '[p]hone_link_deamon.sh CarPlay' | awk '{print $1}' | sort -n | tail -n 1`
+  n=0
+  for l in `ps | grep '[p]hone_link_deamon.sh CarPlay' | awk '{print $1}'`; do
+    [ "$l" = "$keep" ] && continue
+    kill $l 2>/dev/null; n=$((n+1))
+  done
+  # if anything was removed (or helpers have piled up), restart the helpers; the surviving loop brings one back
+  if [ $n -gt 0 ] || [ `pidof ARMiPhoneIAP2 | wc -w` -gt 1 ]; then killall ARMiPhoneIAP2 AppleCarPlay 2>/dev/null; sleep 2; fi
+  echo "CarPlay launchers now: `ps | grep -c '[p]hone_link_deamon.sh CarPlay'`  helpers: `pidof ARMiPhoneIAP2 | wc -w`" ;;
+stop)
+  killall hu mitm 2>/dev/null; sleep 1.5
+  [ -S /var/run/phonemirror.real ] && [ ! -S /var/run/phonemirror ] && mv /var/run/phonemirror.real /var/run/phonemirror
+  for p in `pidof ARMadb-driver`; do grep -q "State:.*T" /proc/$p/status 2>/dev/null && kill -CONT $p; done
+  rm -f $T/desk.stopped /tmp/update_status
+  [ "$2" = quiet ] || { sleep 8; $0 tidy; $0 status; } ;;
+status)
+  echo "stand-in: `pidof hu || echo no`   pass-through: `pidof mitm || echo no`   fakeiOSDevice: `pidof fakeiOSDevice || echo no`"
+  echo "CarPlay launchers: `ps | grep -c '[p]hone_link_deamon.sh CarPlay'`   AppleCarPlay: `pidof AppleCarPlay || echo no`"
+  ls -l $T/hu_video.h264 2>/dev/null | awk '{print "recording:", $5, "bytes"}'
+  grep -v 'data\[' $T/hu.log 2>/dev/null | grep -i 'session\|owner\|changeModes\|VideoFrame #[1-3] \|done' | tail -n 6 | cut -c1-110
+  [ -f $T/mitm.log ] && tail -n 3 $T/mitm.log | cut -c1-110
+  [ -f $T/car.logpath ] && tail -n 8 `cat $T/car.logpath` | cut -c1-120 ;;
+*) sed -n '2,9p' $0 ;;
+esac

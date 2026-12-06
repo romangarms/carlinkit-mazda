@@ -1,0 +1,127 @@
+#!/bin/sh
+# Stick-activated SSH + log capture. Everything lives in RAM or on the USB stick.
+# Exits non-zero so the updater aborts before copying anything to flash.
+U=/mnt/UPAN
+L=$U/ssh.txt
+echo 1 > /sys/class/gpio/gpio2/value 2>/dev/null   # red LED off = working
+
+# ---- A. Copy the test tools into RAM first (the car test below is time-critical at power-up) ----
+for f in hu mitm desk.sh test.h264; do
+  [ -f $U/tools/$f ] && cp $U/tools/$f /tmp/$f && chmod 755 /tmp/$f
+done
+
+# ---- B. Car test: if the stick carries car_test.txt, run the in-car video test by itself ----
+# Only useful when the stick is already in the dongle at power-up. It never restarts anything.
+# A counter on the stick stops it after three unfinished runs in a row (no boot loops).
+if [ -f $U/car_test.txt ] && [ -x /tmp/desk.sh ]; then
+  c=`cat $U/car_attempts 2>/dev/null`; [ -n "$c" ] || c=0
+  if [ $c -ge 3 ]; then
+    echo "`date`: three car tests in a row did not finish - skipped. Delete car_attempts to re-arm." >> $U/car_skipped.txt
+  else
+    echo $((c+1)) > $U/car_attempts; sync
+    (/tmp/desk.sh car > /dev/null 2>&1; sleep 45; echo 0 > $U/car_attempts; sync) > /dev/null 2>&1 &
+  fi
+fi
+
+# ---- C. Keep CarPlay alive ----
+# The aborted "update" leaves a marker in RAM. While it exists the dongle's phone-link
+# launcher quits (at power-up it quits about a second after starting) and nothing starts
+# it again, so the phone never links. Clear the marker once the updater has given up,
+# and start the launcher again if it has quit.
+(
+  export PATH=/tmp/bin:$PATH LD_LIBRARY_PATH=/tmp/lib:/lib:/usr/lib
+  i=0
+  while [ $i -lt 90 ]; do
+    sleep 1; i=$((i+1))
+    [ "`cat /tmp/update_status 2>/dev/null`" = 3 ] && rm -f /tmp/update_status /tmp/update_progress
+    if [ ! -e /tmp/update_status ] && [ -e /tmp/.CarPlay_daemon_started ] && ! ps | grep -q "[p]hone_link_deamon.sh CarPlay"; then
+      rm -f /tmp/.CarPlay_daemon_started
+      /script/phone_link_deamon.sh CarPlay start > /dev/console 2>&1 &
+      echo "`cut -d' ' -f1 /proc/uptime`: phone-link launcher restarted" >> $U/linkfix.txt
+    fi
+  done
+) > /dev/null 2>&1 &
+
+# Everything below is slow, so it runs in the background and the updater is released at once.
+(
+# ---- 1. SSH server (key-only, no passwords) ----
+{
+  echo "== start"; id
+  mkdir -p /tmp/bin /tmp/root/.ssh
+  cp $U/ssh/dropbear /tmp/bin/dropbear && chmod 755 /tmp/bin/dropbear
+  # strip Windows line endings / BOMs / UTF-16 padding from the key file
+  tr -d '\r\000\357\273\277\376\377' < $U/authorized_keys > /tmp/root/.ssh/authorized_keys
+  chown -R 0:0 /tmp/root
+  chmod 700 /tmp/root /tmp/root/.ssh; chmod 600 /tmp/root/.ssh/authorized_keys
+  echo "keys: `grep -c '^ssh-\|^ecdsa-' /tmp/root/.ssh/authorized_keys` (`awk '{print $1}' /tmp/root/.ssh/authorized_keys | tr '\n' ' '`)"
+  # point root's home at RAM without touching /etc on flash
+  if ! grep -q ':/tmp/root:' /etc/passwd; then
+    sed 's#:/root:#:/tmp/root:#' /etc/passwd > /tmp/passwd.ssh && mount -o bind /tmp/passwd.ssh /etc/passwd
+    echo "passwd bind rc=$?"
+  fi
+  mount | grep -q devpts || { mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; }
+  if ! netstat -lnt | grep -q ':22 '; then
+    /tmp/bin/dropbear -s -p 22 -r /etc/dropbear/dropbear_rsa_host_key -P /tmp/dropbear.pid
+    echo "dropbear rc=$?"
+    sleep 2
+  fi
+  if netstat -lnt | grep -q ':22 '; then
+    echo "RESULT: ssh listening on port 22"
+  else
+    echo "RESULT: ssh FAILED, starting telnet on port 23 as fallback"
+    netstat -lnt | grep -q ':23 ' || telnetd -l /bin/sh -p 23
+  fi
+  netstat -lnt
+} > $L 2>&1
+sync
+
+# ---- 2. Log capture: snapshot now, then keep following while the stick stays in ----
+n=1; while [ -e $U/logs/$n ]; do n=$((n+1)); done
+D=$U/logs/$n
+mkdir -p $D
+{
+  cat /etc/software_version; echo; uptime; date
+  dmesg > $D/dmesg.txt
+  cp /tmp/ttyLog $D/ttyLog_at_insert.txt
+  cp -r /tmp/RiddleBoxData $D/ 2>&1
+  cp /tmp/.riddle.conf $D/riddle.conf 2>&1
+  for f in screen_resolution screen_size screen_fps screen_dpi primary_input input_features iphone_work_mode wifi_status wifi_connection_list; do
+    echo "$f: `cat /tmp/$f 2>/dev/null`"
+  done
+  ps; lsmod; ls -la /tmp /tmp/bin /tmp/lib /var/run
+} > $D/info.txt 2>&1
+sync
+(
+  tail -n 0 -f /tmp/ttyLog >> $D/ttyLog_live.txt 2>/dev/null &
+  T=$!
+  while [ -d $D ] && mount | grep -q " $U "; do sleep 5; sync; done
+  kill $T 2>/dev/null
+) > /dev/null 2>&1 &
+
+# ---- 3. Unpack the protected programs (needs this dongle's own hardware key) ----
+# Works on copies in RAM; results go to the stick. Runs once: skipped if already done.
+if [ -e $U/tools/upx ] && [ ! -e $U/unpacked/DONE ]; then
+  mkdir -p /tmp/unp $U/unpacked
+  cp $U/tools/upx /tmp/unp/upx && chmod 755 /tmp/unp/upx
+  {
+    ls -l /dev/hwaes
+    for f in /usr/sbin/* /etc/boa/cgi-bin/*; do
+      [ -f $f ] && [ ! -L $f ] || continue
+      b=`basename $f`
+      cp $f /tmp/unp/$b
+      if /tmp/unp/upx -d /tmp/unp/$b > /tmp/unp/out.txt 2>&1; then
+        cp /tmp/unp/$b $U/unpacked/$b && echo "OK   $b `wc -c < $f` -> `wc -c < /tmp/unp/$b`"
+      else
+        echo "skip $b: `tail -n 1 /tmp/unp/out.txt`"
+      fi
+      rm -f /tmp/unp/$b
+    done
+  } > $U/unpacked/unpack.txt 2>&1
+  rm -rf /tmp/unp
+  echo done > $U/unpacked/DONE
+  sync
+fi
+
+echo 0 > /sys/class/gpio/gpio2/value 2>/dev/null   # red LED back on = finished
+) > /dev/null 2>&1 &
+exit 1

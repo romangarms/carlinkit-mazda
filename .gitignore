@@ -1,0 +1,15 @@
+build/
+# never commit these: the flash backup holds this unit's activation data, the unpacked programs
+# and decompilations are the vendor's, and the logs/captures hold phone names and addresses
+probe/
+unpacked/
+rootfs/
+logs/
+captures/
+*.bin
+*_capture.h264
+*_capture.mp4
+authorized_keys
+ghidra_out/
+__pycache__/
+.DS_Store

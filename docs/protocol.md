@@ -1,0 +1,75 @@
+# Hub <-> head-unit protocol
+
+Spoken over the Unix stream socket `/var/run/phonemirror` between the hub (`ARMadb-driver`,
+client) and `fakeiOSDevice` (server). It is the same framing the wired Carlinkit "Autobox" dongles
+use over USB, as documented by pycarplay and node-CarPlay.
+
+## Framing
+
+16-byte little-endian header, then the payload:
+
+| Offset | Field |
+|---|---|
+| 0 | magic `0x55AA55AA` (`0x55BB55BB` also seen) |
+| 4 | payload length |
+| 8 | type |
+| 12 | `~type` |
+
+## Message types
+
+| Type | Name | Direction | Payload |
+|---|---|---|---|
+| 0x01 | Open | HU -> hub | `{width, height, fps, format=5, packetMax=49152, iBoxVersion=2, phoneWorkMode=2}` (7 x uint32) |
+| 0x02 | PlugIn | hub -> HU | `{3, 1}`: phone session started |
+| 0x03 | Phase | hub -> HU | uint32 phase |
+| 0x04 | PlugOut | hub -> HU | phone session ended |
+| 0x05 | Command / touch | HU -> hub | |
+| 0x06 | VideoFrame | hub -> HU | `{width, height, flags, length, 1}` then Annex-B H.264, inline |
+| 0x07 | AudioFrame | both | |
+| 0x08 | CarPlayControl | both | one uint32, see below |
+| 0x10 | Mode state | hub -> HU | 24 bytes `{screen, mainAudio, ?, ?, -1, turns}`; 1 = phone owns it, 2 = car owns it |
+| 0x10 | AirPlayModeChanges | HU -> hub | 44 bytes, see below |
+| 0x19 | JSON info | both | |
+| 0x28 | iAP2 plist | | |
+| 0x99 | SendFile | HU -> hub | |
+| 0xAA | Heartbeat | HU -> hub | none; every 2 s |
+| 0xCC | Version | hub -> HU | |
+| 0xF1 | Link-type hello | hub -> HU | the hub announces itself as link type 31 |
+
+### CarPlayControl values (type 0x08)
+
+| Value | Meaning |
+|---|---|
+| 12 | request a key frame from the phone |
+| 16 / 17 | night mode on / off |
+| 28 / 29 | borrow / unborrow the screen |
+| 500 | requestUI only (does **not** hand over the screen) |
+| 1000-1012 | status codes, e.g. 1001 SupportAutoConnect, 1007 BluetoothConnected, 1009 WifiConnected, 1010 WifiNotConnected |
+
+### AirPlayModeChanges (type 0x10, HU -> hub, 44 bytes)
+
+Eleven uint32:
+
+    screen    { type, priority, takeConstraint, borrowConstraint }
+    mainAudio { type, priority, takeConstraint, borrowConstraint }
+    speech, phone, turns
+
+`type`: 1 take, 2 untake, 3 borrow, 4 unborrow. Constraint 1000 = never, 500 = user-initiated.
+
+## Getting video without a car
+
+With no real head unit, each phone session starts with the screen and audio "borrowed" by the
+accessory, and the phone sends no video. Sending **one** unborrow per phone session,
+
+    { 4, 500, 0, 0,   4, 500, 0, 0,   0, 0, 0 }
+
+makes the phone take the screen within two to three seconds. Sending it repeatedly, or alternating
+it with untake, hands the screen back ("CarPlay Video Pause"). `hu -F` does this.
+
+## The phone's video
+
+H.264 High profile, level 3.1, 1280x480, CABAC. A key frame arrives as SPS + PPS + IDR; the rest
+are P slices with variable timing (the phone only sends frames when the picture changes).
+
+Not decoded yet: the protocol between the link programs and the hub on `/var/run/adb-driver`
+(different command IDs, e.g. 0x64 / 0x65). Running without a phone would need it.

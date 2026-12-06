@@ -1,0 +1,2 @@
+While this file is on the stick, the in-car video test arms itself whenever the dongle powers up
+with the stick already plugged in. Delete or rename this file to turn that off.

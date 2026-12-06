@@ -1,0 +1,37 @@
+# What was tried, in order
+
+Kept because the dead ends save time.
+
+1. **`U2W.sh` on the stick**: never ran. That hook exists only in ludwig-v's custom firmware.
+2. **`U2W_Update.img`**: ignored. This unit wants `U2W_AUTOKIT_Update.img`.
+3. **Image with only `tmp/once.sh`, exiting 1**: works. Root code execution, nothing installed.
+   Used first to dump the flash to the stick, then for telnet, then SSH (dropbear from the stick,
+   root's home redirected to RAM with a bind-mounted copy of `/etc/passwd`).
+4. **CarPlay would not connect after using the stick**: the aborted update leaves
+   `/tmp/update_status`. Fixed by deleting it shortly afterwards.
+5. **Stand-in head unit got no video**: tried CarPlayControl 500 (only requestUI) and a 24-byte
+   type-0x10 message (ignored). Ghidra on `fakeiOSDevice` / `AppleCarPlay` gave the 44-byte
+   AirPlayModeChanges message. Alternating unborrow and untake undid it; one unborrow per session
+   is right.
+6. **Duplicate launchers**: every head-unit reconnect makes the hub start another launcher loop.
+   `desk.sh tidy`.
+7. **Injection at the desk**: worked first time once the above was sorted.
+8. **Car attempt 1 (2026-12-04)**: reboot loop every ~25 s. `desk.sh car` restarted
+   `fakeiOSDevice`, which reboots the dongle when a car is attached, and the stick re-ran it on
+   every boot. Replaced by the power-up watcher that restarts nothing, plus a retry limit.
+9. **Car attempt 2 (2026-12-04)**: pass-through got in cleanly, but the phone would not link.
+   With the stick in at power-up the launcher starts during the fake update, quits, and is never
+   restarted (item 4 was not enough: at the desk the stand-in's reconnects had been restarting it).
+   `once.sh` now returns immediately and restarts the launcher.
+10. **Car attempt 3 (2026-12-06)**: everything ran; the Mazda showed our frames as a garbled band.
+    Parameter-set mismatch, see `video-injection.md`. Clip and injector fixed, untested in the car.
+
+## Open questions
+
+- Does the Mazda's decoder show the re-headed clip correctly?
+- Is the dongle reboot on `fakeiOSDevice` death its own doing or the car cutting USB power?
+- Can injection start without a phone session at all? Needs the link-program side of the hub
+  protocol (`/var/run/adb-driver`).
+- Audio: untouched so far. During injection the phone's audio keeps playing.
+- [CatPlay](https://github.com/catplay-labs/catplay) is an open Rust CarPlay firmware; its
+  i.MX6ULL port was "in queue" with no build when last checked. Possible fallback.

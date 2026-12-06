@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.h264 binary
+*.img binary
+prebuilt/hu binary
+prebuilt/mitm binary
