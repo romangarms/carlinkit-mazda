@@ -16,11 +16,12 @@ capture and the test tools, all in RAM. Pull the stick and power-cycle, and the 
 | Dongle's internal hub-to-head-unit protocol decoded | Done, see `docs/protocol.md` |
 | Desk "head unit" that carries a real CarPlay session and records its video | Working (`hu`) |
 | Replace the phone's video with our own, at the desk | Working (`mitm`) |
-| Our frames reach the Mazda's screen | Yes, but garbled on the first try (2026-12-06) |
-| Our frames decode correctly on the Mazda | Fix built and verified offline, **not yet tried in the car** |
+| Our video on the Mazda's screen, decoded correctly | Working (2026-12-06) |
+| Tactrix OpenPort 2.0 on a USB hub, driven from the dongle | Adapter answers at the desk; **not yet tried in the car** |
+| On-dongle H.264 encoding speed | Measured: about 13-16 frames/s for a gauge screen |
 | Live content (AirPlay mirroring, own UI), running without a phone | Not started |
 
-The garbled picture and its fix are explained in `docs/video-injection.md`.
+What comes next is in [`GOALS.md`](GOALS.md). The first car attempt showed a garbled picture; that and its fix are explained in `docs/video-injection.md`.
 
 ## The device
 

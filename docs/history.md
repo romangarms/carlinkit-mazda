@@ -26,9 +26,17 @@ Kept because the dead ends save time.
 10. **Car attempt 3 (2026-12-06)**: everything ran; the Mazda showed our frames as a garbled band.
     Parameter-set mismatch, see `video-injection.md`. Clip and injector fixed, untested in the car.
 
+11. **Car attempt 4 (2026-12-06)**: worked. The re-headed clip showed correctly for 20 s and CarPlay came back.
+12. **Encoder benchmark (desk)**: x264 `ultrafast` at 1280x480 on the dongle: 16 frames/s for a gauge screen with
+    no phone video, 13 with heavy phone video, 4 for full-screen motion. A still picture costs 54 ms, so the cost is
+    per frame, not per change. Drawing is 1 ms.
+13. **Pause test (desk)**: sending a screen "borrow" did not stop the phone's video in the test (which also asked
+    for key frames twice a second, so it is not conclusive). Since video only costs ~3 frames/s, not pursued.
+14. **Hub + Tactrix (desk)**: a USB 2 hub works. The OpenPort 2.0 (0403:cc4d) is a CDC-ACM device with no driver
+    on this kernel; `tools/optest.c` drives it through usbfs. Version, pin voltage, CAN open and filter all answered.
+
 ## Open questions
 
-- Does the Mazda's decoder show the re-headed clip correctly?
 - Is the dongle reboot on `fakeiOSDevice` death its own doing or the car cutting USB power?
 - Can injection start without a phone session at all? Needs the link-program side of the hub
   protocol (`/var/run/adb-driver`).
