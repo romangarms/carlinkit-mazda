@@ -14,17 +14,28 @@ Where this is going, roughly in order. Results and dead ends live in `docs/histo
 
 ## Next: first car trip
 
-- [ ] OBD from the dongle in the car: does the engine computer answer, and how many manifold-pressure readings per second?
-- [ ] Capture the commander knob, Back/Home and steering-wheel buttons as they pass through the injector
-- [ ] Capture full GPS / heading / vehicle-speed messages from the car
-- [ ] Check the hub + stick + Tactrix run happily off the car's USB port
+- [x] OBD from the dongle in the car: about 10 readings a second alongside a 10 frames/s picture; wide pressure (PID 87) available
+- [x] Capture the commander knob, Back/Home and steering-wheel buttons as they pass through the injector (codes in `docs/protocol.md`)
+- [x] Capture full GPS / heading / vehicle-speed messages from the car
+- [x] Check the hub + stick + Tactrix run happily off the car's USB port
+
+## Bug to fix: navigation quits
+
+Starting navigation in any app (Apple Maps, Google Maps, Waze) ends by itself about two seconds later
+on this dongle, only when the car is stopped. A different dongle in the same car showed a reroute at that
+moment instead. Fixing it would make this dongle usable full time.
+
+- [ ] Capture a navigation start with the logging on when it happens (mode changes, location messages, both directions)
+- [ ] Find which side ends it: the car, the dongle or the phone
+- [ ] Fix it in the pass-through if the cause is a message we can alter or drop
 
 ## Then: a live boost gauge
 
-- [ ] Live picture: draw into a buffer, encode on the dongle, rewrite slice headers for the phone's SPS/PPS on the fly (today `clip/h264_retarget.py` does this offline)
-- [ ] Feed the injector from a live source instead of a file
-- [ ] Toggle between CarPlay and our screen from the commander (pick a gesture, swallow it so the phone never sees it)
-- [ ] Boost gauge: manifold pressure minus barometric, as fast as the bus allows (the ScanGauge it replaces updates slowly)
+- [x] Live picture: drawn and encoded on the dongle, slice headers laid out for the phone's SPS (patched x264)
+- [x] Feed the injector from a live source instead of a file (`mitm -L`)
+- [x] Toggle between CarPlay and our screen: hold the hang-up button 0.7 s, or press it twice
+- [x] Boost gauge working in the car (2026-12-07), `docs/gauge.md`
+- [ ] Verify the oil, transmission and IAT2 readings (Mazda-specific requests, see the survey block in the gauge log)
 - [ ] More gauges: whatever the engine computer offers, plus Mazda-specific values via [havne](https://github.com/erickramer42/havne) signal definitions
 - [ ] Use the car's own GPS, heading and speed on our screens
 

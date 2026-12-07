@@ -6,7 +6,7 @@ L=$U/ssh.txt
 echo 1 > /sys/class/gpio/gpio2/value 2>/dev/null   # red LED off = working
 
 # ---- A. Copy the test tools into RAM first (the car test below is time-critical at power-up) ----
-for f in hu mitm desk.sh test.h264 encbench; do
+for f in hu mitm desk.sh test.h264 encbench gauge; do
   [ -f $U/tools/$f ] && cp $U/tools/$f /tmp/$f && chmod 755 /tmp/$f
 done
 
@@ -36,11 +36,13 @@ if [ -f $U/bench.txt ] && [ -f $U/tools/encbench ]; then
 fi
 
 # ---- B3. OBD test: if the stick carries obd_test.txt, talk to a Tactrix OpenPort 2.0 on the same hub ----
-# Starts 40 s after the stick is read and appends to obd_result.txt. Read-only OBD-II requests.
-if [ -f $U/obd_test.txt ] && [ -f $U/tools/optest ]; then
+# Starts 40 s after the stick is read, keeps asking for up to 10 minutes until the engine computer
+# answers, then polls for 30 s. Appends to obd_result.txt. Read-only OBD-II requests.
+# Skipped while the live gauge is in use (it owns the adapter); gauge_off.txt on the stick turns the gauge off.
+if [ -f $U/obd_test.txt ] && [ -f $U/tools/optest ] && { [ ! -f $U/tools/gauge ] || [ -f $U/gauge_off.txt ]; }; then
   cp $U/tools/optest /tmp/optest && chmod 755 /tmp/optest
   (sleep 40; echo "== `date` uptime `cut -d' ' -f1 /proc/uptime`" >> $U/obd_result.txt
-   /tmp/optest -t 15 >> $U/obd_result.txt 2>&1; sync) > /dev/null 2>&1 &
+   /tmp/optest -t 30 >> $U/obd_result.txt 2>&1; sync) > /dev/null 2>&1 &
 fi
 
 # ---- C. Keep CarPlay alive ----

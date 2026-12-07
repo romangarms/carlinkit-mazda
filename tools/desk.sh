@@ -33,7 +33,9 @@ car)
   # This waits for the car-facing program to create its socket, slips the pass-through in front of it
   # before the hub connects, shows the test clip for a while once CarPlay is on screen, then hands the
   # picture back to the phone. (Restarting the car-facing program while a car is attached reboots the dongle.)
-  SECS=${2:-3600}; VID=${3:-$T/test.h264}; SHOW=${4:-20}
+  SECS=${2:-3600}; VID=${3:-$T/test.h264}; SHOW=${4:-0}
+  # SHOW = seconds of automatic demo once CarPlay is up; 0 = none, the hang-up button toggles instead
+  AFTER=150; [ "$SHOW" = 0 ] && { AFTER=999999999; SHOW=1; }
   L=$T/car.log; [ -d /mnt/UPAN/logs ] && { n=1; while [ -e /mnt/UPAN/logs/car$n.log ]; do n=$((n+1)); done; L=/mnt/UPAN/logs/car$n.log; }
   echo $L > $T/car.logpath
   S=/var/run/phonemirror
@@ -53,7 +55,13 @@ car)
   done
   if [ $i -ge 9000 ]; then echo "no new socket within 90 s - giving up, nothing changed"; sync; exit 1; fi
   mv $S $S.real
-  (nohup $T/mitm -R -l $S -u $S.real -v $VID -a 150 -d $SHOW -t $SECS >> $L 2>&1 &)
+  (nohup $T/mitm -T -L $T/gauge.sock -R -l $S -u $S.real -v $VID -a $AFTER -d $SHOW -t $SECS >> $L 2>&1 &)
+  # live gauge screen (tools/gauge.c): shown by the toggle in place of the clip. gauge_off.txt on the stick disables it.
+  if [ -x $T/gauge ] && [ ! -f /mnt/UPAN/gauge_off.txt ]; then
+    GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log
+    NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
+    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} >> $GL 2>&1 &)
+  fi
   echo "socket appeared after $i polls (uptime `cut -d' ' -f1 /proc/uptime`); pass-through started"
   sleep 6
   grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
@@ -99,7 +107,7 @@ tidy)
   if [ $n -gt 0 ] || [ `pidof ARMiPhoneIAP2 | wc -w` -gt 1 ]; then killall ARMiPhoneIAP2 AppleCarPlay 2>/dev/null; sleep 2; fi
   echo "CarPlay launchers now: `ps | grep -c '[p]hone_link_deamon.sh CarPlay'`  helpers: `pidof ARMiPhoneIAP2 | wc -w`" ;;
 stop)
-  killall hu mitm 2>/dev/null; sleep 1.5
+  killall hu mitm gauge 2>/dev/null; sleep 1.5
   [ -S /var/run/phonemirror.real ] && [ ! -S /var/run/phonemirror ] && mv /var/run/phonemirror.real /var/run/phonemirror
   for p in `pidof ARMadb-driver`; do grep -q "State:.*T" /proc/$p/status 2>/dev/null && kill -CONT $p; done
   rm -f $T/desk.stopped /tmp/update_status

@@ -44,6 +44,15 @@ use over USB, as documented by pycarplay and node-CarPlay.
 | 16 / 17 | night mode on / off |
 | 28 / 29 | borrow / unborrow the screen |
 | 500 | requestUI only (does **not** hand over the screen) |
+| 3 | RequestHostUI (car wants its own screen back) |
+| 5 / 6 | Siri button down / up |
+| 7 | UseCarMic |
+| 100 / 101 | commander rotate left / right |
+| 104 / 105 | commander press / release |
+| 106 | Back |
+| 111, 114 | commander tilt left, tilt down (the other two directions are presumably 112 and 113) |
+| 200 | Home |
+| 301 | steering-wheel hang-up / decline, sent on press only |
 | 1000-1012 | status codes, e.g. 1001 SupportAutoConnect, 1007 BluetoothConnected, 1009 WifiConnected, 1010 WifiNotConnected |
 
 ### AirPlayModeChanges (type 0x10, HU -> hub, 44 bytes)
@@ -73,3 +82,11 @@ are P slices with variable timing (the phone only sends frames when the picture 
 
 Not decoded yet: the protocol between the link programs and the hub on `/var/run/adb-driver`
 (different command IDs, e.g. 0x64 / 0x65). Running without a phone would need it.
+
+The nav and media hard keys arrive as type 0x08 with a 68-byte payload: uint32 3, then a URL (`maps:`, `nowplaying:`).
+
+Button releases are not sent on this socket. `fakeiOSDevice` logs both edges to `/tmp/ttyLog`
+(`[HIDManager] onButton: 0b, 26, 01` / `00` for hang-up), which is how `mitm -T` times a hold.
+
+The car sends its GPS as iAP2 LocationInformation inside type 0x28 messages about once a second: NMEA `GPGGA`,
+`GPRMC` and `PASCD` (vehicle speed samples, with what looks like the gear position).
