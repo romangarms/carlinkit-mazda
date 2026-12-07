@@ -10,7 +10,13 @@ SSH in, then on the dongle:
     /tmp/desk.sh stop            # give the socket back to the real fakeiOSDevice
     /tmp/desk.sh tidy            # remove duplicate CarPlay launcher loops
 
-`record` and `inject` stop `fakeiOSDevice`. **Desk only.**
+    /tmp/desk.sh pausetest       # does borrowing the screen pause the phone's video? result -> pausetest.txt on the stick
+
+`record`, `inject` and `pausetest` stop `fakeiOSDevice`. **Desk only.**
+
+Encoder benchmark: put `stick/bench.txt` on the stick; it runs once, 20 s after the stick is read,
+and appends to `bench_result.txt`. First result (2026-12-06, phone linked but sending no video):
+16 frames/s for a gauge screen at x264 `ultrafast`, 54 ms even for an unchanged picture, 1 ms to draw.
 
 Copy a recording off the dongle from the computer:
 

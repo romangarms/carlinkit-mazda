@@ -22,6 +22,19 @@ static double t0; static volatile int stopflag=0; static void onsig(int x){(void
 static int readn(int fd, void *buf, size_t n){size_t g=0;while(g<n){ssize_t r=read(fd,(char*)buf+g,n-g);if(r==0)return -1;if(r<0){if(errno==EINTR)continue;return -1;}g+=r;}return 0;}
 static int writen(int fd, const void *buf, size_t n){size_t g=0;while(g<n){ssize_t r=write(fd,(const char*)buf+g,n-g);if(r<0){if(errno==EINTR)continue;return -1;}g+=r;}return 0;}
 
+// ---- log what the head-unit side sends towards the hub (knob, buttons, touch ...) without altering it ----
+// Bytes are relayed untouched; this only follows the 16-byte framing to print type + first payload bytes.
+static void sniff_up(const uint8_t*b,ssize_t r){ static uint8_t hd[16],pl[480]; static uint32_t hn,need,got,type,len; static unsigned long lines,sync_lost;
+  for(ssize_t i=0;i<r;i++){
+    if(hn<16){ hd[hn++]=b[i]; if(hn<16)continue; uint32_t m; memcpy(&m,hd,4); memcpy(&len,hd+4,4); memcpy(&type,hd+8,4);
+      if((m!=0x55aa55aa&&m!=0x55bb55bb)||len>(64u<<20)){ if(!sync_lost++)LOG("HU->hub: lost framing (magic %08x)",m); memmove(hd,hd+1,15); hn=15; continue; }
+      need=len; got=0; if(need)continue; }
+    else { if(got<sizeof pl)pl[got]=b[i]; got++; if(got<need)continue; }
+    hn=0;
+    if(type!=0xAA&&type!=7&&lines<20000){ static char x[2*sizeof pl+1]; uint32_t n=need<sizeof pl?need:sizeof pl; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
+      lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>sizeof pl?"...":""); }
+  }
+}
 // ---- split an Annex-B H.264 file into access units (one slice per frame) ----
 // The car-facing program sends the phone's SPS/PPS to the car once and drops every later one, so
 // injected frames are decoded with the PHONE's parameter sets. The clip must be prepared for them
@@ -81,12 +94,13 @@ int main(int argc,char**argv){
     while(now()<end&&!stopflag){
       int tmo=250; if(injecting){double d=nextf-now(); tmo=d<=0?0:(int)(d*1000);} 
       struct pollfd p[2]={{h,POLLIN,0},{u,POLLIN,0}}; int pr=poll(p,2,tmo); if(pr<0)break;
-      if(p[1].revents&POLLIN){ uint8_t b[65536]; ssize_t r=read(u,b,sizeof b); if(r<=0){LOG("upstream closed");break;} if(writen(h,b,r)){LOG("hub write failed");break;} up2hub+=r; }
+      if(p[1].revents&POLLIN){ uint8_t b[65536]; ssize_t r=read(u,b,sizeof b); if(r<=0){LOG("upstream closed");break;} if(writen(h,b,r)){LOG("hub write failed");break;} up2hub+=r; sniff_up(b,r); }
       else if(p[1].revents&(POLLHUP|POLLERR)){LOG("upstream hung up");break;}
       if(p[0].revents&POLLIN){ uint32_t hd[4]; if(readn(h,hd,16)){LOG("hub closed");break;}
         if((hd[0]!=0x55aa55aa&&hd[0]!=0x55bb55bb)||hd[3]!=~hd[2]){LOG("bad header from hub %08x %08x %08x - stopping",hd[0],hd[1],hd[2]);break;}
         uint32_t len=hd[1],type=hd[2]; uint8_t*data=0; if(len){if(len>(64u<<20)){LOG("absurd len");break;} data=malloc(len); if(readn(h,data,len)){free(data);LOG("short payload");break;}}
         int drop=0;
+        if(type!=6&&type!=7){ static unsigned long hl; if(hl++<8000){ char x[161]; uint32_t n=len<80?len:80; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>80?"...":""); } }
         if(type==6&&len>=20){ memcpy(vh,data,20); have_vh=1; phonevid++; scan_phone_ps(data+20,len-20);
           if(vid&&!injecting&&!donecycle&&phonevid>(unsigned long)after){
             if(!force&&(!phone_sps.n||!phone_pps.n)){ if(!askedkey){askedkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("have not seen the phone's SPS/PPS yet; asked the phone for a key frame and waiting");} }

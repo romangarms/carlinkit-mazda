@@ -1,0 +1,2 @@
+While this file is on the stick, the encoder benchmark runs once, 20 s after the stick is read.
+Results go to bench_result.txt and this file is renamed to bench_done.txt.

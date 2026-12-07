@@ -3,6 +3,7 @@
 #   desk.sh record [seconds]          stand-in head unit records what the hub sends (default 300 s)
 #   desk.sh inject [seconds] [file]   same, but the phone's video is replaced by an H.264 file
 #   desk.sh car [seconds] [file] [show]  in the car (stick in before power-up): test clip on the real screen for [show] s
+#   desk.sh pausetest                desk only: does borrowing the screen pause the phone's video, and what does it buy?
 #   desk.sh tidy                      remove duplicate CarPlay launcher loops
 #   desk.sh stop                      stop the test and give the socket back to the real fakeiOSDevice
 #   desk.sh status
@@ -61,6 +62,30 @@ car)
   # keep the stick copy of the log current, and save the dongle's own log next to it
   (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; sync; k=\$((k+1)); [ \$k = 15 ] && tail -n 6000 /tmp/ttyLog > $L.ttylog; done; tail -n 9000 /tmp/ttyLog > $L.ttylog; sync" >/dev/null 2>&1 &)
   tail -n 4 $L ;;
+pausetest)
+  # DESK ONLY (it stops the car-facing program). Does "borrowing" the screen make the phone stop sending
+  # video, and how much encoding speed does that buy? Connect the phone to CarPlay when it says so.
+  O=$T/pausetest.txt; [ -d /mnt/UPAN/logs ] && O=/mnt/UPAN/pausetest.txt
+  [ -x $T/encbench ] || { echo "no /tmp/encbench (is the stick in?)"; exit 1; }
+  $0 record 400 > /dev/null 2>&1
+  echo "Connect the phone to CarPlay now (waiting up to 3 minutes for its video)..."
+  i=0; while [ $i -lt 180 ]; do [ -s $T/hu_video.h264 ] && break; sleep 1; i=$((i+1)); done
+  [ -s $T/hu_video.h264 ] || { echo "no phone video arrived; stopping"; $0 stop quiet; exit 1; }
+  echo "Video is arriving. Testing for about 50 seconds; leave the phone alone."; sleep 8
+  sz() { ls -l $T/hu_video.h264 | awk '{print $5}'; }
+  # ask the phone for a full picture twice a second, so "is it still sending?" has a clear answer
+  phase() { a=`sz`; (j=0; while [ $j -lt 20 ]; do echo "8 0c000000" > $T/hu.cmd; usleep 500000; j=$((j+1)); done) &
+            if [ -n "$2" ]; then e=`$T/encbench -q -s 5 | grep "fastest settings"`; else sleep 10; e=""; fi; wait; b=`sz`
+            echo "$1: phone sent $(( (b-a)/1024 )) KB of video in ~10 s. $e"; }
+  { echo "== pause test `date`"
+    phase "1. phone video flowing " bench
+    echo "16 03000000f4010000000000000000000000000000000000000000000000000000000000000000000000000000" > $T/hu.cmd; sleep 3
+    phase "2. screen borrowed      " bench
+    echo "16 04000000f4010000000000000000000000000000000000000000000000000000000000000000000000000000" > $T/hu.cmd; sleep 4
+    phase "3. screen given back    "
+    echo "-- stand-in log: mode messages"; grep "screen owner\|injected type\|changeModes" $T/hu.log | tail -12
+  } 2>&1 | tee -a $O
+  $0 stop quiet > /dev/null 2>&1; sync; echo "Done. Result saved to $O" ;;
 tidy)
   # The hub can leave old CarPlay launcher loops running after the head-unit side reconnects; several
   # at once fight over the phone. Keep the newest, stop the rest together with the helper each started.

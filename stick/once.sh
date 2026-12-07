@@ -6,7 +6,7 @@ L=$U/ssh.txt
 echo 1 > /sys/class/gpio/gpio2/value 2>/dev/null   # red LED off = working
 
 # ---- A. Copy the test tools into RAM first (the car test below is time-critical at power-up) ----
-for f in hu mitm desk.sh test.h264; do
+for f in hu mitm desk.sh test.h264 encbench; do
   [ -f $U/tools/$f ] && cp $U/tools/$f /tmp/$f && chmod 755 /tmp/$f
 done
 
@@ -21,6 +21,26 @@ if [ -f $U/car_test.txt ] && [ -x /tmp/desk.sh ]; then
     echo $((c+1)) > $U/car_attempts; sync
     (/tmp/desk.sh car > /dev/null 2>&1; sleep 45; echo 0 > $U/car_attempts; sync) > /dev/null 2>&1 &
   fi
+fi
+
+# ---- B2. Encoder benchmark: if the stick carries bench.txt, time software H.264 encoding ----
+# Takes about a minute, starting 20 s after the stick is read. The red LED is off while it runs.
+# Results are appended to bench_result.txt; bench.txt is renamed so it runs once.
+if [ -f $U/bench.txt ] && [ -f $U/tools/encbench ]; then
+  cp $U/tools/encbench /tmp/encbench && chmod 755 /tmp/encbench
+  (sleep 20; echo 1 > /sys/class/gpio/gpio2/value
+   echo "== `date` uptime `cut -d' ' -f1 /proc/uptime` carplay session: `ls /tmp/RiddleBoxData/PHONE_DEVICE_TYPE 2>/dev/null | wc -l`" >> $U/bench_result.txt
+   /tmp/encbench -o $U/bench.h264 >> $U/bench_result.txt 2>&1
+   mv $U/bench.txt $U/bench_done.txt; sync
+   echo 0 > /sys/class/gpio/gpio2/value) > /dev/null 2>&1 &
+fi
+
+# ---- B3. OBD test: if the stick carries obd_test.txt, talk to a Tactrix OpenPort 2.0 on the same hub ----
+# Starts 40 s after the stick is read and appends to obd_result.txt. Read-only OBD-II requests.
+if [ -f $U/obd_test.txt ] && [ -f $U/tools/optest ]; then
+  cp $U/tools/optest /tmp/optest && chmod 755 /tmp/optest
+  (sleep 40; echo "== `date` uptime `cut -d' ' -f1 /proc/uptime`" >> $U/obd_result.txt
+   /tmp/optest -t 15 >> $U/obd_result.txt 2>&1; sync) > /dev/null 2>&1 &
 fi
 
 # ---- C. Keep CarPlay alive ----
@@ -89,6 +109,11 @@ mkdir -p $D
     echo "$f: `cat /tmp/$f 2>/dev/null`"
   done
   ps; lsmod; ls -la /tmp /tmp/bin /tmp/lib /var/run
+  echo "== usb devices (vendor:product, class, driver bound)"
+  for d in /sys/bus/usb/devices/*; do
+    [ -f $d/idVendor ] && echo "${d##*/}: `cat $d/idVendor`:`cat $d/idProduct` class=`cat $d/bDeviceClass` speed=`cat $d/speed` `cat $d/manufacturer 2>/dev/null` / `cat $d/product 2>/dev/null`"
+    [ -f $d/bInterfaceClass ] && echo "${d##*/}:   interface class=`cat $d/bInterfaceClass` sub=`cat $d/bInterfaceSubClass` proto=`cat $d/bInterfaceProtocol` endpoints=`cat $d/bNumEndpoints` driver=`readlink $d/driver 2>/dev/null | sed 's#.*/##'`"
+  done
 } > $D/info.txt 2>&1
 sync
 (
