@@ -8,16 +8,25 @@ the same file runs in two places:
 
 ## Running it
 
-Open `sim/index.html` in a browser (double-click; no server needed). The canvas is the car's 1280x480
-picture. Below it are the commander (buttons, or arrow keys to tilt, `,` `.` or the mouse wheel to turn,
-Enter to press, Backspace for Back) and sliders for the values the dongle would read from the car.
+    python3 sim/serve.py        # needs `pip install ziglang`; on Windows use `python` if `python3` lacks it
 
-After editing `tools/screens.c`:
+This builds the screens, opens http://127.0.0.1:8765/ and keeps watching. Saving `tools/screens.c`,
+`tools/screen.h`, `tools/font.h` or `sim/sim.c` rebuilds in under a second and swaps the new code into the
+open page. The page stays on the same screen and keeps the slider values. What the screen code itself
+remembers (the boost peak, the knob count) starts over. A failed build shows the compiler's messages above
+the picture while the last good build keeps running. A crash in the screen code (for example a write
+outside the picture) stops the picture until the next build. **Rebuild** or Ctrl+B forces a build, and
+saving `sim/index.html` reloads the page. Options: `--port N`, `--no-open`. The server only listens on
+127.0.0.1.
 
-    sim/build.sh        # needs python3 and `pip install ziglang`; rewrites sim/screens.wasm.js
-    (reload the page)
+The canvas is the car's 1280x480 picture. Below it are the commander (buttons, or arrow keys to tilt, `,`
+`.` or the mouse wheel to turn, Enter to press, Backspace for Back) and sliders for the values the dongle
+would read from the car.
 
-`sim/screens.wasm.js` is committed, so the page works straight after a clone.
+Without the server, open `sim/index.html` straight from disk (double-click). It runs the build stored in
+`sim/screens.wasm.js`. After editing, run `sim/build.sh` (one build, no watching) and reload. The server
+also rewrites `sim/screens.wasm.js` after each successful build, but only when the WebAssembly changed. It
+is committed, so the page works straight after a clone; commit it together with your screen changes.
 
 ## Adding a screen
 

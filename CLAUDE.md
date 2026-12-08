@@ -1,0 +1,82 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+Custom screens, a live OBD boost gauge and AirPlay mirroring on a 2021+ Mazda 3 display, delivered through an
+unmodified Carlinkit 3.0 wireless CarPlay dongle (i.MX6UL, one Cortex-A7, 123 MB RAM). A USB stick makes the
+dongle run our static ARM binaries from RAM (`/tmp`) next to its own firmware. `README.md` is the overview;
+`docs/` holds the detail (`device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `stick`,
+`testing`, `history`); `GOALS.md` tracks open items.
+
+## Build
+
+All C is cross-compiled with zig (`pip install ziglang`; override with `ZIG=zig`). Scripts are bash; on
+Windows run them from Git Bash or WSL.
+
+    tools/build_all.sh          # everything into build/ (first run fetches/builds x264 + OpenSSL, ~10 min)
+    tools/build.sh              # hu, mitm, optest only (fast); also native *_host copies if `cc` exists
+    tools/build_x264_tools.sh   # gauge + encbench (links x264, patched by tools/x264-phone-headers.patch.py)
+    tools/build_airmirror.sh    # airmirror (UxPlay lib, libplist, OpenSSL fetched at pinned versions)
+    sim/build.sh                # simulator wasm, one shot
+    python3 sim/serve.py        # simulator with rebuild-on-save at http://127.0.0.1:8765/ (`python` on Windows)
+    stick/build_image.sh        # pack stick/once.sh into U2W_AUTOKIT_Update.img
+    stick/make_stick.sh <stick> # populate a FAT32 stick; prefers build/ over prebuilt/
+
+`prebuilt/` holds committed binaries; refresh them by copying from `build/` (the command is printed at the end of
+`build_all.sh`). `gauge -demo -o out.h264 -n 100` renders an encoded stream with made-up values for checking
+picture quality off the car.
+
+There is no unit test suite or linter. Verification is: the simulator for screen code, desk tests on a powered
+dongle over SSH (`root@192.168.50.2`, `/tmp/desk.sh record|inject|status|stop`), and parked-car runs whose
+logs land on the stick. `docs/testing.md` has the procedures and how to read `logs/carN.log`.
+
+## Architecture
+
+Inside the dongle, a "hub" process talks to the phone and `fakeiOSDevice` pretends to be a wired iPhone for the
+car; they exchange framed messages over a local Unix socket (`/var/run/phonemirror`, protocol in
+`docs/protocol.md`). Everything here hangs off that seam:
+
+- **Stick boot path.** The dongle's own updater runs `U2W_AUTOKIT_Update.img`, which executes `stick/once.sh`
+  (starts dropbear SSH, copies tools to `/tmp`, logs to `/mnt/UPAN/logs`) and then fails so nothing is
+  installed. If `car_test.txt` is on the stick it runs `desk.sh car`, which waits for `fakeiOSDevice`'s socket
+  and slips `mitm` in front of it before the hub connects. That race is why the stick must be in before power-up.
+  Empty marker files on the stick (`gauge_off.txt`, `mirror_off.txt`, `nav_fix_off.txt`, ...) switch features
+  off; see `docs/stick.md`.
+- **`tools/mitm.c`** is the pass-through and the control centre: forwards all messages, swaps the phone's H.264
+  for ours, implements the hold-call-decline CarPlay/our-screens toggle, routes commander input to our screens
+  while they show (calls/track skip still reach the phone), holds back the car's turn-by-turn claim (`-N`, the
+  navigation fix), and for mirroring replays "phone connected" messages so the car accepts a new stream.
+- **Video constraint.** The car only decodes video matching parameter sets it was already given. So `gauge`
+  encodes with an x264 patched to emit slices that fit the phone's CarPlay SPS/PPS, and `clip/` retargets test
+  clips to a captured session's SPS/PPS (`docs/video-injection.md`).
+- **`tools/gauge.c`** reads OBD through a Tactrix OpenPort 2.0 over raw USB (`tools/openport.h`, no kernel
+  driver), fills a `Car` struct, calls the screen code, encodes I420 frames with x264 (~10 fps on the dongle).
+- **`tools/screens.c`** is pure C with no I/O, behind the interface in `tools/screen.h`. The same file is linked
+  into `gauge` on the dongle and compiled to WebAssembly by `sim/sim.c` for the browser simulator. A screen is
+  `enter()` / `input(code)` / `draw(car)` plus one entry in `APPS[]`; screens request platform actions (e.g.
+  the mirror test) via `screen_action()` rather than running anything themselves. Drawing is `rect()` and
+  `text()` only; text touches luma only, colour comes from the rectangle beneath.
+- **`tools/airmirror.c`** is the AirPlay receiver ("Mazda Mirror") on UxPlay's library; its stream is fed to the
+  car through `mitm` (`docs/airplay.md`).
+- `tools/hu.c` is a stand-in head unit for desk tests, `optest.c` an OBD link test, `encbench.c` an encoder
+  benchmark.
+
+## Conventions and constraints
+
+- After changing `tools/screens.c`, `screen.h`, `font.h` or `sim/sim.c`, rebuild the simulator and commit the
+  regenerated `sim/screens.wasm.js` with it (it is committed so `sim/index.html` works from disk after a clone).
+- Keep screen code cheap: the dongle encodes ~10 fps and full-screen redraws cost far more than small ones. Draw
+  static content in `enter()` and only changes in `draw()`. Things that look fine in the simulator can crawl in
+  the car.
+- Commander codes live in `screen.h`. Tilt right/up (112, 113) are assumed, not yet observed in a log.
+- Never write to the dongle's flash; everything runs from `/tmp` or the stick.
+- Never kill or restart `fakeiOSDevice` while the dongle is connected to a car: the dongle reboots. `desk.sh
+  record|inject|pausetest` do stop it and are desk-only.
+- New video on the dash is tried only while parked.
+- Keep flash backups (`probe/`, which contains the unit's activation data), unpacked vendor programs, decompiler
+  output, logs and captures (phone name, Bluetooth address, GPS) out of the repo; `.gitignore` covers them.
+- Shell scripts must keep LF line endings and their executable bit (`git update-index --chmod=+x` when editing
+  on Windows); `stick/once.sh` and `tools/desk.sh` run under the dongle's BusyBox `sh`, so keep them POSIX.
+- Docs are written in short, plain sentences with concrete numbers and dates; match that when updating them.

@@ -73,7 +73,7 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `tools/mitm.c` | The pass-through: video injection, the CarPlay/our-screen toggle, input handling, navigation fix, mirroring |
 | `tools/gauge.c`, `tools/openport.h` | OBD through the Tactrix and the x264 encoder (`docs/gauge.md`) |
 | `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn and how it reacts to the commander; shared with the simulator |
-| `sim/` | Desktop simulator: open `sim/index.html` (`docs/simulator.md`) |
+| `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`) |
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
 | `tools/mirror_test.sh` | The parked-car experiment behind the MIRROR TEST screen |

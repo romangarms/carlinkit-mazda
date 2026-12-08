@@ -25,14 +25,23 @@
   kbd { background: #2a2f38; border: 1px solid #3a404b; border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
   .hint { color: #8b919b; margin: 10px 0 0; }
   #log { font: 12px ui-monospace, Consolas, monospace; color: #8b919b; white-space: pre; height: 5.6em; overflow: hidden; margin: 10px 0 0; }
-  #err { color: #ff7b72; white-space: pre-wrap; }
+  #err { color: #ff7b72; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace; background: #241416; border: 1px solid #5a2a2e; border-radius: 6px; padding: 10px 12px; margin: 0 0 12px; max-height: 40vh; overflow: auto; }
+  #err:empty { display: none; }
+  .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+  .bar .sub { margin: 0; flex: 1 1 auto; }
+  .pill { font-size: 12px; border-radius: 999px; padding: 3px 10px; border: 1px solid #3a404b; color: #8b919b; white-space: nowrap; }
+  .pill.ok { color: #6fdc8c; border-color: #2c5a3a; } .pill.busy { color: #f2c35b; border-color: #5f4b20; } .pill.bad { color: #ff7b72; border-color: #5a2a2e; }
   label.chk { display: inline-flex; gap: 6px; align-items: center; margin-right: 16px; }
 </style>
 </head>
 <body>
 <main>
   <h1>Mazda screen simulator</h1>
-  <p class="sub">Runs <code>tools/screens.c</code>, the same code the dongle runs, at the car's 1280×480. Screen: <b id="name">…</b> · built <span id="built">…</span> · <span id="fps"></span></p>
+  <div class="bar">
+    <p class="sub">Runs <code>tools/screens.c</code>, the same code the dongle runs, at the car's 1280×480. Screen: <b id="name">…</b> · built <span id="built">…</span> · <span id="fps"></span></p>
+    <span class="pill" id="live" title="">opened from disk</span>
+    <button id="rebuild" hidden title="Rebuild now (Ctrl+B). Saving a source file rebuilds on its own.">Rebuild</button>
+  </div>
   <div id="err"></div>
   <canvas id="c" width="1280" height="480" tabindex="0"></canvas>
 
@@ -68,7 +77,7 @@
       <div class="row"><span>Trans</span><input type="range" id="t2" min="-40" max="300" value="188"><output id="t2_o"></output><label><input type="checkbox" id="n2"> none</label></div>
       <div class="row"><span>IAT2</span><input type="range" id="t3" min="-40" max="250" value="96"><output id="t3_o"></output><label><input type="checkbox" id="n3"> none</label></div>
       <div class="row"><span>Status text</span><input type="text" id="status" value="OBD 10/s" maxlength="47" style="grid-column: span 3; background:#14161a; color:inherit; border:1px solid #3a404b; border-radius:5px; padding:6px 8px; font:inherit"></div>
-      <p class="hint">After changing <code>tools/screens.c</code>: run <code>sim/build.sh</code>, then reload this page.</p>
+      <p class="hint" id="howto">For rebuild-on-save, run <code>python3 sim/serve.py</code> and use the page it opens. Without it: run <code>sim/build.sh</code> after changing <code>tools/screens.c</code>, then reload this page.</p>
     </section>
   </div>
 </main>
@@ -78,35 +87,54 @@
 "use strict";
 (function () {
   var $ = function (id) { return document.getElementById(id); };
-  function fail(msg) { $("err").textContent = msg; }
-  if (typeof SCREENS_WASM_B64 !== "string") { fail("screens.wasm.js is missing. Run sim/build.sh first."); return; }
-
-  var bin = Uint8Array.from(atob(SCREENS_WASM_B64), function (c) { return c.charCodeAt(0); });
-  // screens.c does no I/O, so the module normally imports nothing; answer "not supported" to anything it might ask
-  var wasi = new Proxy({}, { get: function () { return function () { return 52; }; } });
-  var x;
-  try { x = new WebAssembly.Instance(new WebAssembly.Module(bin), { wasi_snapshot_preview1: wasi }).exports; }
-  catch (e) { fail("Could not start the WebAssembly module: " + e); return; }
-  if (x._initialize) x._initialize();
-  x.sim_init();
-  $("built").textContent = typeof SCREENS_BUILT === "string" ? SCREENS_BUILT : "?";
+  var served = /^https?:$/.test(location.protocol);       // opened through sim/serve.py: live rebuilds
+  var errors = { build: "", run: "" };
+  function showErr() { $("err").textContent = [errors.build, errors.run].filter(Boolean).join("\n\n"); }
+  function setLive(cls, text, title) { var l = $("live"); l.className = "pill " + cls; l.textContent = text; l.title = title || ""; }
 
   var W = 1280, H = 480, ctx = $("c").getContext("2d"), img = ctx.createImageData(W, H);
+  var x = null, loadedId = -1;                             // the running module's exports, and which server build it is
   function mem() { return new Uint8Array(x.memory.buffer); }
   function cstr(p) { var m = mem(), s = ""; while (m[p]) s += String.fromCharCode(m[p++]); return s; }
-  function setStatus(s) { var p = x.sim_status_buf(), m = mem(), n = Math.min(47, s.length); for (var i = 0; i < n; i++) m[p + i] = s.charCodeAt(i) & 127; m[p + n] = 0; }
+  function cput(p, s, max) { var m = mem(), n = Math.min(max, s.length); for (var i = 0; i < n; i++) m[p + i] = s.charCodeAt(i) & 127; m[p + n] = 0; }
+  function setStatus(s) { cput(x.sim_status_buf(), s, 47); }
 
+  // screens.c does no I/O, so the module normally imports nothing; answer "not supported" to anything it might ask
+  var wasi = new Proxy({}, { get: function () { return function () { return 52; }; } });
+  // Start a build. The screen that was showing stays showing; what the screen itself remembered (peak, knob) starts over.
+  function start(module, label) {
+    var keep = x ? cstr(x.sim_name()) : null, nx;
+    try {
+      nx = new WebAssembly.Instance(module, { wasi_snapshot_preview1: wasi }).exports;
+      if (nx._initialize) nx._initialize();
+      nx.sim_init();
+    } catch (e) { errors.run = "Could not start the WebAssembly module: " + e; showErr(); return false; }
+    x = nx;
+    if (keep && x.sim_select) { cput(x.sim_scratch(), keep, 63); x.sim_select(); }
+    errors.run = ""; showErr();
+    $("built").textContent = label || "?";
+    return true;
+  }
+
+  // ---- the commander
   var NAMES = { 100: "turn left", 101: "turn right", 104: "press", 105: "release", 106: "back", 200: "home", 65537: "nav", 65538: "media", 111: "tilt left", 112: "tilt right", 113: "tilt up", 114: "tilt down" };
   var lines = [];
-  function send(code) { x.sim_input(code); lines.unshift(code + "  " + (NAMES[code] || "")); var act = x.sim_action(); if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (act === 1 ? " (mirroring experiment)" : "")); lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n"); }
-
+  function send(code) {
+    if (!x) return;
+    try { x.sim_input(code); } catch (e) { trap(e); return; }
+    lines.unshift(code + "  " + (NAMES[code] || ""));
+    var act = x.sim_action(); if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (act === 1 ? " (mirroring experiment)" : ""));
+    lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n");
+  }
   Array.prototype.forEach.call(document.querySelectorAll("button[data-in]"), function (b) { b.addEventListener("click", function () { send(+b.dataset.in); }); });
-  var pressBtn = $("press"), down = false;
+  var down = false;
   function press(on) { if (on === down) return; down = on; send(on ? 104 : 105); }
-  pressBtn.addEventListener("mousedown", function () { press(true); });
+  $("press").addEventListener("mousedown", function () { press(true); });
   window.addEventListener("mouseup", function () { press(false); });
   $("c").addEventListener("wheel", function (e) { e.preventDefault(); send(e.deltaY > 0 ? 101 : 100); }, { passive: false });
   window.addEventListener("keydown", function (e) {
+    if (served && (e.ctrlKey || e.metaKey) && e.key === "b") { e.preventDefault(); rebuild(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.tagName === "INPUT" && e.target.type === "text") return;
     var k = { ArrowLeft: 111, ArrowRight: 112, ArrowUp: 113, ArrowDown: 114, ",": 100, ".": 101, Backspace: 106, h: 200, n: 65537, m: 65538 }[e.key];
     if (e.key === "Enter") { if (!e.repeat) press(true); e.preventDefault(); return; }
@@ -114,6 +142,10 @@
   });
   window.addEventListener("keyup", function (e) { if (e.key === "Enter") press(false); });
 
+  // A crash inside the screen code (say, drawing outside the picture) stops the module until the next build.
+  function trap(e) { errors.run = "The screen code crashed: " + e + (served ? "\nFix it and save; the next build starts again." : "\nFix it, run sim/build.sh, then reload."); showErr(); x = null; }
+
+  // ---- frames
   var t0 = performance.now(), last = 0, shown = 0, shownAt = t0;
   function frame(nowMs) {
     requestAnimationFrame(frame);
@@ -123,14 +155,55 @@
     var t = (nowMs - t0) / 1000, boost = +$("boost").value;
     if ($("sweep").checked) { boost = Math.max(-11, Math.min(24, 6 + 14 * Math.sin(t * 0.9) + 4 * Math.sin(t * 2.7))); $("boost").value = boost; }
     $("boost_o").textContent = boost.toFixed(1) + " psi";
-    x.sim_set(0, $("have").checked ? 1 : 0); x.sim_set(1, boost);
-    for (var i = 0; i < 4; i++) { var none = $("n" + i).checked, v = +$("t" + i).value; $("t" + i + "_o").textContent = none ? "--" : v + " °F"; x.sim_set(2 + i, none ? -9999 : v); }
-    var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
-    setStatus($("status").value);
-    var p = x.sim_frame(t);
-    img.data.set(mem().subarray(p, p + W * H * 4)); ctx.putImageData(img, 0, 0);
-    $("name").textContent = cstr(x.sim_name());
+    for (var i = 0; i < 4; i++) $("t" + i + "_o").textContent = $("n" + i).checked ? "--" : $("t" + i).value + " °F";
+    if (!x) return;
+    try {
+      x.sim_set(0, $("have").checked ? 1 : 0); x.sim_set(1, boost);
+      for (i = 0; i < 4; i++) x.sim_set(2 + i, $("n" + i).checked ? -9999 : +$("t" + i).value);
+      var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
+      setStatus($("status").value);
+      var p = x.sim_frame(t);
+      img.data.set(mem().subarray(p, p + W * H * 4)); ctx.putImageData(img, 0, 0);
+      $("name").textContent = cstr(x.sim_name());
+    } catch (e) { trap(e); return; }
     shown++; if (nowMs - shownAt >= 1000) { $("fps").textContent = shown + " frames/s"; shown = 0; shownAt = nowMs; }
+  }
+
+  function startEmbedded() {
+    if (typeof SCREENS_WASM_B64 !== "string") { errors.build = "screens.wasm.js is missing. Run sim/build.sh, or python3 sim/serve.py."; showErr(); return; }
+    var bin = Uint8Array.from(atob(SCREENS_WASM_B64), function (c) { return c.charCodeAt(0); });
+    try { start(new WebAssembly.Module(bin), typeof SCREENS_BUILT === "string" ? SCREENS_BUILT : "?"); }
+    catch (e) { errors.run = "Could not load screens.wasm.js: " + e; showErr(); }
+  }
+
+  // ---- live rebuilds through sim/serve.py
+  function rebuild() { setLive("busy", "building…"); fetch("/api/build", { method: "POST" }).catch(function () {}); }
+  function onState(s) {
+    if (pageId === null) pageId = s.page_id; else if (s.page_id !== pageId) { location.reload(); return; }
+    if (s.building) setLive("busy", "building…");
+    else if (s.ok === false) setLive("bad", "build failed", "The last good build keeps running");
+    else if (s.ok) setLive("ok", "live · " + s.seconds.toFixed(1) + " s build", "Rebuilds when tools/screens.c, screen.h, font.h or sim/sim.c is saved");
+    if (!s.building && s.ok !== null) { errors.build = s.ok ? (s.log ? "Compiler warnings:\n" + s.log : "") : "Build failed (still running the last good build):\n\n" + s.log; showErr(); }
+    if (s.wasm_id > 0 && s.wasm_id !== loadedId) {
+      var id = s.wasm_id; loadedId = id;
+      fetch("/api/wasm?b=" + id).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
+        .then(function (buf) { return WebAssembly.compile(buf); })
+        .then(function (m) { if (id === loadedId) start(m, s.built); })
+        .catch(function (e) { errors.run = "Could not load the new build: " + e; showErr(); });
+    }
+  }
+  var pageId = null;
+  if (served) {
+    $("rebuild").hidden = false; $("rebuild").addEventListener("click", rebuild);
+    $("howto").innerHTML = "Saving <code>tools/screens.c</code>, <code>screen.h</code>, <code>font.h</code> or <code>sim/sim.c</code> rebuilds and reloads the screens here; <kbd>Ctrl</kbd>+<kbd>B</kbd> or Rebuild forces one.";
+    setLive("busy", "connecting…");
+    startEmbedded();                                      // something to show until the server's first build lands
+    var es = new EventSource("/api/events");
+    es.onmessage = function (ev) { onState(JSON.parse(ev.data)); };
+    es.onerror = function () { setLive("bad", "server stopped", "Start python3 sim/serve.py again; this page reconnects by itself"); };
+  } else {
+    setLive("", "opened from disk", "Run python3 sim/serve.py for rebuild-on-save");
+    startEmbedded();
   }
   requestAnimationFrame(frame);
 })();
