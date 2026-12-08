@@ -1,81 +1,104 @@
 # carlinkit-mazda
 
-Tools and notes for getting our own picture onto a 4th-gen Mazda 3 screen through a
-**Carlinkit 3.0 wireless CarPlay dongle**, without modifying the car and without writing
-anything to the dongle's flash.
+Our own screens, a live boost gauge and iPhone screen mirroring on a 4th-gen Mazda 3 display, through a
+**Carlinkit 3.0 wireless CarPlay dongle**. The car is not modified and nothing is written to the
+dongle's flash.
 
-Everything is activated by a USB stick: plug it in and the dongle gets a root SSH server, log
-capture and the test tools, all in RAM. Pull the stick and power-cycle, and the dongle is stock.
+Everything is activated by a USB stick. With the stick in, the dongle runs our programs from RAM next to
+its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle is stock.
 
-## Status
+## What it does
 
-| Goal | State |
+| | State |
 |---|---|
-| Root shell + SSH, no SPI clip, nothing written to flash | Working |
-| Full flash backup, protected programs unpacked | Done (kept off this repo) |
-| Dongle's internal hub-to-head-unit protocol decoded | Done, see `docs/protocol.md` |
-| Desk "head unit" that carries a real CarPlay session and records its video | Working (`hu`) |
-| Replace the phone's video with our own, at the desk | Working (`mitm`) |
-| Our video on the Mazda's screen, decoded correctly | Working (2026-12-06) |
-| Tactrix OpenPort 2.0 on a USB hub, driven from the dongle | Adapter answers at the desk; **not yet tried in the car** |
-| On-dongle H.264 encoding speed | Measured: about 13-16 frames/s for a gauge screen |
-| Live content (AirPlay mirroring, own UI), running without a phone | Not started |
+| CarPlay as usual, with our pass-through sitting between the dongle's two halves | Working in the car |
+| Hold call-decline on the steering wheel: switch between CarPlay and our own screens | Working in the car |
+| Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car, about 10 frames/s |
+| Commander knob, Back, Home, NAV and MEDIA drive our screens while they show; calls and track skip still reach the phone | Working in the car |
+| Desktop simulator for writing screens (`sim/index.html`) | Working |
+| AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Receiver works on the dongle and the car accepts such a stream; **the complete path has not run in the car yet** |
+| Fix for "navigation quits two seconds after it starts" on this dongle | Cause found (the car claims turn-by-turn); fix is on by default, **not yet confirmed** |
+| Root shell over SSH, flash backup, protocol notes | Done |
 
-What comes next is in [`GOALS.md`](GOALS.md). The first car attempt showed a garbled picture; that and its fix are explained in `docs/video-injection.md`.
+Open items and ideas are in [`GOALS.md`](GOALS.md).
+
+## Quick start
+
+You need the dongle, a FAT32 USB stick, and for the gauges a USB hub and a Tactrix OpenPort 2.0.
+
+    stick/make_stick.sh /path/to/the/stick
+
+That copies the ready-built programs from `prebuilt/`, fetches the SSH server, installs your SSH public
+key and arms the in-car start. Then plug the stick into the dongle (through the hub) **before** the dongle
+gets power, and start the car. Details and the on/off switches: [`docs/stick.md`](docs/stick.md).
+
+In the car:
+
+- **CarPlay** comes up as usual.
+- **Hold call-decline** for most of a second (or press it twice) to switch to our screens and back.
+- On our screens: **tilt left/right** changes screen, **press** resets the boost peak, **Home** goes to the
+  first screen. Call buttons, track skip and Siri still go to the phone.
+- **Screen mirroring:** about half a minute after start, "Mazda Mirror" appears under Screen Mirroring on the
+  phone. Use it parked. Landscape is the orientation that fits; see `docs/airplay.md` for what gets cropped.
+
+To build everything from source instead (macOS, Linux or WSL; `python3` with `pip install ziglang`, `git`,
+`make`, `perl`, `openssl`, `ffmpeg`):
+
+    tools/build_all.sh
+    stick/make_stick.sh /path/to/the/stick      # now takes the fresh files from build/
+
+## How it works, in one paragraph
+
+Inside the dongle a "hub" program talks to the phone and a second program pretends to be an iPhone on a
+cable for the car. They exchange framed messages over a local socket. The stick's start-up script (run by
+the dongle's own updater, which then installs nothing) slips `mitm` between them. `mitm` passes everything
+through, and can swap the phone's video for ours: frames encoded on the dongle by `gauge`, or the phone's
+mirrored screen from `airmirror`. The car only decodes video whose parameter sets it has been given, so
+`gauge` produces slices that fit the phone's CarPlay stream, and for mirroring `mitm` replays the "phone
+connected" messages so the car side accepts a new stream. More in `docs/`.
 
 ## The device
 
 Carlinkit 3.0, hardware `UW3082200`, firmware `2024.07.20.0937`, product type `U2W_AUTOKIT`.
-i.MX6UL, 16 MB SPI flash, RTL8822BS Wi-Fi/Bluetooth. Web page at `192.168.50.2` on its own Wi-Fi.
-Other models and firmware versions will differ; check `docs/device.md` before reusing anything.
+i.MX6UL (one Cortex-A7 core), 123 MB RAM, 16 MB SPI flash, RTL8822BS Wi-Fi/Bluetooth. Web page at
+`192.168.50.2` on its own Wi-Fi. Car: 2021+ Mazda 3 2.5 Turbo, 1280x480 display. Other dongle models,
+firmware versions and cars will differ; read `docs/device.md` before reusing anything.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `stick/once.sh` | The script the stick runs on the dongle (SSH, logs, car test, CarPlay keep-alive) |
-| `stick/build_image.sh`, `stick/imgtool.sh` | Pack `once.sh` into the encrypted "update" image |
-| `tools/hu.c` | Stand-in head unit for desk testing |
-| `tools/mitm.c` | Pass-through between hub and head unit that can inject video |
-| `tools/gauge.c`, `tools/openport.h` | Live screens on the dongle: OBD through a Tactrix, encoded with x264 (`docs/gauge.md`) |
-| `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn, and how it reacts to the commander. Shared with the simulator |
+| `stick/make_stick.sh` | Set up the USB stick in one command |
+| `stick/once.sh`, `stick/build_image.sh`, `stick/imgtool.sh` | The script the stick runs on the dongle, and how it is packed into the "update" image |
+| `tools/mitm.c` | The pass-through: video injection, the CarPlay/our-screen toggle, input handling, navigation fix, mirroring |
+| `tools/gauge.c`, `tools/openport.h` | OBD through the Tactrix and the x264 encoder (`docs/gauge.md`) |
+| `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn and how it reacts to the commander; shared with the simulator |
 | `sim/` | Desktop simulator: open `sim/index.html` (`docs/simulator.md`) |
-| `tools/airmirror.c`, `tools/build_airmirror.sh` | AirPlay screen-mirroring receiver for the dongle, built on UxPlay's library (GPL-3.0); `docs/airplay.md` |
+| `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
+| `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
 | `tools/mirror_test.sh` | The parked-car experiment behind the MIRROR TEST screen |
-| `tools/optest.c` | OBD link test |
-| `tools/desk.sh` | Runs the above on the dongle (`record`, `inject`, `car`, `tidy`, `stop`, `status`) |
-| `tools/build.sh` | Cross-compiles `hu` and `mitm` for the dongle |
-| `clip/make_clip.sh`, `clip/h264_retarget.py` | Make a clip the car can decode mid-session |
-| `clip/phone_ref.h264` | The phone's SPS/PPS, which the clip is prepared for |
+| `tools/hu.c`, `tools/optest.c`, `tools/encbench.c` | Stand-in head unit for desk tests, OBD link test, encoder benchmark |
+| `tools/build_all.sh` and the `build*.sh` beside it | Build from source |
+| `clip/` | Make a test clip the car can decode in the middle of a CarPlay session |
 | `re/` | Small reverse-engineering helpers (Ghidra headless scripts, cross-reference finder) |
-| `prebuilt/` | Ready-built `hu`, `mitm`, `test.h264` and the stick image |
-| `docs/` | Device notes, protocol, video injection, test procedures, history |
-
-## Quick start
-
-Build (macOS, Linux or WSL; needs `python3`, `openssl`, `ffmpeg`, and `pip install ziglang`):
-
-    tools/build.sh          # build/hu, build/mitm, build/desk.sh
-    clip/make_clip.sh       # build/test.h264
-    stick/build_image.sh    # build/U2W_AUTOKIT_Update.img
-
-Or use the files in `prebuilt/`.
-
-Prepare a FAT32 USB stick as described in `docs/stick.md`, then follow `docs/testing.md` for the
-desk and car procedures.
+| `prebuilt/` | Ready-built programs, test clip and stick image |
+| `docs/` | `device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `stick`, `testing`, `history` |
 
 ## Rules we have kept
 
 - Nothing is written to the dongle's flash. Everything runs from `/tmp` or the stick.
 - Never kill or restart `fakeiOSDevice` while the dongle is plugged into a car: the dongle reboots.
-- Test video on the dash only while parked.
-- The flash backup (`probe/` on the stick) contains this unit's activation data. It, the unpacked
-  vendor programs, decompiler output and the logs (phone name, Bluetooth address) stay out of the
-  repo; `.gitignore` covers them.
+- Try new video on the dash only while parked.
+- The flash backup contains this unit's activation data. It, the unpacked vendor programs, decompiler
+  output and the logs (phone name, Bluetooth address, GPS positions) stay out of the repo; `.gitignore`
+  covers them.
 
-## Credits
+## Licences and credits
 
-The update-image format, keys and the patched UPX come from
-[ludwig-v/wireless-carplay-dongle-reverse-engineering](https://github.com/ludwig-v/wireless-carplay-dongle-reverse-engineering).
-The hub protocol matches the one documented by pycarplay / node-CarPlay for the wired "Autobox"
-dongles.
+- The update-image format, keys, the patched UPX and the `dropbear` build come from
+  [ludwig-v/wireless-carplay-dongle-reverse-engineering](https://github.com/ludwig-v/wireless-carplay-dongle-reverse-engineering).
+- The hub protocol matches the one documented by pycarplay / node-CarPlay for the wired "Autobox" dongles.
+- `prebuilt/gauge` and `prebuilt/encbench` contain [x264](https://www.videolan.org/developers/x264.html) (GPL-2.0-or-later).
+- `prebuilt/airmirror` contains [UxPlay](https://github.com/FDH2/UxPlay)'s library (GPL-3.0),
+  [libplist](https://github.com/libimobiledevice/libplist) (LGPL-2.1), OpenSSL (Apache-2.0) and Apple's
+  mDNSResponder client stub (Apache-2.0 / BSD). `tools/build_airmirror.sh` fetches the exact sources.

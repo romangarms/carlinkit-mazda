@@ -1,5 +1,7 @@
-Built from this repository; copy to the stick as described in `docs/stick.md`.
+Built from this repository; `stick/make_stick.sh` copies them to a stick. All are static ARM programs for the dongle.
 
-- `hu`, `mitm`: static ARM builds of `tools/*.c`
-- `test.h264`: test clip prepared for the SPS/PPS in `clip/phone_ref.h264`
-- `U2W_AUTOKIT_Update.img`: `stick/once.sh` packed for the dongle
+- `mitm`, `hu`, `optest`: `tools/build.sh`
+- `gauge`, `encbench`: `tools/build_x264_tools.sh` (contain x264, GPL-2.0-or-later)
+- `airmirror`: `tools/build_airmirror.sh` (contains UxPlay's library, GPL-3.0)
+- `test.h264`: `clip/make_clip.sh`, a test clip prepared for the SPS/PPS in `clip/phone_ref.h264`
+- `U2W_AUTOKIT_Update.img`: `stick/build_image.sh`, which packs `stick/once.sh` for the dongle
