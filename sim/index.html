@@ -60,7 +60,7 @@
         </div>
       </div>
       <p class="hint">Keys: <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> tilt · <kbd>,</kbd> <kbd>.</kbd> or mouse wheel over the screen turn · <kbd>Enter</kbd> press · <kbd>Backspace</kbd> back · <kbd>H</kbd> <kbd>N</kbd> <kbd>M</kbd> Home, Nav, Media.<br>
-      In the car, holding call decline switches between CarPlay and these screens; call and track-skip buttons always go to the phone.</p>
+      <kbd>H</kbd> opens the app grid; <kbd>Backspace</kbd> goes back a level. In the car, holding call decline switches between CarPlay and these screens; call and track-skip buttons always go to the phone.</p>
       <div id="log"></div>
     </section>
 
@@ -123,7 +123,7 @@
     if (!x) return;
     try { x.sim_input(code); } catch (e) { trap(e); return; }
     lines.unshift(code + "  " + (NAMES[code] || ""));
-    var act = x.sim_action(); if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (act === 1 ? " (mirroring experiment)" : ""));
+    var act = x.sim_action(); if (act) lines.unshift("-> the screen asked the dongle to run action " + act + ({ 1: " (mirroring experiment)", 2: " (back to CarPlay)" }[act] || ""));
     lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n");
   }
   Array.prototype.forEach.call(document.querySelectorAll("button[data-in]"), function (b) { b.addEventListener("click", function () { send(+b.dataset.in); }); });

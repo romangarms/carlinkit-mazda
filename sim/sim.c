@@ -20,7 +20,6 @@ EXPORT(sim_frame) uint8_t*sim_frame(double t){ car.t=t; memcpy(car.status,status
     p[0]=clamp((298*y+409*v+128)>>8); p[1]=clamp((298*y-100*u-208*v+128)>>8); p[2]=clamp((298*y+516*u+128)>>8); p[3]=255; }
   return RGBA; }
 // After a live rebuild the page asks to return to the screen it was showing: it writes the name to sim_scratch(), then
-// calls sim_select(), which tilts through the screens until the name matches. Returns 1 if it got there.
+// calls sim_select(). Returns 1 if that screen still exists.
 static char scratch[64]; EXPORT(sim_scratch) char*sim_scratch(void){ return scratch; }
-EXPORT(sim_select) int sim_select(void){ scratch[sizeof scratch-1]=0; for(int i=0;i<64&&strcmp(screen_name(),scratch);i++)screen_input(IN_TILT_RIGHT);
-  screen_action(); return !strcmp(screen_name(),scratch); }
+EXPORT(sim_select) int sim_select(void){ scratch[sizeof scratch-1]=0; return screen_select(scratch); }

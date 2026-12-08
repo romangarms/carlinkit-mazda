@@ -54,9 +54,10 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
 - **`tools/gauge.c`** reads OBD through a Tactrix OpenPort 2.0 over raw USB (`tools/openport.h`, no kernel
   driver), fills a `Car` struct, calls the screen code, encodes I420 frames with x264 (~10 fps on the dongle).
 - **`tools/screens.c`** is pure C with no I/O, behind the interface in `tools/screen.h`. The same file is linked
-  into `gauge` on the dongle and compiled to WebAssembly by `sim/sim.c` for the browser simulator. A screen is
-  `enter()` / `input(code)` / `draw(car)` plus one entry in `APPS[]`; screens request platform actions (e.g.
-  the mirror test) via `screen_action()` rather than running anything themselves. Drawing is `rect()` and
+  into `gauge` on the dongle and compiled to WebAssembly by `sim/sim.c` for the browser simulator. An app is
+  `enter()` / `input(code)` / `draw(car)` / `icon()` plus one entry in `APPS[]`, which also holds folders (TESTS)
+  and action tiles (CARPLAY); Home opens a tile grid. Screens request platform actions (mirror test, back to
+  CarPlay) via `screen_action()` rather than running anything themselves. Drawing is `rect()` and
   `text()` only; text touches luma only, colour comes from the rectangle beneath.
 - **`tools/airmirror.c`** is the AirPlay receiver ("Mazda Mirror") on UxPlay's library; its stream is fed to the
   car through `mitm` (`docs/airplay.md`).

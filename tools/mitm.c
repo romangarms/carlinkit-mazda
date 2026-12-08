@@ -292,10 +292,11 @@ int main(int argc,char**argv){
       } else if(p[0].revents&(POLLHUP|POLLERR)){LOG("hub hung up");break;}
       ours_shown=injecting&&manual; live_shown=src_live;
       if(live_ls>=0&&(p[2].revents&POLLIN)){ int nf=accept(live_ls,0,0); if(nf>=0){ if(live_fd>=0)close(live_fd); live_fd=nf; LOG("live source connected"); } }
-      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5); if(!bad){ memcpy(&ll,lh,4); if(!ll||ll>(4u<<20))bad=1; }
-        uint8_t*au=bad?0:malloc(ll); if(!bad&&readn(live_fd,au,ll))bad=1;
+      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&lh[4]=='C')ctl=1; else if(!ll||ll>(4u<<20))bad=1; }
+        uint8_t*au=bad||ctl?0:malloc(ll); if(!bad&&!ctl&&readn(live_fd,au,ll))bad=1;
         int stop=0;
         if(bad){ close(live_fd); live_fd=-1; LOG("live source went away"); stop=injecting&&src_live; }
+        else if(ctl){ LOG("live source asked for CarPlay"); stop=injecting&&src_live; }   // length 0 + 'C': the CARPLAY tile
         else if(injecting&&src_live&&have_vh){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);
           if(lp.n&&!force&&!ps_same(&lp,&phone_pps)){ char a[210],b[210]; ps_hex(&lp,a); ps_hex(&phone_pps,b); LOG("live source PPS %s differs from the phone's %s: not showing it",a,b); stop=1; }
           else if(on&&(!live_wait_key||key)){ live_wait_key=0; uint32_t hd[4]={0x55aa55aa,20+on,6,~6u}; uint8_t v[20]; memcpy(v,vh,20); memcpy(v+12,&on,4);

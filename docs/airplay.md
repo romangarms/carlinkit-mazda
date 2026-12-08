@@ -108,8 +108,8 @@ and what does it do with 1040x480.
 
 ## Running the car test
 
-There is no SSH in the car, so the test is started from our own screens: toggle to the gauges, tilt right
-twice to MIRROR TEST, press the knob to arm, press again to start (Back cancels). Parked only. It stops
+There is no SSH in the car, so the test is started from our own screens: toggle to the gauges, press Home, open
+TESTS, then AIRPLAY (the MIRROR TEST screen), press the knob to arm, press again to start (Back cancels). Parked only. It stops
 CarPlay, fakes a connect with the 1280x480 clip for 10 s, fakes an unplug, repeats with the 1040x480 clip,
 then starts the phone side again; tap the dongle on the phone to get CarPlay back. The log goes to
 `logs/mirrorN.log` on the stick, written line by line in case the dongle reboots.

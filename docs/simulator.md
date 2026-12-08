@@ -28,24 +28,40 @@ Without the server, open `sim/index.html` straight from disk (double-click). It 
 also rewrites `sim/screens.wasm.js` after each successful build, but only when the WebAssembly changed. It
 is committed, so the page works straight after a clone; commit it together with your screen changes.
 
-## Adding a screen
+## How the screens are organised
 
-A screen is three functions and one line in `APPS[]` at the bottom of `screens.c`:
+The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob (or tilting) moves the
+highlight, press opens the tile, and the line under the grid describes it. A tile is one of:
+
+- an **app**: a screen of its own (BOOST, KNOB, AIRPLAY);
+- a **folder**: another grid (TESTS holds KNOB and AIRPLAY);
+- an **action**: asks the dongle to do something and stays on the grid (CARPLAY hands the screen back to the phone).
+
+Back leaves an app for the grid it came from, and a folder for its parent. Home or Back on HOME returns to the
+last app. A menu with up to four tiles shows one row of tall tiles; more than four, two rows of smaller ones,
+eight per page.
+
+## Adding an app
+
+An app is four functions and one line in `APPS[]` at the bottom of `screens.c`. The line gives its name (for
+logs), tile label, description, kind (`APP`, `MENU` or `ACTION`), which folder it sits in (`A_HOME`,
+`A_TESTS`, ...) and its functions. A folder needs only a line and an icon.
 
 | Function | When | What to do |
 |---|---|---|
-| `enter()` | the screen becomes current | draw everything that never changes (background, labels) |
-| `input(code)` | a commander input or the Home / NAV / MEDIA key arrives | return 1 if used. Unused tilt left/right moves to the previous/next screen; unused Home goes to the first screen |
+| `enter()` | the app becomes current | draw everything that never changes (background, labels) |
+| `input(code)` | a commander input or the Home / NAV / MEDIA key arrives | return 1 if used. Unused Back goes up a level; unused Home opens HOME |
 | `draw(car)` | every frame | redraw only what changes |
+| `icon(cx, cy)` | the tile is drawn | draw the tile picture centred there, within about 110x90 pixels; `rect`, `rrect`, `disc` and `tri` are available |
 
 `car` (`Car` in `tools/screen.h`) holds boost, the four temperatures (`NOVAL` when the car gives nothing),
 the status text, the clock and a running time for animation. Drawing is `rect()` and `text()` with the
 three sizes in `tools/font.h`; text only touches brightness, so it is white or grey, and colour comes from
 the rectangle under it.
 
-Three screens exist: `boost` (press resets the peak), `commander` (shows what the knob sends; the
-smallest example of a screen that uses input) and `mirror test` (asks the dongle to run an experiment,
-through `screen_action()`; the simulator only reports that it was asked).
+The apps so far: `boost` (press resets the peak), `commander` (tile KNOB: shows what the knob sends; the
+smallest example of an app that uses input) and `mirror test` (tile AIRPLAY: asks the dongle to run an
+experiment through `screen_action()`). For actions, the simulator only reports what was asked.
 
 ## What differs from the car
 
@@ -54,6 +70,6 @@ through `screen_action()`; the simulator only reports that it was asked).
   every frame will look fine here and crawl in the car.
 - **Inputs.** Screens get the knob, press, Back, tilt, Home, NAV and MEDIA. Call answer/decline, track skip
   and the talk button always go to the phone; holding call-decline toggles CarPlay. Tilt right and tilt up (112, 113) are assumed codes: only left (111) and down (114)
-  have been seen in a log.
+  have been seen in a log. The grid works with the knob alone (turn and press), so it does not depend on them.
 - **Picture quality.** No H.264 here. `gauge -demo -o out.h264 -n 100` on a computer shows the encoded result.
 - **Clock.** The page uses the computer's time; the dongle's clock is set by the phone.

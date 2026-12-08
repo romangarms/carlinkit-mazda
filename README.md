@@ -36,8 +36,9 @@ In the car:
 
 - **CarPlay** comes up as usual.
 - **Hold call-decline** for most of a second (or press it twice) to switch to our screens and back.
-- On our screens: **tilt left/right** changes screen, **press** resets the boost peak, **Home** goes to the
-  first screen. Call buttons, track skip and Siri still go to the phone.
+- Our screens open on BOOST. **Home** opens a grid of apps (BOOST, TESTS, CARPLAY): **turn** the knob to
+  pick, **press** to open, **Back** to go up a level. On BOOST, press resets the peak. Call buttons, track
+  skip and Siri still go to the phone.
 - **Screen mirroring:** about half a minute after start, "Mazda Mirror" appears under Screen Mirroring on the
   phone. Use it parked. Landscape is the orientation that fits; see `docs/airplay.md` for what gets cropped.
 
@@ -76,7 +77,7 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`) |
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
-| `tools/mirror_test.sh` | The parked-car experiment behind the MIRROR TEST screen |
+| `tools/mirror_test.sh` | The parked-car experiment behind TESTS > AIRPLAY |
 | `tools/hu.c`, `tools/optest.c`, `tools/encbench.c` | Stand-in head unit for desk tests, OBD link test, encoder benchmark |
 | `tools/build_all.sh` and the `build*.sh` beside it | Build from source |
 | `clip/` | Make a test clip the car can decode in the middle of a CarPlay session |

@@ -48,8 +48,9 @@ to check when a tile reads wrong or stays at `--`.
 
 What is drawn lives in `tools/screens.c`, shared with the desktop simulator (`docs/simulator.md`). While our
 screen is showing, the injector holds the commander's inputs back from CarPlay and hands them to the current
-screen instead: tilt left/right changes screen, press resets the boost peak, Home returns to the first
-screen, and NAV / MEDIA are there for screens to use. Call answer/decline, track skip and the talk button
+screen instead. Home opens the app grid (turn or tilt to pick, press to open, Back goes up a level), press on
+BOOST resets the peak, and NAV / MEDIA are there for screens to use. The CARPLAY tile hands the screen back
+to the phone, the same as the call-decline toggle. Call answer/decline, track skip and the talk button
 always go to the phone; holding call-decline is the way back to CarPlay.
 
 ## How the pieces fit
