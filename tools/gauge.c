@@ -5,9 +5,17 @@
 //   gauge [-s socket, default /tmp/gauge.sock] [-f frames per second, default 10]
 //         [-demo  made-up values instead of OBD]  [-o file.h264 -n frames  write a stream to a file and exit]
 //
+// Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
+// reads or clears trouble codes. It works on its own Car and copies it to a shared one after each answer, so a
+// slow or silent car never holds up a frame. The main thread talks to mitm, draws and encodes: each frame it
+// copies the shared Car and draws the copy. Only the main thread calls screen_*.
+// What is asked for comes from the screens: the main thread calls screen_wants() each frame (every 200 ms while
+// CarPlay is showing) and hands the answer to the thread, which asks for each wanted value at its rate. While
+// nothing is wanted (CarPlay showing) the thread asks the car nothing and only keeps the adapter open.
+//
 // Talks to mitm over a Unix socket. mitm -> gauge, one byte each:
 //   'R' <frame_num bits> <poc bits>   run, starting with a key frame, with slice headers laid out for the phone's SPS
-//   'P'                               pause (nothing is polled or encoded while CarPlay is on screen)
+//   'P'                               pause (nothing is encoded while CarPlay is on screen)
 //   'K'                               next frame must be a key frame
 //   'I' <uint32 code>                 a commander input that was kept from the phone while we are shown (100/101 turn
 //                                     left/right, 104/105 press/release, 106 back, 111-114 tilt). Passed to the current screen (tools/screens.c).
@@ -20,6 +28,7 @@
 #include "openport.h"
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -29,11 +38,19 @@
 #define H SH
 
 static uint8_t *Y,*U,*V;             // the picture: I420 planes owned by the encoder, drawn into by tools/screens.c
+static int demo;                     // set before the OBD thread starts, read-only after
 
-// ---------------------------------------------------------------- engine data
+// ---------------------------------------------------------------- shared between the two threads, under mu
+static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
+static Car pub;                                       // the OBD thread's latest Car
+static uint8_t sh_want[256]; static int sh_flags, sh_shown;   // what the screens want (screen_wants), from the main thread; our screen is showing
+static int dtc_req;                                   // 1 read trouble codes, 2 clear then read; the thread takes it
+
+// ---------------------------------------------------------------- engine data (OBD thread only)
 // Standard OBD-II (mode 01) where the engine computer offers it, Mazda-specific (mode 22) where it does not.
 // The Mazda ones come from community lists and are NOT verified for this car; each is only shown while its
 // value is plausible, and the first raw answers are logged so the choice can be checked and fixed.
+// These are the boost screen's set (W_BOOST); other screens ask for plain mode 01 values through want[].
 //
 //   boost     01 0B manifold pressure (1 byte, clips at 255 kPa = ~22 psi), or wide: 01 87 / 01 70 (1/32 kPa)
 //   coolant   01 05
@@ -41,83 +58,222 @@ static uint8_t *Y,*U,*V;             // the picture: I420 planes owned by the en
 //   IAT2      charge air after the intercooler: 01 77 (charge air cooler temp) sensor 2 or 1, else 01 68 sensor 2
 //   trans     22 1E1C from the transmission module (7E1 -> 7E9), else from the engine computer. Two scalings are
 //             in circulation, (16 bit)/16 and (16 bit)/80 C; the one nearer to coolant temperature is used.
-static Car view; static int demo;
+static Car E;                                         // the thread's own Car; copied to pub by publish()
+static uint8_t want[256]; static int wflags; static double due[256];   // this pass's wants; when each PID is next due
 static int ext_pid, ext_bad, surveyed, survey_n; static double map_ext=-1, survey_at;
 static int op_ok, ecu_ok, misses, baro=101, map_kpa=101; static double next_try, rate_t0; static long samples, rate_n; static double obd_rate;
-static uint8_t sup[5][4]; static int sup_n;                                   // supported-value bitmaps for 01-20, 21-40, ...
-static int has(int pid){ int r=(pid-1)/0x20, k=(pid-1)%0x20; return r<sup_n&&((sup[r][k/8]>>(7-k%8))&1); }
+static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; return r<E.sup_n&&((E.sup[r][k/8]>>(7-k%8))&1); }
+// R_FAST is "as often as possible", capped at 20 a second: one request takes 10-30 ms, and the thread must leave
+// time for the other wanted values and for CarPlay's share of the one CPU.
+static double interval(int r){ return r>=R_FAST?0.05:r==R_MED?0.2:1.0; }
 static int oil_src, iat2_src, trans_src, trans_div; static double coolant_c=-100; static double tile_t[4];
 static void hexs(char*o,const uint8_t*b,int n){ o[0]=0; for(int i=0;i<n&&i<16;i++)sprintf(o+3*i,"%02x ",b[i]); }
+static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }
 static void obd_connect(void){ char ver[200];
-  if(op_ok||demo||now()<next_try)return; next_try=now()+3;
+  if(op_ok||now()<next_try)return; next_try=now()+3;
   int r=op_connect(ver); if(r==0){ op_ok=1; misses=0; LOG("adapter ready: %s",ver); } else if(r!=-1)LOG("adapter found but not usable (step %d)",r);
 }
-static int f_from_c(double c){ return (int)lround(c*9.0/5.0+32); }
-static void set_tile(int k,double c){ if(c<-40||c>215)return; view.tile[k]=f_from_c(c); tile_t[k]=now(); }
-// ask once, log the raw answer; used by the survey below
-static int ask(const char*what,uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a){ char hx[60]; int n=obd_to(tx,rx,q,qn,a,200);
-  if(n>0){ hexs(hx,a,n); LOG("  %-34s %03x: %s",what,tx,hx); } else if(n==-3)LOG("  %-34s %03x: refused (code %02x)",what,tx,a[0]); else LOG("  %-34s %03x: no answer",what,tx);
+static void lost(void){ LOG("lost the adapter (USB); will look for it again"); close(fd); fd=-1; op_ok=ecu_ok=0; E.have=0; publish(); }
+// Every request to the car goes through here. Any answer, even a refusal, means the car is awake; only timeouts
+// count as misses. Every mode 01 answer from the engine computer is kept in E.pid, whoever asked for it.
+static int req(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int ms){
+  if(!op_ok)return -9;
+  int n=obd_to(tx,rx,q,qn,a,ms);
+  if(n==-9){ lost(); return -9; }
+  if(n>0||n==-3){ if(!ecu_ok)LOG("engine computer is answering"); ecu_ok=E.have=1; misses=0; samples++; rate_n++;
+    if(n>=2&&qn==2&&q[0]==0x01&&rx==0x7E8){ int p=q[1]; Pid*d=&E.pid[p]; d->n=n-2>(int)sizeof d->b?(int)sizeof d->b:n-2; memcpy(d->b,a+2,d->n); d->t=now()-t0;
+      if(want[p])due[p]=now()+interval(want[p]); }
+    publish(); }
+  else if(++misses>12&&ecu_ok){ LOG("engine computer stopped answering"); ecu_ok=E.have=0; }
   return n; }
-// One-time look at what this car offers. Decides where oil, IAT2, trans and wide pressure come from.
-static void survey(void){ uint8_t a[64]; int n; surveyed=1; sup_n=0; survey_n++; int o_ext=ext_pid,o_oil=oil_src,o_iat=iat2_src,o_tr=trans_src; oil_src=iat2_src=trans_src=0;
+static int f_from_c(double c){ return (int)lround(c*9.0/5.0+32); }
+static void set_tile(int k,double c){ if(c<-40||c>215)return; E.tile[k]=f_from_c(c); tile_t[k]=now(); }
+// ask once, log the raw answer; used by the survey below
+static int ask(const char*what,uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a){ char hx[60]; int n=req(tx,rx,q,qn,a,200);
+  if(n>0){ hexs(hx,a,n); LOG("  %-34s %03x: %s",what,tx,hx); } else if(n==-3)LOG("  %-34s %03x: refused (code %02x)",what,tx,a[0]); else if(n==-1)LOG("  %-34s %03x: no answer",what,tx);
+  return n; }
+// One-time look at what this car offers: the supported-value bitmaps (E.sup, for all screens) and where oil, IAT2,
+// trans and wide pressure come from (for the boost set).
+static void survey(void){ uint8_t a[64],s[7][4]; int n,sn=0; surveyed=1; survey_n++; int o_ext=ext_pid,o_oil=oil_src,o_iat=iat2_src,o_tr=trans_src; oil_src=iat2_src=trans_src=0;
   LOG("survey of what the car offers (pass %d):",survey_n);
-  for(int base=0;base<=0x80&&sup_n<5;base+=0x20){ const uint8_t q[]={0x01,(uint8_t)base}; n=obd(q,2,a,300); if(n<6)break; memcpy(sup[sup_n++],a+2,4); LOG("  supported values %02x-%02x: %02x %02x %02x %02x",base+1,base+0x20,a[2],a[3],a[4],a[5]); if(!(a[5]&1))break; }
+  for(int base=0;base<=0xC0&&sn<7;base+=0x20){ const uint8_t q[]={0x01,(uint8_t)base}; n=req(0x7E0,0x7E8,q,2,a,300); if(n<6)break; memcpy(s[sn++],a+2,4); LOG("  supported values %02x-%02x: %02x %02x %02x %02x",base+1,base+0x20,a[2],a[3],a[4],a[5]); if(!(a[5]&1))break; }
+  if(sn){ memcpy(E.sup,s,sizeof s); E.sup_n=sn; publish(); }        // keep an earlier walk if this one got nothing
+  if(!op_ok){ surveyed=0; return; }
   { const uint8_t q1[]={0x01,0x5C},q2[]={0x22,0x13,0x10};
-    if((!sup_n||has(0x5C))&&ask("oil temp, standard (01 5C)",0x7E0,0x7E8,q1,2,a)>=3)oil_src=1;
+    if((!E.sup_n||has(0x5C))&&ask("oil temp, standard (01 5C)",0x7E0,0x7E8,q1,2,a)>=3)oil_src=1;
     n=ask("oil temp, Mazda (22 1310)",0x7E0,0x7E8,q2,3,a); if(!oil_src&&n>=5)oil_src=2; }
   { const uint8_t q1[]={0x01,0x77},q2[]={0x01,0x68},q3[]={0x22,0xF4,0x77},q4[]={0x22,0xF4,0x46},q5[]={0x01,0x0F};
     ask("intake air temp (01 0F)",0x7E0,0x7E8,q5,2,a);
-    if((!sup_n||has(0x77))&&(n=ask("charge air cooler temp (01 77)",0x7E0,0x7E8,q1,2,a))>=4)iat2_src=(n>=5&&(a[2]&2))?2:1;
-    if((!sup_n||has(0x68))&&(n=ask("intake air temp sensors (01 68)",0x7E0,0x7E8,q2,2,a))>=5&&!iat2_src&&(a[2]&2))iat2_src=3;
+    if((!E.sup_n||has(0x77))&&(n=ask("charge air cooler temp (01 77)",0x7E0,0x7E8,q1,2,a))>=4)iat2_src=(n>=5&&(a[2]&2))?2:1;
+    if((!E.sup_n||has(0x68))&&(n=ask("intake air temp sensors (01 68)",0x7E0,0x7E8,q2,2,a))>=5&&!iat2_src&&(a[2]&2))iat2_src=3;
     ask("charge air cooler temp, Mazda (22 F477)",0x7E0,0x7E8,q3,3,a); ask("boosted air temp, Mazda (22 F446)",0x7E0,0x7E8,q4,3,a); }
   { const uint8_t q[]={0x22,0x1E,0x1C};
     if(ask("trans fluid temp (22 1E1C), trans module",0x7E1,0x7E9,q,3,a)>=5)trans_src=1;
     n=ask("trans fluid temp (22 1E1C), engine computer",0x7E0,0x7E8,q,3,a); if(!trans_src&&n>=5)trans_src=2; }
   { const uint8_t q1[]={0x01,0x70},q2[]={0x01,0x87},q3[]={0x22,0xF4,0x70},q4[]={0x01,0x33};
-    ext_pid=0; if((!sup_n||has(0x87))&&ask("manifold pressure, wide (01 87)",0x7E0,0x7E8,q2,2,a)>=5)ext_pid=0x87;
-    if(!ext_pid&&(!sup_n||has(0x70))&&ask("boost pressure control (01 70)",0x7E0,0x7E8,q1,2,a)>=7)ext_pid=0x70;
+    ext_pid=0; if((!E.sup_n||has(0x87))&&ask("manifold pressure, wide (01 87)",0x7E0,0x7E8,q2,2,a)>=5)ext_pid=0x87;
+    if(!ext_pid&&(!E.sup_n||has(0x70))&&ask("boost pressure control (01 70)",0x7E0,0x7E8,q1,2,a)>=7)ext_pid=0x70;
     ask("manifold pressure, Mazda (22 F470)",0x7E0,0x7E8,q3,3,a); ask("barometer (01 33)",0x7E0,0x7E8,q4,2,a); }
   if(!ext_pid)ext_pid=o_ext; if(!oil_src)oil_src=o_oil; if(!iat2_src)iat2_src=o_iat; if(!trans_src)trans_src=o_tr;
+  if(!op_ok){ surveyed=0; return; }                                   // adapter unplugged halfway: start over when it is back
   LOG("using: wide pressure %s; oil %s; IAT2 %s; trans %s",ext_pid==0x87?"PID 87":ext_pid==0x70?"PID 70":"none (clips at 255 kPa)",
       oil_src==1?"01 5C":oil_src==2?"22 1310":"none", iat2_src==1?"01 77 sensor 1":iat2_src==2?"01 77 sensor 2":iat2_src==3?"01 68 sensor 2":"none", trans_src==1?"22 1E1C at 7E1":trans_src==2?"22 1E1C at 7E0":"none");
   // An engine computer that has only just woken can miss some of these. Look again a few times if anything is missing.
-  if((!sup_n||!ext_pid||!oil_src||!iat2_src||!trans_src)&&survey_n<8){ surveyed=0; survey_at=now()+6; LOG("something is missing; the survey will run again in a few seconds"); }
+  if((!E.sup_n||!ext_pid||!oil_src||!iat2_src||!trans_src)&&survey_n<8){ surveyed=0; survey_at=now()+6; LOG("something is missing; the survey will run again in a few seconds"); }
 }
-static void lost(void){ LOG("lost the adapter (USB); will look for it again"); close(fd); fd=-1; op_ok=ecu_ok=0; view.have=0; }
-static void obd_step(int frame){ uint8_t a[64]; int n;
-  for(int k=0;k<4;k++)if(view.tile[k]!=NOVAL&&!demo&&now()-tile_t[k]>6)view.tile[k]=NOVAL;          // stale -> "--"
-  if(demo){ double t=frame/10.0; map_kpa=(int)(101+(95*sin(t*0.7)+30*sin(t*2.1))*(sin(t*0.13)>-0.3)); if(map_kpa<25)map_kpa=25; if(map_kpa>250)map_kpa=250;
-    view.have=1; view.tile[T_COOLANT]=192; view.tile[T_OIL]=205; view.tile[T_TRANS]=188; view.tile[T_IAT2]=(int)(96+14*sin(t*0.3)); strcpy(view.status,"DEMO VALUES"); goto calc; }
-  obd_connect();
-  if(!op_ok){ view.have=0; strcpy(view.status,"NO OBD ADAPTER"); return; }
-  { const uint8_t q[]={0x01,0x0B}; n=obd(q,2,a,80); }
-  if(n==-9){ lost(); return; }
-  if(n>=3){ map_kpa=a[2]; if(!ecu_ok)LOG("engine computer is answering"); ecu_ok=1; misses=0; samples++; rate_n++; }
-  else if(++misses>12){ if(ecu_ok)LOG("engine computer stopped answering"); ecu_ok=0; }
-  if(!ecu_ok){ view.have=0; strcpy(view.status,"ENGINE COMPUTER SILENT"); return; }
-  if(!surveyed&&now()>=survey_at)survey();
-  if(ext_pid&&!ext_bad){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; int m=obd(q,2,a,60); double v=-1;
-    if(m==-9){ lost(); return; }
+// The boost screen's set, 10 times a second (the frame rate; reading faster would only cost CPU): manifold
+// pressure, the wide one beside it, and one of the five slow values.
+static void boost_step(void){ uint8_t a[64]; int n; static double last;
+  if(now()-last<0.1)return; last=now();
+  { const uint8_t q[]={0x01,0x0B}; n=req(0x7E0,0x7E8,q,2,a,80); }
+  if(n>=3)map_kpa=a[2];
+  if(!ecu_ok)return;
+  if(ext_pid&&!ext_bad){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; int m=req(0x7E0,0x7E8,q,2,a,60); double v=-1;
+    if(m==-9)return;
     if(ext_pid==0x87&&m>=5)v=(a[3]*256+a[4])/32.0; else if(ext_pid==0x70&&m>=7)v=(a[5]*256+a[6])/32.0;
     if(v>=0){ static int disagree; if(map_kpa<245&&fabs(v-map_kpa)>12){ if(++disagree>5){ ext_bad=1; map_ext=-1; LOG("PID %02x disagrees with PID 0B (%.1f vs %d kPa); ignoring it",ext_pid,v,map_kpa); } } else { disagree=0; map_ext=v; } } }
-  { static int turn; int k=turn++%5;                     // one slow value per frame: coolant, oil, trans, IAT2, barometer
-    if(k==0){ const uint8_t q[]={0x01,0x05}; n=obd(q,2,a,60); if(n>=3){ coolant_c=a[2]-40; set_tile(T_COOLANT,coolant_c); } }
-    else if(k==1&&oil_src){ if(oil_src==1){ const uint8_t q[]={0x01,0x5C}; n=obd(q,2,a,60); if(n>=3)set_tile(T_OIL,a[2]-40); }
-                            else { const uint8_t q[]={0x22,0x13,0x10}; n=obd(q,3,a,60); if(n>=5)set_tile(T_OIL,(a[3]*256+a[4])/100.0-40); } }
-    else if(k==2&&trans_src){ const uint8_t q[]={0x22,0x1E,0x1C}; n=trans_src==1?obd_to(0x7E1,0x7E9,q,3,a,60):obd(q,3,a,60);
+  { static int turn; int k=turn++%5;                                  // rotating: coolant, oil, trans, IAT2, barometer
+    if(k==0){ const uint8_t q[]={0x01,0x05}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3){ coolant_c=a[2]-40; set_tile(T_COOLANT,coolant_c); } }
+    else if(k==1&&oil_src){ if(oil_src==1){ const uint8_t q[]={0x01,0x5C}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3)set_tile(T_OIL,a[2]-40); }
+                            else { const uint8_t q[]={0x22,0x13,0x10}; n=req(0x7E0,0x7E8,q,3,a,60); if(n>=5)set_tile(T_OIL,(a[3]*256+a[4])/100.0-40); } }
+    else if(k==2&&trans_src){ const uint8_t q[]={0x22,0x1E,0x1C}; n=trans_src==1?req(0x7E1,0x7E9,q,3,a,60):req(0x7E0,0x7E8,q,3,a,60);
       if(n>=5){ int raw=(int16_t)(a[3]<<8|a[4]); double c16=raw/16.0,c80=raw/80.0;
         if(!trans_div&&coolant_c>-50){ trans_div=fabs(c16-coolant_c)<=fabs(c80-coolant_c)?16:80; LOG("trans temp raw %d: /16 = %.0f C, /80 = %.0f C, coolant %.0f C -> using /%d",raw,c16,c80,coolant_c,trans_div); }
         if(trans_div)set_tile(T_TRANS,trans_div==16?c16:c80); } }
-    else if(k==3&&iat2_src){ const uint8_t q[]={0x01,(uint8_t)(iat2_src==3?0x68:0x77)}; n=obd(q,2,a,60); if(n>=5&&iat2_src!=1)set_tile(T_IAT2,a[4]-40); else if(n>=4&&iat2_src==1)set_tile(T_IAT2,a[3]-40); }
-    else if(k==4&&(turn/5)%20==1){ const uint8_t q[]={0x01,0x33}; n=obd(q,2,a,60); if(n>=3&&a[2]>60&&a[2]<110)baro=a[2]; }
-    else n=0;
-    if(n==-9){ lost(); return; } }
-  view.have=1;
-  if(now()-rate_t0>=2){ obd_rate=rate_n/(now()-rate_t0); rate_t0=now(); rate_n=0; }
-  snprintf(view.status,sizeof view.status,"OBD %.0f/s%s",obd_rate,map_ext<0&&map_kpa>=254?"  SENSOR AT LIMIT":"");
-calc:
-  view.boost_psi=((map_ext>=0&&!demo?map_ext:map_kpa)-baro)*0.145038;
+    else if(k==3&&iat2_src){ const uint8_t q[]={0x01,(uint8_t)(iat2_src==3?0x68:0x77)}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=5&&iat2_src!=1)set_tile(T_IAT2,a[4]-40); else if(n>=4&&iat2_src==1)set_tile(T_IAT2,a[3]-40); }
+    else if(k==4&&(turn/5)%20==1){ const uint8_t q[]={0x01,0x33}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3&&a[2]>60&&a[2]<110)baro=a[2]; } }
+  E.boost_psi=((map_ext>=0?map_ext:map_kpa)-baro)*0.145038;
 }
+// The mode 01 values the screens want, most overdue first (relative to their interval), at most 6 per pass so the
+// boost set and new wants are not starved. A value that times out is left alone for 2 s: each miss costs 80 ms.
+static void poll_wanted(void){ uint8_t a[64];
+  for(int k=0;k<6&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
+    for(int p=0;p<256;p++){ if(!want[p]||(E.sup_n&&!has(p)))continue; double l=(t-due[p])/interval(want[p]); if(l>=0&&(best<0||l>bl)){ best=p; bl=l; } }
+    if(best<0)return;
+    const uint8_t q[]={0x01,(uint8_t)best}; int n=req(0x7E0,0x7E8,q,2,a,80);
+    if(n==-9)return;
+    if(n<2)due[best]=now()+(n==-1?2.0:interval(want[best])); } }   // an answer already set due[] in req()
+static void set_status(void){
+  for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
+  if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
+  if(!ecu_ok){ strcpy(E.status,"ENGINE COMPUTER SILENT"); return; }
+  if(now()-rate_t0>=2){ obd_rate=rate_n/(now()-rate_t0); rate_t0=now(); rate_n=0; }
+  snprintf(E.status,sizeof E.status,"OBD %.0f/s%s",obd_rate,(wflags&W_BOOST)&&map_ext<0&&map_kpa>=254?"  SENSOR AT LIMIT":"");
+}
+
+// ---------------------------------------------------------------- trouble codes (OBD thread)
+static void dtc_txt(uint16_t c,char*o){ sprintf(o,"%c%d%03X","PCBU"[c>>14],(c>>12)&3,c&0xFFF); }
+static void dtc_done(int ok){ E.dtc_state=ok?DTC_DONE:DTC_FAILED; E.dtc_seq++; publish(); }
+// r = 1: read; 2: clear (mode 04) on the engine computer and the transmission module, then read.
+// A clear answer can take seconds (the module says 7F 78 "wait" meanwhile; obd_to waits through it).
+static void dtc_run(int r){ uint8_t a[64]; char s[8]; int n,eng=0; static const uint32_t tx[2]={0x7E0,0x7E1}; static const char*nm[2]={"engine","transmission"};
+  static const uint8_t modes[3]={0x03,0x07,0x0A}; static const char*kn[3]={"stored","pending","permanent"};
+  E.dtc_state=DTC_BUSY; publish();
+  if(!op_ok){ LOG("trouble codes: no adapter"); dtc_done(0); return; }
+  if(r==2){ const uint8_t q[]={0x04};
+    for(int e=0;e<2;e++){ n=req(tx[e],tx[e]+8,q,1,a,3000); if(n==-9){ dtc_done(0); return; }
+      if(n>=1)LOG("clear trouble codes, %s: done",nm[e]); else if(n==-3)LOG("clear trouble codes, %s: refused (code %02x)",nm[e],a[0]); else LOG("clear trouble codes, %s: no answer",nm[e]);
+      if(!e)E.dtc_clear=n>=1?1:n==-3?-(int)a[0]:-1; } }
+  else E.dtc_clear=0;
+  E.dtc_n=0;
+  for(int e=0;e<2;e++)for(int k=0;k<3;k++){ const uint8_t q[]={modes[k]}; n=req(tx[e],tx[e]+8,q,1,a,500);
+    if(n==-9){ dtc_done(0); return; }
+    if(n==-3){ LOG("trouble codes, %s, %s (%02x): refused (code %02x)",nm[e],kn[k],modes[k],a[0]); continue; }
+    if(n<1){ LOG("trouble codes, %s, %s (%02x): no answer",nm[e],kn[k],modes[k]); continue; }
+    if(!e)eng=1;
+    int c=n>=2?a[1]:0; LOG("trouble codes, %s, %s (%02x): %d",nm[e],kn[k],modes[k],c);    // CAN: <mode|40> <count> <hi> <lo> ...
+    for(int i=0;i<c&&3+2*i<n;i++){ uint16_t code=a[2+2*i]<<8|a[3+2*i]; if(!code)continue; dtc_txt(code,s); LOG("  %s",s);
+      if(E.dtc_n<DTC_MAX)E.dtc[E.dtc_n++]=(Dtc){code,(uint8_t)k,(uint8_t)e}; } }
+  dtc_done(eng);
+}
+
+// ---------------------------------------------------------------- demo (-demo): made-up values, on the OBD thread
+static uint8_t u8(double v){ return v<0?0:v>255?255:(uint8_t)lround(v); }
+static int w16(uint8_t*b,double v){ int x=v<0?0:v>65535?65535:(int)lround(v); b[0]=x>>8; b[1]=x; return 2; }
+// raw data bytes for one PID, as this car would send them
+static int demo_pid(int p,double t,uint8_t*b){ double rpm=1800+1400*sin(t*0.4)+300*sin(t*1.7), spd=60+40*sin(t*0.05), thr=18+14*sin(t*0.4);
+  memset(b,0,11);
+  if(p%0x20==0){ if(p/0x20<E.sup_n)memcpy(b,E.sup[p/0x20],4); return 4; }
+  switch(p){
+  case 0x01: case 0x41: b[1]=0x07; b[2]=0xE5; return 4;                 // MIL off, no codes, monitors complete
+  case 0x03: b[0]=2; return 2;                                            // closed loop
+  case 0x04: b[0]=u8((25+15*sin(t*0.4))*2.55); return 1;
+  case 0x05: b[0]=129; return 1;                                          // 89 C
+  case 0x06: b[0]=u8(128+6*sin(t*1.3)); return 1;
+  case 0x07: b[0]=130; return 1;
+  case 0x0A: b[0]=100; return 1;
+  case 0x0B: b[0]=u8(map_kpa); return 1;
+  case 0x0C: w16(b,rpm*4); return 2;
+  case 0x0D: b[0]=u8(spd); return 1;
+  case 0x0E: b[0]=u8((15+5*sin(t*0.9)+64)*2); return 1;
+  case 0x0F: b[0]=70; return 1;                                           // 30 C
+  case 0x10: w16(b,(3+rpm/250)*100); return 2;
+  case 0x11: case 0x45: case 0x47: case 0x49: case 0x4A: case 0x4C: b[0]=u8(thr*2.55); return 1;
+  case 0x13: b[0]=0x03; return 1;
+  case 0x14: case 0x15: b[0]=0x5A; b[1]=0x80; return 2;
+  case 0x1C: b[0]=0x01; return 1;
+  case 0x1F: w16(b,t); return 2;
+  case 0x21: return 2;
+  case 0x23: w16(b,500+200*sin(t*0.4)); return 2;                         // 10 kPa units
+  case 0x2C: return 1;
+  case 0x2E: b[0]=51; return 1;
+  case 0x2F: b[0]=153; return 1;                                          // 60 %
+  case 0x30: b[0]=12; return 1;
+  case 0x31: w16(b,1234); return 2;
+  case 0x32: return 2;
+  case 0x33: b[0]=101; return 1;
+  case 0x34: b[0]=0x80; b[2]=0x80; return 4;
+  case 0x3C: w16(b,(600+40)*10); return 2;                                 // 600 C
+  case 0x42: w16(b,14100+150*sin(t*0.2)); return 2;                       // 14.1 V
+  case 0x43: w16(b,(30+20*sin(t*0.4))*2.55); return 2;
+  case 0x44: w16(b,32768); return 2;
+  case 0x46: b[0]=60; return 1;                                           // 20 C outside
+  case 0x51: b[0]=1; return 1;
+  case 0x55: case 0x56: b[0]=b[1]=0x80; return 2;
+  case 0x59: w16(b,500+200*sin(t*0.4)); return 2;
+  case 0x62: b[0]=u8(125+thr); return 1;
+  case 0x63: w16(b,420); return 2;
+  case 0x66: b[0]=1; w16(b+1,(3+rpm/250)*32); return 5;
+  case 0x67: b[0]=1; b[1]=129; return 3;
+  case 0x68: b[0]=3; b[1]=70; b[2]=u8(36+8*sin(t*0.3)+40); return 7;     // sensor 2 = IAT2
+  case 0x6C: b[0]=1; b[1]=u8(thr*2.55); return 5;
+  case 0x6D: return 11;
+  case 0x87: b[0]=1; w16(b+1,map_kpa*32); return 5;
+  case 0x8E: b[0]=135; return 1;
+  case 0x9D: w16(b,75+30*sin(t*0.4)); return 4;                           // 1.5 g/s
+  case 0x9E: w16(b,250); return 2;
+  default: b[0]=0x40; return 2; } }
+static int demo_cleared;
+static void demo_step(void){ double t=now()-t0;
+  map_kpa=(int)(101+(95*sin(t*0.7)+30*sin(t*2.1))*(sin(t*0.13)>-0.3)); if(map_kpa<25)map_kpa=25; if(map_kpa>250)map_kpa=250;
+  E.have=1; E.tile[T_COOLANT]=192; E.tile[T_OIL]=205; E.tile[T_TRANS]=188; E.tile[T_IAT2]=(int)(96+14*sin(t*0.3)); strcpy(E.status,"DEMO VALUES");
+  E.boost_psi=(map_kpa-baro)*0.145038;
+  if(!E.sup_n){ static const uint8_t s[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
+    memcpy(E.sup,s,sizeof s); E.sup_n=5; }
+  for(int p=0;p<=0xA0;p++)if(has(p)){ Pid*d=&E.pid[p]; d->n=demo_pid(p,t,d->b); d->t=t; } }
+static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?1500000:800000);   // the real thing takes a second or more
+  E.dtc_clear=r==2?1:0; if(r==2)demo_cleared=1; E.dtc_n=0;
+  if(!demo_cleared){ E.dtc[0]=(Dtc){0x0301,DTC_STORED,0}; E.dtc[1]=(Dtc){0x0420,DTC_PENDING,0}; E.dtc_n=2; }
+  LOG("demo trouble codes: %s, %d codes",r==2?"cleared":"read",E.dtc_n); dtc_done(1); }
+
+// ---------------------------------------------------------------- the OBD thread
+static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
+  for(;;){ double ps=now(), pass=0.05; int dr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
+    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; pthread_mutex_unlock(&mu);
+    // screens ask only for values the survey says are offered, so until it has run they may want nothing (DATA does):
+    // while our screen shows, finding the engine computer and surveying it counts as wanted
+    if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0;
+    if(demo){ if(dr)demo_dtc(dr); demo_step(); publish(); }
+    else { obd_connect();
+      if(dr)dtc_run(dr);
+      else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or CarPlay is showing: ask the car nothing
+      else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
+      else { if(!surveyed&&now()>=survey_at)survey();
+        if(ecu_ok&&(wflags&W_BOOST))boost_step();
+        poll_wanted(); }
+      set_status(); publish(); }
+    double left=ps+pass-now(); if(left>0)usleep((useconds_t)(left*1e6)); }
+  return 0; }
 
 // ---------------------------------------------------------------- encoder
 static x264_t*enc; static x264_picture_t pic; static int have_pic, fn_bits=12, poc_bits=13;
@@ -138,39 +294,53 @@ static int enc_open(int fnb,int pocb){ char b[8];
 }
 static int wr(int s,const void*b,size_t n){ const char*p=b; while(n){ ssize_t r=write(s,p,n); if(r<0){ if(errno==EINTR)continue; return -1; } p+=r; n-=r; } return 0; }
 
+// ---------------------------------------------------------------- main thread: screens, encoder, injector
+// ask the screens what to read and hand it to the OBD thread
+static void wants(int shown){ uint8_t w[256]; memset(w,0,sizeof w); int f=screen_wants(w,shown);
+  pthread_mutex_lock(&mu); memcpy(sh_want,w,sizeof w); sh_flags=f; sh_shown=shown; pthread_mutex_unlock(&mu); }
+// act on what a screen asked for; returns 1 if it wants CarPlay back (the caller tells the injector)
+static int act(int a){
+  if(a==ACT_READ_DTC||a==ACT_CLEAR_DTC){ LOG("screen asked to %s trouble codes",a==ACT_CLEAR_DTC?"clear":"read");
+    pthread_mutex_lock(&mu); if(a==ACT_CLEAR_DTC||!dtc_req)dtc_req=a==ACT_CLEAR_DTC?2:1; pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }   // busy at once, so the screen never sees the old state
+  if(a==ACT_MIRROR_TEST){ LOG("screen asked for the mirroring experiment: starting /mnt/UPAN/mt2.sh");      // docs/airplay.md
+    if(system("[ -f /mnt/UPAN/mt2.sh ] && (sh /mnt/UPAN/mt2.sh 10 manual > /dev/null 2>&1 &)")){} }
+  if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
+  return a==ACT_CARPLAY; }
+
 int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0; double fps=10; int nframes=100;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atof(argv[++i]); else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]); }
   if(fps<1)fps=1; if(fps>30)fps=30;
-  for(int k=0;k<4;k++)view.tile[k]=NOVAL;
+  for(int k=0;k<T_COUNT;k++)E.tile[k]=NOVAL; strcpy(E.status,demo?"DEMO VALUES":"NO OBD ADAPTER"); pub=E;
   LOG("gauge starting: %g frames/s%s",fps,demo?", demo values":"");
-  int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0;
+  { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
+  static Car view;                                    // this frame's copy of pub (static: 7 KB is a lot for the stack of a small machine)
+  int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
-  double st_t=now(), st_enc=0; int st_n=0; rate_t0=now();
+  double st_t=now(), st_enc=0; int st_n=0;
   for(;;){
     if(!fo){
       if(sock<0){ sock=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un a; memset(&a,0,sizeof a); a.sun_family=AF_UNIX; strncpy(a.sun_path,sp,sizeof a.sun_path-1);
-        if(connect(sock,(struct sockaddr*)&a,sizeof a)){ close(sock); sock=-1; obd_connect(); sleep(1); continue; }
+        if(connect(sock,(struct sockaddr*)&a,sizeof a)){ close(sock); sock=-1; wants(0); sleep(1); continue; }
         LOG("connected to the injector at %s; waiting to be shown",sp); running=0; }
-      struct pollfd p={sock,POLLIN,0}; int pr=poll(&p,1,running?0:1000);
+      struct pollfd p={sock,POLLIN,0}; int pr=poll(&p,1,running?0:200);
       if(pr>0){ uint8_t c; if(read(sock,&c,1)!=1){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; }
         if(c=='R'){ uint8_t b[2]; if(read(sock,b,2)!=2){ close(sock); sock=-1; running=0; continue; }
           if(!enc||b[0]!=fn_bits||b[1]!=poc_bits){ if(enc_open(b[0],b[1])){ sleep(1); continue; } }
-          running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; rate_t0=now(); rate_n=0; LOG("shown"); }
+          running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; LOG("shown"); }
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
         else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code);
-          int act=screen_action();
-          if(act==ACT_CARPLAY){ uint8_t h[5]={0,0,0,0,'C'}; LOG("screen asked for CarPlay"); if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }
-          if(act==ACT_MIRROR_TEST){ LOG("screen asked for the mirroring experiment: starting /mnt/UPAN/mt2.sh");      // docs/airplay.md
-            if(system("[ -f /mnt/UPAN/mt2.sh ] && (sh /mnt/UPAN/mt2.sh 10 manual > /dev/null 2>&1 &)")){} } } } }
-      if(!running){ obd_connect(); continue; }
+          if(act(screen_action())){ uint8_t h[5]={0,0,0,0,'C'}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } } } }
+      if(!running){ if(now()>=wants_at){ wants(0); wants_at=now()+0.2; } continue; }   // CarPlay showing: usually nothing wanted, so the car is left alone
     }
     double fs=now();
-    obd_step(frame);
+    wants(1);
+    pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
     { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
     screen_draw(&view);
+    if(act(screen_action())&&!fo){ uint8_t h[5]={0,0,0,0,'C'}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
     pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO;
     x264_nal_t*nal; int nn; x264_picture_t po; double e0=now(); int sz=x264_encoder_encode(enc,&nal,&nn,&pic,&po); st_enc+=now()-e0; st_n++;
     if(sz<0){ LOG("encode error"); sleep(1); continue; }
@@ -179,6 +349,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0; double fp
       else { uint8_t h[5]; uint32_t l=sz; memcpy(h,&l,4); h[4]=key; if(wr(sock,h,5)||wr(sock,nal[0].p_payload,sz)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } }
     frame++;
     if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s, %.0f ms per frame to encode",frame,out,st_enc/st_n*1000); return 0; }
+    // the OBD thread's counters are read without the lock: only for this log line
     if(now()-st_t>=10){ LOG("%.1f frames/s, encode %.0f ms each; boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; }
     double left=fs+1.0/fps-now(); if(left>0&&!fo)usleep((useconds_t)(left*1e6));
   }

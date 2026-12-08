@@ -36,6 +36,9 @@ there are none. A tile shows `--` when the car gives nothing usable for it.
 
 What this car's engine computer offers (2021+ Mazda 3 2.5 Turbo): values 01-20 `fe 7f b8 13`, 21-40
 `a0 17 f0 11`, 41-60 `fe d0 8c 81`, 61-80 `67 18 00 01`, 81-A0 `02 04 00 0d`. Refused: `22 F477`, `22 F470`.
+The A0 bitmap says A1-C0 exist too; the survey now reads 01 A0 and 01 C0 as well (not yet seen in a log).
+Of note for later screens: `0C` rpm, `0D` speed, `2F` fuel level, `42` module voltage, `46` ambient, `9D` engine
+fuel rate (g/s, measured, not worked out from airflow).
 Tactrix detail that cost a day: ISO 15765 answers arrive as packet type `0x40`, not `0x00`.
 
 The first time the engine computer answers, the gauge runs a survey: it logs the supported-value bitmaps
@@ -55,7 +58,16 @@ always go to the phone; holding call-decline is the way back to CarPlay.
 
 ## How the pieces fit
 
-- **Paused unless shown.** While CarPlay is on screen the gauge neither polls nor encodes.
+- **Paused unless shown.** While CarPlay is on screen the gauge does not encode, and asks the car only for what
+  a screen wants in the background (nothing yet).
+- **Screens decide what is read.** OBD runs on its own thread. Each frame (every 200 ms while hidden) the main
+  thread asks `screen_wants()` and hands the answer over: mode 01 PIDs at about 1/s, 5/s or as fast as possible
+  (at most 20/s), plus the boost set (`W_BOOST`: 0B, the wide pressure and one of the five slow values, 10 times
+  a second, the same as the frame rate). Every mode 01 answer lands raw in `Car.pid[]` with its time; screens decode what they show. A PID
+  that times out is left alone for 2 s. Until the survey has run, a showing screen counts as wanting it.
+- **Trouble codes.** A screen asks with `ACT_READ_DTC` / `ACT_CLEAR_DTC`. Reading asks modes 03, 07 and 0A
+  (stored, pending, permanent) of the engine (7E0) and transmission (7E1), 500 ms each. Clearing sends 04 to
+  both, 3 s each, then reads again. Live values pause meanwhile. Codes and refusals go to the log.
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`
@@ -73,6 +85,10 @@ always go to the phone; holding call-decline is the way back to CarPlay.
 On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with made-up values.
 
 ## Not yet tested in the car
+
+- The OBD thread (boost still read 10 times a second, as before)
+- DATA (every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
+  with the engine running)
 
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug

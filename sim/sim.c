@@ -1,21 +1,127 @@
 // Simulator side of tools/screens.c: compiled to WebAssembly by sim/build.sh and driven by sim/index.html.
 // It owns the picture planes, feeds the screen a Car made of whatever the page's sliders say, and
 // converts the result to RGBA for a canvas. No encoder and no OBD here: this shows what a screen draws.
+// It also plays the engine computer: the mode 01 values this Mazda offers, made up from the sliders, and
+// trouble codes that can be read and cleared.
+#include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include "../tools/screen.h"
 #define EXPORT(n) __attribute__((export_name(#n)))
 static uint8_t Y[SW*SH],U[SW*SH/4],V[SW*SH/4],RGBA[SW*SH*4];
 static Car car;
-EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; screen_init(Y,U,V); }
-// field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute
+static double mph, rpm; static int has_codes, cleared;
+// what this car answers to 01 00, 01 20, .. 01 80 (logged on the real car)
+static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
+EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP); screen_init(Y,U,V); }
+// field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
+// 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back)
 EXPORT(sim_set) void sim_set(int field,double v){ if(field==0)car.have=v!=0; else if(field==1)car.boost_psi=v; else if(field>=2&&field<2+T_COUNT)car.tile[field-2]=(int)v;
-  else if(field==6)car.clock_ok=v!=0; else if(field==7)car.hour=(int)v; else if(field==8)car.minute=(int)v; }
+  else if(field==6)car.clock_ok=v!=0; else if(field==7)car.hour=(int)v; else if(field==8)car.minute=(int)v;
+  else if(field==9)mph=v; else if(field==10)rpm=v; else if(field==11){ if((v!=0)!=has_codes)cleared=0; has_codes=v!=0; } }
 static char status[48]; EXPORT(sim_status_buf) char*sim_status_buf(void){ return status; }       // page writes a C string here, then calls sim_frame
-static int last_action; EXPORT(sim_input) void sim_input(int code){ screen_input(code); int a=screen_action(); if(a)last_action=a; }
+
+// ---- the engine computer
+static int offered(int p){ int k=(p-1)/32,b=(p-1)%32; return p>0&&k<car.sup_n&&(car.sup[k][b/8]>>(7-b%8)&1); }
+static int clampi(double v,int lo,int hi){ return v<lo?lo:v>hi?hi:(int)v; }
+static void set(int p,int n,const int*b,double t){ Pid*d=&car.pid[p]; d->n=(uint8_t)n; for(int i=0;i<n&&i<11;i++)d->b[i]=(uint8_t)b[i]; d->t=t; }
+#define SETB(p,...) do{ static const int n_=sizeof((int[]){__VA_ARGS__})/sizeof(int); int b_[]={__VA_ARGS__}; set(p,n_,b_,t); }while(0)
+#define W16(v) clampi(v,0,65535)>>8, clampi(v,0,65535)&255
+static int codes_now(void){ return has_codes&&!cleared; }
+// plausible answers for every offered value, from the sliders plus slow wobbles
+static void fill(double t){
+  double ckph=mph*1.609, kpa=fmax(20,101.3+car.boost_psi*6.895), load=rpm>0?fmin(100,kpa/2.2):0, w=sin(t*1.3), w2=sin(t*0.37);
+  double cool=car.tile[T_COOLANT]==NOVAL?90:(car.tile[T_COOLANT]-32)*5/9.0, iat=car.tile[T_IAT2]==NOVAL?30:(car.tile[T_IAT2]-32)*5/9.0;
+  double maf=rpm/1000*kpa/101.3*14, thr=rpm>0?fmin(100,8+load*0.8):0, rail=rpm>0?(rpm>3000?1800:1100)+60*w:0;   // rail in 10 kPa
+  int mil=codes_now();
+  for(int p=1;p<=0xA0;p++){ if(p%32==0||!offered(p))continue;
+    switch(p){
+    case 0x01: SETB(p,(mil?0x80|1:0),0x07,0x65,0x00); break;
+    case 0x02: SETB(p,mil?0x03:0,mil?0x01:0); break;
+    case 0x03: SETB(p,rpm>0?(car.boost_psi>12?4:2):0,0); break;
+    case 0x04: SETB(p,clampi(load*2.55,0,255)); break;
+    case 0x05: SETB(p,clampi(cool+40,0,255)); break;
+    case 0x06: SETB(p,clampi(128+5*w,0,255)); break;
+    case 0x07: SETB(p,131); break;
+    case 0x0A: SETB(p,clampi(rpm>0?110+3*w:0,0,255)); break;
+    case 0x0B: SETB(p,clampi(kpa,0,255)); break;
+    case 0x0C: SETB(p,W16(rpm*4)); break;
+    case 0x0D: SETB(p,clampi(ckph,0,255)); break;
+    case 0x0E: SETB(p,clampi((12+6*w-car.boost_psi*0.3+64)*2,0,255)); break;
+    case 0x0F: SETB(p,clampi(iat+40,0,255)); break;
+    case 0x10: SETB(p,W16(maf*100)); break;
+    case 0x11: SETB(p,clampi(thr*2.55,0,255)); break;
+    case 0x13: SETB(p,0x03); break;
+    case 0x14: SETB(p,clampi(90+80*w,0,255),0xFF); break;
+    case 0x15: SETB(p,clampi(140+10*w2,0,255),clampi(128+2*w2,0,255)); break;
+    case 0x1C: SETB(p,1); break;
+    case 0x1F: SETB(p,W16(rpm>0?t:0)); break;
+    case 0x21: SETB(p,0,mil?14:0); break;
+    case 0x23: SETB(p,W16(rail)); break;
+    case 0x2C: SETB(p,clampi(rpm>0?20+10*w2:0,0,255)); break;
+    case 0x2E: SETB(p,clampi(rpm>0?50+20*w2:0,0,255)); break;
+    case 0x2F: SETB(p,158); break;
+    case 0x30: SETB(p,cleared?0:12); break;
+    case 0x31: SETB(p,W16(cleared?0:555)); break;
+    case 0x32: SETB(p,W16(65536-480+40*w)); break;
+    case 0x33: SETB(p,101); break;
+    case 0x34: { double lam=car.boost_psi>12?0.82:1.0+0.01*w; double ma=car.boost_psi>12?-0.6:0.02*w; SETB(p,W16(lam*32768),W16((ma+128)*256)); break; }
+    case 0x3C: SETB(p,W16(((rpm>0?620+40*w2:200)+40)*10)); break;
+    case 0x41: SETB(p,0x00,0x07,0x65,0x00); break;
+    case 0x42: SETB(p,W16((rpm>0?14.2+0.05*w:12.4)*1000)); break;
+    case 0x43: SETB(p,W16(load*2.55*kpa/101.3)); break;
+    case 0x44: SETB(p,W16((car.boost_psi>12?0.82:1.0)*32768)); break;
+    case 0x45: SETB(p,clampi(thr*2.4,0,255)); break;
+    case 0x46: SETB(p,62); break;
+    case 0x47: SETB(p,clampi((thr*0.8+18)*2.55,0,255)); break;
+    case 0x49: SETB(p,clampi((thr*0.8+15)*2.55,0,255)); break;
+    case 0x4A: SETB(p,clampi((thr*0.4+7)*2.55,0,255)); break;
+    case 0x4C: SETB(p,clampi(thr*2.5,0,255)); break;
+    case 0x51: SETB(p,1); break;
+    case 0x55: SETB(p,clampi(128+2*w2,0,255),128); break;
+    case 0x56: SETB(p,126,128); break;
+    case 0x59: SETB(p,W16(rail)); break;
+    case 0x62: SETB(p,clampi(125+load*0.9,0,255)); break;
+    case 0x63: SETB(p,W16(420)); break;
+    case 0x66: SETB(p,0x01,W16(maf*32),0,0); break;
+    case 0x67: SETB(p,0x01,clampi(cool+40,0,255),0); break;
+    case 0x68: SETB(p,0x03,clampi(iat+28,0,255),clampi(iat+40,0,255),0,0,0,0); break;   // before and after the intercooler
+    case 0x6C: SETB(p,0x03,clampi(thr*2.5,0,255),clampi(thr*2.45,0,255),0,0); break;
+    case 0x6D: SETB(p,0x03,W16(rail),W16(rail-8*w),0,0,0,0,0,0); break;
+    case 0x87: SETB(p,0x01,W16(kpa*32),0,0); break;
+    case 0x8E: SETB(p,clampi(125-12-4*w2,0,255)); break;
+    case 0x9D: SETB(p,W16(maf/14.7/0.02*(car.boost_psi>12?1.2:1)),W16(maf/14.7/0.02)); break;
+    case 0x9E: SETB(p,W16(maf*1.07*3.6*5)); break;
+    default: SETB(p,0); break;
+    } }
+}
+// trouble codes: a read or clear takes a moment, like on the car
+static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
+static void act(int a){ if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
+static void dtc_step(void){ if(!dtc_job||car.t<dtc_at)return;
+  if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
+  else car.dtc_clear=0;
+  car.dtc_n=0;
+  if(codes_now()){ static const Dtc D[]={{0x0301,DTC_STORED,0},{0x0420,DTC_PENDING,0},{0x0700,DTC_PENDING,1}}; memcpy(car.dtc,D,sizeof D); car.dtc_n=3; }
+  car.dtc_state=DTC_DONE; car.dtc_seq++; dtc_job=0; }
+static int last_action; static void took(int a){ if(a){ act(a); last_action=a; } }
+EXPORT(sim_input) void sim_input(int code){ screen_input(code); took(screen_action()); }
 EXPORT(sim_action) int sim_action(void){ int a=last_action; last_action=0; return a; }      // what the screen asked the platform to do, if anything
 EXPORT(sim_name) const char*sim_name(void){ return screen_name(); }
+
+// what the screen asks the car for, as text for the page: "BOOST SET, 0C 0D 10 ABOUT 5/S, 01 ABOUT 1/S"
+static char wants[600]; EXPORT(sim_wants) const char*sim_wants(void){ return wants; }
+static void wants_text(void){ uint8_t w[256]; int r=screen_wants(w,1), n=0; static const char*RATE[]={0,"about 1/s","about 5/s","fast"};
+  wants[0]=0; if(r&W_BOOST)n+=snprintf(wants,sizeof wants,"BOOST SET");
+  for(int q=R_FAST;q>=R_SLOW;q--){ int any=0;
+    for(int p=0;p<256;p++)if(w[p]==q&&n<(int)sizeof wants-40){ n+=snprintf(wants+n,sizeof wants-n,"%s%02X",any?" ":n?", ":"",p); any=1; }
+    if(any)n+=snprintf(wants+n,sizeof wants-n," %s",RATE[q]); }
+  if(!n)strcpy(wants,"nothing"); }
+
 static uint8_t clamp(int v){ return v<0?0:v>255?255:v; }
-EXPORT(sim_frame) uint8_t*sim_frame(double t){ car.t=t; memcpy(car.status,status,sizeof car.status); car.status[sizeof car.status-1]=0; screen_draw(&car);
+EXPORT(sim_frame) uint8_t*sim_frame(double t){ car.t=t; memcpy(car.status,status,sizeof car.status); car.status[sizeof car.status-1]=0;
+  if(car.have)fill(t);                                    // no engine data: the values age and show as --
+  dtc_step(); screen_draw(&car); took(screen_action()); wants_text();
   for(int j=0;j<SH;j++)for(int i=0;i<SW;i++){ int y=Y[j*SW+i]-16,u=U[(j/2)*(SW/2)+i/2]-128,v=V[(j/2)*(SW/2)+i/2]-128; uint8_t*p=RGBA+4*(j*SW+i);
     p[0]=clamp((298*y+409*v+128)>>8); p[1]=clamp((298*y-100*u-208*v+128)>>8); p[2]=clamp((298*y+516*u+128)>>8); p[3]=255; }
   return RGBA; }

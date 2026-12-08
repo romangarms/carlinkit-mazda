@@ -53,15 +53,21 @@ logs), tile label, description, kind (`APP`, `MENU` or `ACTION`), which folder i
 | `input(code)` | a commander input or the Home / NAV / MEDIA key arrives | return 1 if used. Unused Back goes up a level; unused Home opens HOME |
 | `draw(car)` | every frame | redraw only what changes |
 | `icon(cx, cy)` | the tile is drawn | draw the tile picture centred there, within about 110x90 pixels; `rect`, `rrect`, `disc` and `tri` are available |
+| `wants(want)` | often, while the app shows (optional) | set `want[pid]` to `R_SLOW`, `R_MED` or `R_FAST` for the mode 01 values drawn, return `W_BOOST` for the boost set. The dongle reads only what is wanted; requests for values the engine computer does not offer are dropped |
 
 `car` (`Car` in `tools/screen.h`) holds boost, the four temperatures (`NOVAL` when the car gives nothing),
 the status text, the clock and a running time for animation. Drawing is `rect()` and `text()` with the
 three sizes in `tools/font.h`; text only touches brightness, so it is white or grey, and colour comes from
 the rectangle under it.
 
-The apps so far: `boost` (press resets the peak), `commander` (tile KNOB: shows what the knob sends; the
+The apps so far: `boost` (press resets the peak), `engine data` (tile DATA: every mode 01 value the engine
+computer offers, 14 a page, decoded in `pid_decode()`), `trouble codes` (tile CODES: reads codes on entry, clears
+them after two presses), `commander` (tile KNOB: shows what the knob sends; the
 smallest example of an app that uses input) and `mirror test` (tile AIRPLAY: asks the dongle to run an
-experiment through `screen_action()`). For actions, the simulator only reports what was asked.
+experiment through `screen_action()`). For actions, the simulator only reports what was asked, except reading and clearing trouble codes, which it
+answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
+(code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM and boost
+sliders, and shows under the status line what the screen is asking the car for.
 
 ## What differs from the car
 

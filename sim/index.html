@@ -42,6 +42,7 @@
     <span class="pill" id="live" title="">opened from disk</span>
     <button id="rebuild" hidden title="Rebuild now (Ctrl+B). Saving a source file rebuilds on its own.">Rebuild</button>
   </div>
+  <p class="sub" id="wants" title="What screen_wants() asks the dongle to read from the car right now">Asking the car for: …</p>
   <div id="err"></div>
   <canvas id="c" width="1280" height="480" tabindex="0"></canvas>
 
@@ -70,8 +71,11 @@
         <label class="chk"><input type="checkbox" id="have" checked> Engine data arriving</label>
         <label class="chk"><input type="checkbox" id="sweep"> Sweep boost</label>
         <label class="chk"><input type="checkbox" id="fast"> 30 frames/s (car: 10)</label>
+        <label class="chk" title="P0301 stored, P0420 pending, transmission P0700 pending. Clearing is refused (code 22) while RPM is above 0; cleared codes come back when this is ticked again."><input type="checkbox" id="codes" checked> Car has trouble codes</label>
       </div>
       <div class="row"><span>Boost</span><input type="range" id="boost" min="-12" max="26" step="0.1" value="-9.5"><output id="boost_o"></output><span></span></div>
+      <div class="row"><span>Speed</span><input type="range" id="mph" min="0" max="130" value="0"><output id="mph_o"></output><span></span></div>
+      <div class="row"><span>RPM</span><input type="range" id="rpm" min="0" max="7000" step="50" value="750"><output id="rpm_o"></output><span></span></div>
       <div class="row"><span>Coolant</span><input type="range" id="t0" min="-40" max="300" value="192"><output id="t0_o"></output><label><input type="checkbox" id="n0"> none</label></div>
       <div class="row"><span>Oil</span><input type="range" id="t1" min="-40" max="320" value="205"><output id="t1_o"></output><label><input type="checkbox" id="n1"> none</label></div>
       <div class="row"><span>Trans</span><input type="range" id="t2" min="-40" max="300" value="188"><output id="t2_o"></output><label><input type="checkbox" id="n2"> none</label></div>
@@ -123,7 +127,12 @@
     if (!x) return;
     try { x.sim_input(code); } catch (e) { trap(e); return; }
     lines.unshift(code + "  " + (NAMES[code] || ""));
-    var act = x.sim_action(); if (act) lines.unshift("-> the screen asked the dongle to run action " + act + ({ 1: " (mirroring experiment)", 2: " (back to CarPlay)" }[act] || ""));
+    logAction();
+  }
+  // what the screen asked the dongle to do, after an input or a frame; the simulator itself answers 3 and 4
+  var ACTS = { 1: " (mirroring experiment)", 2: " (back to CarPlay)", 3: " (read trouble codes)", 4: " (clear trouble codes)" };
+  function logAction(quiet) {
+    var act = x.sim_action(); if (!act && quiet) return; if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (ACTS[act] || ""));
     lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n");
   }
   Array.prototype.forEach.call(document.querySelectorAll("button[data-in]"), function (b) { b.addEventListener("click", function () { send(+b.dataset.in); }); });
@@ -155,16 +164,20 @@
     var t = (nowMs - t0) / 1000, boost = +$("boost").value;
     if ($("sweep").checked) { boost = Math.max(-11, Math.min(24, 6 + 14 * Math.sin(t * 0.9) + 4 * Math.sin(t * 2.7))); $("boost").value = boost; }
     $("boost_o").textContent = boost.toFixed(1) + " psi";
+    $("mph_o").textContent = $("mph").value + " mph"; $("rpm_o").textContent = $("rpm").value + " rpm";
     for (var i = 0; i < 4; i++) $("t" + i + "_o").textContent = $("n" + i).checked ? "--" : $("t" + i).value + " °F";
     if (!x) return;
     try {
       x.sim_set(0, $("have").checked ? 1 : 0); x.sim_set(1, boost);
       for (i = 0; i < 4; i++) x.sim_set(2 + i, $("n" + i).checked ? -9999 : +$("t" + i).value);
+      x.sim_set(9, +$("mph").value); x.sim_set(10, +$("rpm").value); x.sim_set(11, $("codes").checked ? 1 : 0);
       var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
       setStatus($("status").value);
       var p = x.sim_frame(t);
       img.data.set(mem().subarray(p, p + W * H * 4)); ctx.putImageData(img, 0, 0);
       $("name").textContent = cstr(x.sim_name());
+      if (x.sim_wants) $("wants").textContent = "Asking the car for: " + cstr(x.sim_wants());
+      logAction(true);
     } catch (e) { trap(e); return; }
     shown++; if (nowMs - shownAt >= 1000) { $("fps").textContent = shown + " frames/s"; shown = 0; shownAt = nowMs; }
   }
