@@ -16,5 +16,5 @@ python3 tools/x264-phone-headers.patch.py $B/x264     # lets gauge.c match the p
    --bit-depth=8 --chroma-format=420 --disable-interlaced --extra-cflags="-O3 -mcpu=cortex_a7" --extra-asflags="-mcpu=cortex_a7" \
    --prefix=$B/x264-arm && make -j4 && make install)
 $B/zcc -O2 -static -s -I$B/x264-arm/include -o $B/encbench tools/encbench.c $B/x264-arm/lib/libx264.a -lm
-$B/zcc -O2 -static -s -Wno-unused-function -I$B/x264-arm/include -o $B/gauge tools/gauge.c $B/x264-arm/lib/libx264.a -lm
+$B/zcc -O2 -static -s -Wno-unused-function -I$B/x264-arm/include -o $B/gauge tools/gauge.c tools/screens.c $B/x264-arm/lib/libx264.a -lm
 ls -l $B/encbench $B/gauge

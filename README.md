@@ -37,7 +37,9 @@ Other models and firmware versions will differ; check `docs/device.md` before re
 | `stick/build_image.sh`, `stick/imgtool.sh` | Pack `once.sh` into the encrypted "update" image |
 | `tools/hu.c` | Stand-in head unit for desk testing |
 | `tools/mitm.c` | Pass-through between hub and head unit that can inject video |
-| `tools/gauge.c`, `tools/openport.h`, `tools/font.h` | Live gauge screen: OBD through a Tactrix, drawn and encoded on the dongle (`docs/gauge.md`) |
+| `tools/gauge.c`, `tools/openport.h` | Live screens on the dongle: OBD through a Tactrix, encoded with x264 (`docs/gauge.md`) |
+| `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn, and how it reacts to the commander. Shared with the simulator |
+| `sim/` | Desktop simulator: open `sim/index.html` (`docs/simulator.md`) |
 | `tools/optest.c` | OBD link test |
 | `tools/desk.sh` | Runs the above on the dongle (`record`, `inject`, `car`, `tidy`, `stop`, `status`) |
 | `tools/build.sh` | Cross-compiles `hu` and `mitm` for the dongle |

@@ -1,5 +1,6 @@
-// Live gauge screen for the Mazda, made on the dongle: read the engine computer through a Tactrix
-// OpenPort 2.0, draw a 1280x480 picture, encode it with x264 and hand each frame to the injector (mitm -L).
+// Live screens for the Mazda, made on the dongle: read the engine computer through a Tactrix OpenPort 2.0,
+// let tools/screens.c draw a 1280x480 picture from it, encode it with x264 and hand each frame to the
+// injector (mitm -L). This file is the platform side; what is drawn lives in screens.c (also used by sim/).
 //
 //   gauge [-s socket, default /tmp/gauge.sock] [-f frames per second, default 10]
 //         [-demo  made-up values instead of OBD]  [-o file.h264 -n frames  write a stream to a file and exit]
@@ -8,6 +9,8 @@
 //   'R' <frame_num bits> <poc bits>   run, starting with a key frame, with slice headers laid out for the phone's SPS
 //   'P'                               pause (nothing is polled or encoded while CarPlay is on screen)
 //   'K'                               next frame must be a key frame
+//   'I' <uint32 code>                 a commander input that was kept from the phone while we are shown (100/101 turn
+//                                     left/right, 104/105 press/release, 106 back, 111-114 tilt). Passed to the current screen (tools/screens.c).
 // gauge -> mitm: <uint32 length> <uint8 1 if key frame> <Annex-B access unit>
 //
 // The car decodes what we send with the PHONE's SPS/PPS (docs/video-injection.md). The x264 settings below
@@ -20,77 +23,11 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <x264.h>
-#include "font.h"
-#define W 1280
-#define H 480
+#include "screen.h"
+#define W SW
+#define H SH
 
-// ---------------------------------------------------------------- drawing
-typedef struct { uint8_t y,u,v; } Col;
-static Col rgb(int r,int g,int b){ Col c; c.y=(uint8_t)(16+0.257*r+0.504*g+0.098*b); c.u=(uint8_t)(128-0.148*r-0.291*g+0.439*b); c.v=(uint8_t)(128+0.439*r-0.368*g-0.071*b); return c; }
-static uint8_t *Y,*U,*V;
-static void rect(int x,int y,int w,int h,Col c){
-  if(x<0){w+=x;x=0;} if(y<0){h+=y;y=0;} if(x+w>W)w=W-x; if(y+h>H)h=H-y; if(w<=0||h<=0)return;
-  for(int j=y;j<y+h;j++)memset(Y+j*W+x,c.y,w);
-  for(int j=y/2;j<(y+h+1)/2;j++){ memset(U+j*(W/2)+x/2,c.u,(w+1)/2); memset(V+j*(W/2)+x/2,c.v,(w+1)/2); }
-}
-static int text_w(const Font*f,const char*s){ int w=0; for(;*s;s++)w+=f->g[*s&127].adv; return w; }
-// draw text with its baseline at y; only the luma plane is touched, so text is white/grey
-static int text(const Font*f,int x,int y,const char*s,int luma){
-  for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off;
-    for(int j=0;j<g->h;j++){ int py=y+g->yo+j; if(py<0||py>=H)continue;
-      for(int i=0;i<g->w;i++){ int px=x+g->xo+i; if(px<0||px>=W)continue; int al=a[j*g->w+i]; if(!al)continue; uint8_t*p=Y+py*W+px; *p=(uint8_t)(*p+((luma-*p)*al)/255); } }
-    x+=g->adv; }
-  return x;
-}
-static void text_r(const Font*f,int xr,int y,const char*s,int luma){ text(f,xr-text_w(f,s),y,s,luma); }
-
-// what the screen shows
-// tile values are degrees F; NOVAL = nothing usable from the car (shown as --)
-#define NOVAL (-9999)
-typedef struct { int have; double boost_psi, peak_psi; int tile[4]; char status[48]; } View;
-static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT;
-#define BAR_X 60
-#define BAR_Y 255
-#define BAR_H 70
-#define PSI_MIN (-10.0)        /* bar range; half a psi per segment */
-#define PSI_MAX 25.0
-#define SEGS 70
-#define PX_PER_PSI (1160/(PSI_MAX-PSI_MIN))
-enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2 };
-static const char*TILE[4]={"COOLANT","OIL","TRANS","IAT2"};
-static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60); VAC=rgb(70,140,255); GRN=rgb(50,215,105); AMB=rgb(255,180,40); RED=rgb(255,60,50); WHT=rgb(255,255,255); }
-static void background(void){
-  rect(0,0,W,H,BG);
-  text(&FONT_SML,60,42,"BOOST",150);
-  text(&FONT_MED,612,215,"PSI",150);
-  for(int p=-10;p<=25;p+=5){ char b[8]; snprintf(b,sizeof b,"%d",p); int x=BAR_X+(int)((p-PSI_MIN)*PX_PER_PSI); rect(x-1,BAR_Y+BAR_H+4,2,8,OFF); text(&FONT_SML,x-text_w(&FONT_SML,b)/2,BAR_Y+BAR_H+36,b,150); }
-  for(int i=0;i<4;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); }
-}
-static void draw(const View*v){ char b[48];
-  // big number
-  rect(40,92,560,132,BG);
-  if(v->have)snprintf(b,sizeof b,"%.1f",v->boost_psi); else strcpy(b,"--.-");
-  text_r(&FONT_BIG,596,215,b,235);
-  // peak
-  rect(606,92,460,50,BG);
-  if(v->have){ snprintf(b,sizeof b,"PEAK %.1f",v->peak_psi); text(&FONT_MED,612,135,b,180); } else text(&FONT_MED,612,135,"PEAK --",110);
-  // bar
-  int vi=v->have?(int)floor((v->boost_psi-PSI_MIN)/0.5):-1000;
-  for(int i=0;i<SEGS;i++){ double p=PSI_MIN+0.5*i; int lit=v->have&&((p>=0&&i<=vi&&v->boost_psi>0)||(p<0&&i>=vi&&v->boost_psi<0));
-    Col c=!lit?OFF:p<0?VAC:p<18?GRN:p<22?AMB:RED; rect(BAR_X+(int)(i*1160/(double)SEGS),BAR_Y,13,BAR_H,c); }
-  rect(BAR_X+(int)((0-PSI_MIN)*PX_PER_PSI)-3,BAR_Y-6,3,BAR_H+12,WHT);                       // zero line
-  rect(BAR_X-6,BAR_Y-18,1176,10,BG);                                                      // peak marker strip
-  if(v->have&&v->peak_psi>0.2){ int x=BAR_X+(int)((v->peak_psi-PSI_MIN)*PX_PER_PSI); if(x>BAR_X+1160)x=BAR_X+1160; rect(x-4,BAR_Y-18,8,10,WHT); }
-  // tiles
-  for(int i=0;i<4;i++){ int x=60+i*295; rect(x+10,414,255,48,PANEL);
-    if(v->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d~F",v->tile[i]);
-    text(&FONT_MED,x+14,456,b,v->tile[i]==NOVAL?110:235); }
-  // clock, top centre. The dongle's clock is set by the phone when CarPlay connects (until then it reads 2020).
-  { time_t t=time(0); struct tm*m=gmtime(&t); rect(470,8,340,50,BG);
-    if(m&&m->tm_year+1900>=2024){ int h=m->tm_hour%12; if(!h)h=12; snprintf(b,sizeof b,"%d:%02d %s",h,m->tm_min,m->tm_hour<12?"AM":"PM"); text(&FONT_MED,640-text_w(&FONT_MED,b)/2,50,b,200); } }
-  // status, top right
-  rect(820,14,420,36,BG); text_r(&FONT_SML,1220,42,v->status,150);
-}
+static uint8_t *Y,*U,*V;             // the picture: I420 planes owned by the encoder, drawn into by tools/screens.c
 
 // ---------------------------------------------------------------- engine data
 // Standard OBD-II (mode 01) where the engine computer offers it, Mazda-specific (mode 22) where it does not.
@@ -103,8 +40,8 @@ static void draw(const View*v){ char b[48];
 //   IAT2      charge air after the intercooler: 01 77 (charge air cooler temp) sensor 2 or 1, else 01 68 sensor 2
 //   trans     22 1E1C from the transmission module (7E1 -> 7E9), else from the engine computer. Two scalings are
 //             in circulation, (16 bit)/16 and (16 bit)/80 C; the one nearer to coolant temperature is used.
-static View view; static int demo;
-static int ext_pid, ext_bad, surveyed; static double map_ext=-1;
+static Car view; static int demo;
+static int ext_pid, ext_bad, surveyed, survey_n; static double map_ext=-1, survey_at;
 static int op_ok, ecu_ok, misses, baro=101, map_kpa=101; static double next_try, rate_t0; static long samples, rate_n; static double obd_rate;
 static uint8_t sup[5][4]; static int sup_n;                                   // supported-value bitmaps for 01-20, 21-40, ...
 static int has(int pid){ int r=(pid-1)/0x20, k=(pid-1)%0x20; return r<sup_n&&((sup[r][k/8]>>(7-k%8))&1); }
@@ -121,26 +58,29 @@ static int ask(const char*what,uint32_t tx,uint32_t rx,const uint8_t*q,int qn,ui
   if(n>0){ hexs(hx,a,n); LOG("  %-34s %03x: %s",what,tx,hx); } else if(n==-3)LOG("  %-34s %03x: refused (code %02x)",what,tx,a[0]); else LOG("  %-34s %03x: no answer",what,tx);
   return n; }
 // One-time look at what this car offers. Decides where oil, IAT2, trans and wide pressure come from.
-static void survey(void){ uint8_t a[64]; int n; surveyed=1; sup_n=0;
-  LOG("survey of what the car offers:");
-  for(int base=0;base<=0x80&&sup_n<5;base+=0x20){ const uint8_t q[]={0x01,(uint8_t)base}; n=obd(q,2,a,200); if(n<6)break; memcpy(sup[sup_n++],a+2,4); LOG("  supported values %02x-%02x: %02x %02x %02x %02x",base+1,base+0x20,a[2],a[3],a[4],a[5]); if(!(a[5]&1))break; }
-  ext_pid=has(0x87)?0x87:has(0x70)?0x70:0;
+static void survey(void){ uint8_t a[64]; int n; surveyed=1; sup_n=0; survey_n++; int o_ext=ext_pid,o_oil=oil_src,o_iat=iat2_src,o_tr=trans_src; oil_src=iat2_src=trans_src=0;
+  LOG("survey of what the car offers (pass %d):",survey_n);
+  for(int base=0;base<=0x80&&sup_n<5;base+=0x20){ const uint8_t q[]={0x01,(uint8_t)base}; n=obd(q,2,a,300); if(n<6)break; memcpy(sup[sup_n++],a+2,4); LOG("  supported values %02x-%02x: %02x %02x %02x %02x",base+1,base+0x20,a[2],a[3],a[4],a[5]); if(!(a[5]&1))break; }
   { const uint8_t q1[]={0x01,0x5C},q2[]={0x22,0x13,0x10};
-    if(has(0x5C)&&ask("oil temp, standard (01 5C)",0x7E0,0x7E8,q1,2,a)>=3)oil_src=1;
+    if((!sup_n||has(0x5C))&&ask("oil temp, standard (01 5C)",0x7E0,0x7E8,q1,2,a)>=3)oil_src=1;
     n=ask("oil temp, Mazda (22 1310)",0x7E0,0x7E8,q2,3,a); if(!oil_src&&n>=5)oil_src=2; }
   { const uint8_t q1[]={0x01,0x77},q2[]={0x01,0x68},q3[]={0x22,0xF4,0x77},q4[]={0x22,0xF4,0x46},q5[]={0x01,0x0F};
     ask("intake air temp (01 0F)",0x7E0,0x7E8,q5,2,a);
-    if(has(0x77)&&(n=ask("charge air cooler temp (01 77)",0x7E0,0x7E8,q1,2,a))>=4)iat2_src=(n>=5&&(a[2]&2))?2:1;
-    if(has(0x68)&&(n=ask("intake air temp sensors (01 68)",0x7E0,0x7E8,q2,2,a))>=5&&!iat2_src&&(a[2]&2))iat2_src=3;
+    if((!sup_n||has(0x77))&&(n=ask("charge air cooler temp (01 77)",0x7E0,0x7E8,q1,2,a))>=4)iat2_src=(n>=5&&(a[2]&2))?2:1;
+    if((!sup_n||has(0x68))&&(n=ask("intake air temp sensors (01 68)",0x7E0,0x7E8,q2,2,a))>=5&&!iat2_src&&(a[2]&2))iat2_src=3;
     ask("charge air cooler temp, Mazda (22 F477)",0x7E0,0x7E8,q3,3,a); ask("boosted air temp, Mazda (22 F446)",0x7E0,0x7E8,q4,3,a); }
   { const uint8_t q[]={0x22,0x1E,0x1C};
     if(ask("trans fluid temp (22 1E1C), trans module",0x7E1,0x7E9,q,3,a)>=5)trans_src=1;
     n=ask("trans fluid temp (22 1E1C), engine computer",0x7E0,0x7E8,q,3,a); if(!trans_src&&n>=5)trans_src=2; }
   { const uint8_t q1[]={0x01,0x70},q2[]={0x01,0x87},q3[]={0x22,0xF4,0x70},q4[]={0x01,0x33};
-    if(has(0x70))ask("boost pressure control (01 70)",0x7E0,0x7E8,q1,2,a); if(has(0x87))ask("manifold pressure, wide (01 87)",0x7E0,0x7E8,q2,2,a);
+    ext_pid=0; if((!sup_n||has(0x87))&&ask("manifold pressure, wide (01 87)",0x7E0,0x7E8,q2,2,a)>=5)ext_pid=0x87;
+    if(!ext_pid&&(!sup_n||has(0x70))&&ask("boost pressure control (01 70)",0x7E0,0x7E8,q1,2,a)>=7)ext_pid=0x70;
     ask("manifold pressure, Mazda (22 F470)",0x7E0,0x7E8,q3,3,a); ask("barometer (01 33)",0x7E0,0x7E8,q4,2,a); }
+  if(!ext_pid)ext_pid=o_ext; if(!oil_src)oil_src=o_oil; if(!iat2_src)iat2_src=o_iat; if(!trans_src)trans_src=o_tr;
   LOG("using: wide pressure %s; oil %s; IAT2 %s; trans %s",ext_pid==0x87?"PID 87":ext_pid==0x70?"PID 70":"none (clips at 255 kPa)",
       oil_src==1?"01 5C":oil_src==2?"22 1310":"none", iat2_src==1?"01 77 sensor 1":iat2_src==2?"01 77 sensor 2":iat2_src==3?"01 68 sensor 2":"none", trans_src==1?"22 1E1C at 7E1":trans_src==2?"22 1E1C at 7E0":"none");
+  // An engine computer that has only just woken can miss some of these. Look again a few times if anything is missing.
+  if((!sup_n||!ext_pid||!oil_src||!iat2_src||!trans_src)&&survey_n<8){ surveyed=0; survey_at=now()+6; LOG("something is missing; the survey will run again in a few seconds"); }
 }
 static void lost(void){ LOG("lost the adapter (USB); will look for it again"); close(fd); fd=-1; op_ok=ecu_ok=0; view.have=0; }
 static void obd_step(int frame){ uint8_t a[64]; int n;
@@ -154,7 +94,7 @@ static void obd_step(int frame){ uint8_t a[64]; int n;
   if(n>=3){ map_kpa=a[2]; if(!ecu_ok)LOG("engine computer is answering"); ecu_ok=1; misses=0; samples++; rate_n++; }
   else if(++misses>12){ if(ecu_ok)LOG("engine computer stopped answering"); ecu_ok=0; }
   if(!ecu_ok){ view.have=0; strcpy(view.status,"ENGINE COMPUTER SILENT"); return; }
-  if(!surveyed)survey();
+  if(!surveyed&&now()>=survey_at)survey();
   if(ext_pid&&!ext_bad){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; int m=obd(q,2,a,60); double v=-1;
     if(m==-9){ lost(); return; }
     if(ext_pid==0x87&&m>=5)v=(a[3]*256+a[4])/32.0; else if(ext_pid==0x70&&m>=7)v=(a[5]*256+a[6])/32.0;
@@ -175,7 +115,7 @@ static void obd_step(int frame){ uint8_t a[64]; int n;
   if(now()-rate_t0>=2){ obd_rate=rate_n/(now()-rate_t0); rate_t0=now(); rate_n=0; }
   snprintf(view.status,sizeof view.status,"OBD %.0f/s%s",obd_rate,map_ext<0&&map_kpa>=254?"  SENSOR AT LIMIT":"");
 calc:
-  view.boost_psi=((map_ext>=0&&!demo?map_ext:map_kpa)-baro)*0.145038; if(view.boost_psi>view.peak_psi)view.peak_psi=view.boost_psi;
+  view.boost_psi=((map_ext>=0&&!demo?map_ext:map_kpa)-baro)*0.145038;
 }
 
 // ---------------------------------------------------------------- encoder
@@ -192,7 +132,7 @@ static int enc_open(int fnb,int pocb){ char b[8];
   P.rc.i_rc_method=X264_RC_CRF;P.rc.f_rf_constant=24;P.i_level_idc=31;P.i_log_level=X264_LOG_ERROR;
   x264_param_apply_profile(&P,"high");
   enc=x264_encoder_open(&P); if(!enc){ LOG("x264 would not open"); return -1; }
-  if(!have_pic){ x264_picture_alloc(&pic,X264_CSP_I420,W,H); have_pic=1; Y=pic.img.plane[0];U=pic.img.plane[1];V=pic.img.plane[2]; colors(); background(); }
+  if(!have_pic){ x264_picture_alloc(&pic,X264_CSP_I420,W,H); have_pic=1; Y=pic.img.plane[0];U=pic.img.plane[1];V=pic.img.plane[2]; screen_init(Y,U,V); }
   fn_bits=fnb; poc_bits=pocb; LOG("encoder open: frame_num %d bits, picture order count %d bits",fnb,pocb); return 0;
 }
 static int wr(int s,const void*b,size_t n){ const char*p=b; while(n){ ssize_t r=write(s,p,n); if(r<0){ if(errno==EINTR)continue; return -1; } p+=r; n-=r; } return 0; }
@@ -218,11 +158,16 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0; double fp
           if(!enc||b[0]!=fn_bits||b[1]!=poc_bits){ if(enc_open(b[0],b[1])){ sleep(1); continue; } }
           running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; rate_t0=now(); rate_n=0; LOG("shown"); }
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
-        else if(c=='K')need_key=1; }
+        else if(c=='K')need_key=1;
+        else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code);
+          if(screen_action()==ACT_MIRROR_TEST){ LOG("screen asked for the mirroring experiment: starting /mnt/UPAN/mt2.sh");      // docs/airplay.md
+            if(system("[ -f /mnt/UPAN/mt2.sh ] && (sh /mnt/UPAN/mt2.sh 10 manual > /dev/null 2>&1 &)")){} } } } }
       if(!running){ obd_connect(); continue; }
     }
     double fs=now();
-    obd_step(frame); draw(&view);
+    obd_step(frame);
+    { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
+    screen_draw(&view);
     pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO;
     x264_nal_t*nal; int nn; x264_picture_t po; double e0=now(); int sz=x264_encoder_encode(enc,&nal,&nn,&pic,&po); st_enc+=now()-e0; st_n++;
     if(sz<0){ LOG("encode error"); sleep(1); continue; }

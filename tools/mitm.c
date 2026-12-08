@@ -42,18 +42,79 @@ static void follow_ttylog(void){ static int fd=-1; static off_t pos; static char
 }
 // ---- log what the head-unit side sends towards the hub (knob, buttons, touch ...) without altering it ----
 // Bytes are relayed untouched; this only follows the 16-byte framing to print type + first payload bytes.
-static void sniff_up(const uint8_t*b,ssize_t r){ static uint8_t hd[16],pl[480]; static uint32_t hn,need,got,type,len; static unsigned long lines,sync_lost;
+// Messages from the head-unit side are forwarded one whole message at a time, so that some can be held back:
+//  * -N: the car's "I am navigating" claim. About 3 s after the phone starts a route, the Mazda sends a mode
+//    change that takes turn-by-turn for itself (44 bytes, last field 1, nothing else set); the phone then drops
+//    its route. That is the "navigation quits by itself" bug. Dropping the claim lets the phone keep navigating.
+//  * while OUR screen is shown: commander turns, presses, tilts and Back (codes 100-199) are kept from the phone
+//    and passed to the live source instead ('I' + code). Home and the NAV / MEDIA keys go through and also
+//    switch back to CarPlay. The hang-up button (301) always goes through.
+// ---- puppet mode (experiments towards screen mirroring, docs/airplay.md) ----
+// Commands are lines written to /tmp/mitm.cmd, picked up within a quarter second:
+//   hold 1|0                 1: nothing passes between hub and head unit except heartbeats (we speak for the hub)
+//   send TYPE [HEX]          send one message to the head-unit side, e.g. "send 3 08000000" (phase 8 = phone video starting)
+//   send10                   repeat the mode message the hub sent just before the phone's video first started
+//   clip FILE W H FPS SECS   send an Annex-B file as video WITH its own SPS/PPS (first frame only), looping, for SECS seconds
+//   stopclip
+static int pup_hold; static uint8_t last10[24], snap10[24]; static int have_last10, have_snap10;
+typedef struct { uint8_t*p; uint32_t n, skip; } PF;   // skip = bytes of SPS/PPS/SEI in front of the picture
+static PF *pf; static int pfn, pfi, pf_on; static uint32_t pf_w, pf_h; static double pf_next, pf_end, pf_dt; static unsigned long pf_sent;
+static int pup_load(const char*path){ FILE*f=fopen(path,"rb"); if(!f)return -1; fseek(f,0,SEEK_END); long n=ftell(f); fseek(f,0,SEEK_SET); uint8_t*r=malloc(n+4); if(!r||fread(r,1,n,f)!=(size_t)n){fclose(f);return -1;} fclose(f);
+  // Every NAL must start with the 4-byte start code: the car-facing program only looks for 00 00 00 01, so a 3-byte one
+  // makes it treat two NALs as one (a PPS that "contains" the key frame overflows its buffer and it crashes).
+  uint8_t*d=malloc(n+n/3+16); long m=0; if(!d){free(r);return -1;}
+  for(long i=0;i<n;){ if(i+2<n&&r[i]==0&&r[i+1]==0&&r[i+2]==1){ if(!(i>0&&r[i-1]==0))d[m++]=0; d[m++]=0; d[m++]=0; d[m++]=1; i+=3; } else d[m++]=r[i++]; }
+  free(r); n=m;
+  free(pf); pf=0; pfn=0; int cap=0; long start=0, s=-1, vcl=-1;
+  for(long i=0;i+3<=n;i++){ int sc=(i+3<n&&d[i]==0&&d[i+1]==0&&d[i+2]==1)?3:0; if(i+4<n&&d[i]==0&&d[i+1]==0&&d[i+2]==0&&d[i+3]==1)sc=4; int end=(i+3>=n);
+    if(!sc&&!end)continue;
+    if(s>=0){ int t=d[s]&0x1f; long nalend=end?n:i; if(t==1||t==5){ if(pfn==cap){cap=cap?cap*2:256; pf=realloc(pf,cap*sizeof*pf);} pf[pfn].p=d+start; pf[pfn].n=nalend-start; pf[pfn].skip=vcl-start; pfn++; start=nalend; vcl=-1; } }
+    if(end)break;
+    if(sc){ int t=d[i+sc]&0x1f; if(vcl<0&&(t==1||t==5))vcl=i; s=i+sc; i+=sc-1; } }
+  return pfn; }
+static void pup_send(int u,uint32_t type,const uint8_t*p,uint32_t n){ uint32_t hd[4]={0x55aa55aa,n,type,~type}; if(writen(u,hd,16)||(n&&writen(u,p,n)))LOG("puppet: write failed"); }
+static void pup_commands(int u){ FILE*f=fopen("/tmp/mitm.cmd","r"); if(!f)return; char ln[2200]; static char hex[2100];
+  while(fgets(ln,sizeof ln,f)){ char a[400]; unsigned t; int w,h,sec; double fps;
+    ln[strcspn(ln,"\r\n")]=0; if(!ln[0])continue;
+    if(sscanf(ln,"hold %d",&w)==1){ pup_hold=w; LOG("puppet: hold %d",w); }
+    else if(!strcmp(ln,"send10")){ if(have_snap10){ pup_send(u,0x10,snap10,24); LOG("puppet: sent the saved mode message"); } else LOG("puppet: no saved mode message"); }
+    else if(sscanf(ln,"send %i %2099s",&t,hex)>=1){ static uint8_t b[1050]; uint32_t n=0; if(sscanf(ln,"send %i %2099s",&t,hex)==2){ for(;hex[2*n]&&hex[2*n+1]&&n<sizeof b;n++){ unsigned v; sscanf(hex+2*n,"%2x",&v); b[n]=v; } } pup_send(u,t,b,n); LOG("puppet: sent type 0x%02x len %u",t,n); }
+    else if(sscanf(ln,"clip %399s %d %d %lf %d",a,&w,&h,&fps,&sec)==5){ int n=pup_load(a); if(n<=0)LOG("puppet: cannot load %s",a); else { pf_on=1; pfi=0; pf_w=w; pf_h=h; pf_dt=1.0/fps; pf_next=now(); pf_end=now()+sec; pf_sent=0; LOG("puppet: clip %s, %d frames, sent as %dx%d at %.0f/s for %d s, with its own SPS/PPS on the first frame",a,n,w,h,fps,sec); } }
+    else if(!strcmp(ln,"stopclip")){ pf_on=0; LOG("puppet: clip stopped after %lu frames",pf_sent); }
+    else LOG("puppet: did not understand '%s'",ln); }
+  fclose(f); unlink("/tmp/mitm.cmd"); }
+static void pup_clip(int u,const uint8_t*vh,int have_vh){ if(!pf_on||now()<pf_next)return; if(now()>=pf_end){ pf_on=0; LOG("puppet: clip finished after %lu frames",pf_sent); return; }
+  const uint8_t*p=pf[pfi].p; uint32_t n=pf[pfi].n; if(pf_sent){ p+=pf[pfi].skip; n-=pf[pfi].skip; }      // parameter sets only the first time round
+  uint32_t v[5]={pf_w,pf_h,0,n,1}; if(have_vh){ memcpy(v,vh,20); v[0]=pf_w; v[1]=pf_h; v[3]=n; }
+  uint32_t hd[4]={0x55aa55aa,20+n,6,~6u}; if(writen(u,hd,16)||writen(u,v,20)||writen(u,p,n)){ LOG("puppet: video write failed"); pf_on=0; return; }
+  pf_sent++; if(pf_sent<=2||pf_sent%150==0)LOG("puppet: -> clip frame #%lu (%u bytes)",pf_sent,n); pfi=(pfi+1)%pfn; pf_next+=pf_dt; if(pf_next<now()-0.5)pf_next=now(); }
+
+static int live_fd=-1, ours_shown, live_shown, nav_fix; static unsigned long nav_dropped, keys_held;
+static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg; static uint32_t hn,need,got,type,cap; static int raw; static unsigned long lines;
+  if(raw)return writen(h,b,r);
   for(ssize_t i=0;i<r;i++){
-    if(hn<16){ hd[hn++]=b[i]; if(hn<16)continue; uint32_t m; memcpy(&m,hd,4); memcpy(&len,hd+4,4); memcpy(&type,hd+8,4);
-      if((m!=0x55aa55aa&&m!=0x55bb55bb)||len>(64u<<20)){ if(!sync_lost++)LOG("HU->hub: lost framing (magic %08x)",m); memmove(hd,hd+1,15); hn=15; continue; }
-      need=len; got=0; if(need)continue; }
-    else { if(got<sizeof pl)pl[got]=b[i]; got++; if(got<need)continue; }
-    hn=0;
-    if(type!=0xAA&&type!=7&&lines<20000){ static char x[2*sizeof pl+1]; uint32_t n=need<sizeof pl?need:sizeof pl; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
-      lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>sizeof pl?"...":""); }
-    if(toggle_on&&type==8&&need==4&&pl[0]==0x2d&&pl[1]==0x01&&pl[2]==0&&pl[3]==0){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
+    if(hn<16){ hd[hn++]=b[i]; if(hn<16)continue; uint32_t m; memcpy(&m,hd,4); memcpy(&need,hd+4,4); memcpy(&type,hd+8,4);
+      if((m!=0x55aa55aa&&m!=0x55bb55bb)||need>(8u<<20)){ LOG("HU->hub: framing not understood (magic %08x, length %u); passing everything through untouched from here on",m,need); raw=1;
+        if(writen(h,hd,16))return -1; return i+1<r?writen(h,b+i+1,r-i-1):0; }
+      if(need+16>cap){ cap=need+16+4096; msg=realloc(msg,cap); if(!msg){ LOG("out of memory"); return -1; } }
+      memcpy(msg,hd,16); got=0; if(need)continue; }
+    else { uint32_t take=need-got; if(take>(uint32_t)(r-i))take=r-i; memcpy(msg+16+got,b+i,take); got+=take; i+=take-1; if(got<need)continue; }
+    hn=0; const uint8_t*pl=msg+16; int drop=0; uint32_t code=0; if(type==8&&need>=4)memcpy(&code,pl,4);
+    if(type!=0xAA&&type!=7&&lines<20000){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
+      lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
+    if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
+    if(nav_fix&&type==0x10&&need==44){ uint32_t f[11]; memcpy(f,pl,44); if(f[10]==1&&f[0]==0&&f[4]==0){ drop=1; nav_dropped++; LOG("held back the car's turn-by-turn claim (#%lu) so the phone's navigation keeps running",nav_dropped); } }
+    if(ours_shown&&type==8){
+      // Ours while we are shown: knob/press/Back/tilt (100-199), Home (200) and the NAV / MEDIA keys (RequestHostUI with a URL).
+      // Everything else still reaches the phone: call answer / hang-up, track skip, the talk button, key-frame requests, status.
+      uint32_t in=0;
+      if(need==4&&code>=100&&code<=200)in=code;
+      else if(need>4&&code==3){ const uint8_t*u=pl+4; size_t n=need-4; in=(n>=5&&!memcmp(u,"maps:",5))?0x10001:(n>=11&&!memcmp(u,"nowplaying:",11))?0x10002:0x10003; }
+      if(in){ drop=1; keys_held++; if(live_shown&&live_fd>=0){ uint8_t c[5]={'I'}; memcpy(c+1,&in,4); if(write(live_fd,c,5)<0){} } } }
+    if(pup_hold&&type!=0xAA)drop=1;
+    if(!drop&&writen(h,msg,16+need))return -1;
   }
-}
+  return 0; }
 // ---- split an Annex-B H.264 file into access units (one slice per frame) ----
 // The car-facing program sends the phone's SPS/PPS to the car once and drops every later one, so
 // injected frames are decoded with the PHONE's parameter sets. The clip must be prepared for them
@@ -114,15 +175,15 @@ int main(int argc,char**argv){
   const char *lpath="/var/run/phonemirror",*upath="/var/run/phonemirror.real",*vid=0,*livepath=0; int fps=30,secs=120,after=0,dur=0,restore=0,force=0;
   for(int i=1;i<argc;i++){
     if(!strcmp(argv[i],"-l"))lpath=argv[++i]; else if(!strcmp(argv[i],"-u"))upath=argv[++i]; else if(!strcmp(argv[i],"-v"))vid=argv[++i];
-    else if(!strcmp(argv[i],"-f"))fps=atoi(argv[++i]); else if(!strcmp(argv[i],"-t"))secs=atoi(argv[++i]); else if(!strcmp(argv[i],"-a"))after=atoi(argv[++i]); else if(!strcmp(argv[i],"-d"))dur=atoi(argv[++i]); else if(!strcmp(argv[i],"-R"))restore=1; else if(!strcmp(argv[i],"-x"))force=1; else if(!strcmp(argv[i],"-T"))toggle_on=1; else if(!strcmp(argv[i],"-L")&&i+1<argc)livepath=argv[++i];
-    else {fprintf(stderr,"usage: mitm [-l listen.sock] [-u upstream.sock] [-v video.h264] [-f fps] [-a start-after-N-phone-frames] [-d inject-seconds, then back to the phone] [-R put the real socket back on exit] [-T toggle injection with the hang-up button: hold 0.7 s or press twice] [-L socket: take live frames from a program connecting there (preferred over the clip)] [-x inject even if the clip was not prepared for this phone's SPS/PPS] [-t seconds]\n");return 2;}
+    else if(!strcmp(argv[i],"-f"))fps=atoi(argv[++i]); else if(!strcmp(argv[i],"-t"))secs=atoi(argv[++i]); else if(!strcmp(argv[i],"-a"))after=atoi(argv[++i]); else if(!strcmp(argv[i],"-d"))dur=atoi(argv[++i]); else if(!strcmp(argv[i],"-R"))restore=1; else if(!strcmp(argv[i],"-x"))force=1; else if(!strcmp(argv[i],"-T"))toggle_on=1; else if(!strcmp(argv[i],"-N"))nav_fix=1; else if(!strcmp(argv[i],"-L")&&i+1<argc)livepath=argv[++i];
+    else {fprintf(stderr,"usage: mitm [-l listen.sock] [-u upstream.sock] [-v video.h264] [-f fps] [-a start-after-N-phone-frames] [-d inject-seconds, then back to the phone] [-R put the real socket back on exit] [-T toggle injection with the hang-up button: hold 0.7 s or press twice] [-N hold back the car's turn-by-turn claim (fixes navigation quitting)] [-L socket: take live frames from a program connecting there (preferred over the clip)] [-x inject even if the clip was not prepared for this phone's SPS/PPS] [-t seconds]\n");return 2;}
   }
   signal(SIGPIPE,SIG_IGN); signal(SIGTERM,onsig); signal(SIGINT,onsig); t0=now();
   if(vid){int n=load_h264(vid); if(n<=0){LOG("cannot load %s",vid);return 1;} LOG("loaded %d frames from %s (first is %s)",n,vid,frames[0].key?"a key frame":"NOT a key frame");
     char a[210],b[210]; ps_hex(&clip_sps,a); ps_hex(&clip_pps,b); LOG("clip was prepared for SPS %s PPS %s",a,b);}
   int ls=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un a; memset(&a,0,sizeof a); a.sun_family=AF_UNIX; strncpy(a.sun_path,lpath,sizeof a.sun_path-1);
   unlink(lpath); if(bind(ls,(struct sockaddr*)&a,sizeof a)||listen(ls,4)){perror("bind/listen");return 1;} chmod(lpath,0777);
-  int live_ls=-1, live_fd=-1;
+  int live_ls=-1;
   if(livepath){ live_ls=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un la; memset(&la,0,sizeof la); la.sun_family=AF_UNIX; strncpy(la.sun_path,livepath,sizeof la.sun_path-1);
     unlink(livepath); if(bind(live_ls,(struct sockaddr*)&la,sizeof la)||listen(live_ls,2)){ LOG("cannot listen for a live source on %s",livepath); close(live_ls); live_ls=-1; } else LOG("waiting for a live source on %s",livepath); }
   LOG("listening on %s, upstream %s, %d s",lpath,upath,secs); double end=now()+secs;
@@ -134,14 +195,19 @@ int main(int argc,char**argv){
     uint8_t vh[20]; int have_vh=0; unsigned long phonevid=0; int injecting=0, fi=0, donecycle=0, waitkey=0, askedkey=0, manual=0, src_live=0, live_wait_key=0, fail=0; unsigned long livesent=0; double nextf=0, injstart=0; phone_sps.n=phone_pps.n=0;
     while(now()<end&&!stopflag){
       int tmo=toggle_on?80:250; if(injecting&&!src_live){double d=nextf-now(); tmo=d<=0?0:(int)(d*1000);} 
+      pup_commands(u); pup_clip(u,vh,have_vh); if(pf_on){ double d=pf_next-now(); int m=d<=0?0:(int)(d*1000); if(m<tmo)tmo=m; }
+
       struct pollfd p[4]={{h,POLLIN,0},{u,POLLIN,0},{live_ls,POLLIN,0},{live_fd,POLLIN,0}}; int pr=poll(p,4,tmo); if(pr<0)break;
-      if(p[1].revents&POLLIN){ uint8_t b[65536]; ssize_t r=read(u,b,sizeof b); if(r<=0){LOG("upstream closed");break;} if(writen(h,b,r)){LOG("hub write failed");break;} up2hub+=r; sniff_up(b,r); }
+      if(p[1].revents&POLLIN){ uint8_t b[65536]; ssize_t r=read(u,b,sizeof b); if(r<=0){LOG("upstream closed");break;} if(relay_up(h,b,r)){LOG("hub write failed");break;} up2hub+=r; }
       else if(p[1].revents&(POLLHUP|POLLERR)){LOG("upstream hung up");break;}
       if(p[0].revents&POLLIN){ uint32_t hd[4]; if(readn(h,hd,16)){LOG("hub closed");break;}
         if((hd[0]!=0x55aa55aa&&hd[0]!=0x55bb55bb)||hd[3]!=~hd[2]){LOG("bad header from hub %08x %08x %08x - stopping",hd[0],hd[1],hd[2]);break;}
         uint32_t len=hd[1],type=hd[2]; uint8_t*data=0; if(len){if(len>(64u<<20)){LOG("absurd len");break;} data=malloc(len); if(readn(h,data,len)){free(data);LOG("short payload");break;}}
         int drop=0;
         if(type!=6&&type!=7){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
+        if(type==0x10&&len==24){ memcpy(last10,data,24); have_last10=1; }
+        if(type==6&&len>=20&&!phonevid&&have_last10){ memcpy(snap10,last10,24); have_snap10=1; }
+        if(pup_hold&&type!=0xAA)drop=1;
         if(type==6&&len>=20){ memcpy(vh,data,20); have_vh=1; phonevid++; scan_phone_ps(data+20,len-20);
           if(vid&&!injecting&&!donecycle&&phonevid>(unsigned long)after){
             if(!force&&(!phone_sps.n||!phone_pps.n)){ if(!askedkey){askedkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("have not seen the phone's SPS/PPS yet; asked the phone for a key frame and waiting");} }
@@ -155,6 +221,7 @@ int main(int argc,char**argv){
         if(drop)dropped++; else { if(writen(u,hd,16)||(len&&writen(u,data,len))){free(data);LOG("upstream write failed");break;} passed++; }
         free(data);
       } else if(p[0].revents&(POLLHUP|POLLERR)){LOG("hub hung up");break;}
+      ours_shown=injecting&&manual; live_shown=src_live;
       if(live_ls>=0&&(p[2].revents&POLLIN)){ int nf=accept(live_ls,0,0); if(nf>=0){ if(live_fd>=0)close(live_fd); live_fd=nf; LOG("live source connected"); } }
       else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5); if(!bad){ memcpy(&ll,lh,4); if(!ll||ll>(4u<<20))bad=1; }
         uint8_t*au=bad?0:malloc(ll); if(!bad&&readn(live_fd,au,ll))bad=1;

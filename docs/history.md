@@ -35,6 +35,14 @@ Kept because the dead ends save time.
 14. **Hub + Tactrix (desk)**: a USB 2 hub works. The OpenPort 2.0 (0403:cc4d) is a CDC-ACM device with no driver
     on this kernel; `tools/optest.c` drives it through usbfs. Version, pin voltage, CAN open and filter all answered.
 
+15. **Gauge in the car (2026-12-07)**: works, about 10 frames/s with 10 OBD readings/s. First attempts got no
+    answer because ISO 15765 replies come from the Tactrix as packet type 0x40 and were being discarded.
+    Boost needed the wide value (PID 87): the standard one clips at 22 psi.
+16. **Navigation bug found**: logged five times in 30 s. The car claims turn-by-turn ~3 s after the phone takes
+    it (`docs/protocol.md`). `mitm -N` holds the claim back; untested in the car.
+17. **Screens split from the platform**: `tools/screens.c` holds what is drawn and runs both on the dongle and in
+    a browser simulator (`sim/`). Commander inputs are held back from CarPlay while our screen shows.
+
 ## Open questions
 
 - Is the dongle reboot on `fakeiOSDevice` death its own doing or the car cutting USB power?

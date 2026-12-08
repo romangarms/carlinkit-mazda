@@ -55,7 +55,9 @@ car)
   done
   if [ $i -ge 9000 ]; then echo "no new socket within 90 s - giving up, nothing changed"; sync; exit 1; fi
   mv $S $S.real
-  (nohup $T/mitm -T -L $T/gauge.sock -R -l $S -u $S.real -v $VID -a $AFTER -d $SHOW -t $SECS >> $L 2>&1 &)
+  # -N holds back the car's turn-by-turn claim (the "navigation quits" bug); nav_fix_off.txt on the stick turns that off
+  NF="-N"; [ -f /mnt/UPAN/nav_fix_off.txt ] && NF=""
+  (nohup $T/mitm -T $NF -L $T/gauge.sock -R -l $S -u $S.real -v $VID -a $AFTER -d $SHOW -t $SECS >> $L 2>&1 &)
   # live gauge screen (tools/gauge.c): shown by the toggle in place of the clip. gauge_off.txt on the stick disables it.
   if [ -x $T/gauge ] && [ ! -f /mnt/UPAN/gauge_off.txt ]; then
     GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log

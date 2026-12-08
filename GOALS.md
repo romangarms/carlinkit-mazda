@@ -25,9 +25,10 @@ Starting navigation in any app (Apple Maps, Google Maps, Waze) ends by itself ab
 on this dongle, only when the car is stopped. A different dongle in the same car showed a reroute at that
 moment instead. Fixing it would make this dongle usable full time.
 
-- [ ] Capture a navigation start with the logging on when it happens (mode changes, location messages, both directions)
-- [ ] Find which side ends it: the car, the dongle or the phone
-- [ ] Fix it in the pass-through if the cause is a message we can alter or drop
+- [x] Capture a navigation start with the logging on when it happens (2026-12-07, five times in 30 seconds)
+- [x] Find which side ends it: the car. About 3 s after the phone takes over turn-by-turn, the Mazda sends a mode change claiming turn-by-turn for itself and the phone gives way (`docs/protocol.md`)
+- [ ] Confirm the fix in the car: `mitm -N` (on by default in `desk.sh car`) holds that one message back
+- [ ] Find out why the Mazda claims it (a stale destination in the built-in navigation?)
 
 ## Then: a live boost gauge
 
@@ -35,14 +36,17 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] Feed the injector from a live source instead of a file (`mitm -L`)
 - [x] Toggle between CarPlay and our screen: hold the hang-up button 0.7 s, or press it twice
 - [x] Boost gauge working in the car (2026-12-07), `docs/gauge.md`
-- [ ] Verify the oil, transmission and IAT2 readings (Mazda-specific requests, see the survey block in the gauge log)
+- [x] Oil, transmission and IAT2 readings verified against the ScanGauge (requests in `docs/gauge.md`)
+- [x] Commander inputs go to our screen, not CarPlay, while it shows (car test pending)
+- [x] Desktop simulator for screens (`sim/`, `docs/simulator.md`)
+- [ ] Oil pressure: find the request (the ScanGauge III has it but hides it)
 - [ ] More gauges: whatever the engine computer offers, plus Mazda-specific values via [havne](https://github.com/erickramer42/havne) signal definitions
 - [ ] Use the car's own GPS, heading and speed on our screens
 
 ## Later
 
 - [ ] Purpose-built encoder that only touches the blocks that changed (x264 spends ~54 ms a frame even on a still picture)
-- [ ] Screen mirroring / AirPlay onto the Mazda screen
+- [ ] Screen mirroring / AirPlay onto the Mazda screen: the car side works (own SPS/PPS accepted, narrower picture centred); the AirPlay receiver on the dongle is next (`docs/airplay.md`)
 - [ ] Run without a phone connected at all (needs the link-program side of the hub protocol)
 - [ ] Audio: ours instead of, or mixed with, the phone's
 - [ ] Find out why killing `fakeiOSDevice` in the car reboots the dongle

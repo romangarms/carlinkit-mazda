@@ -65,6 +65,20 @@ Eleven uint32:
 
 `type`: 1 take, 2 untake, 3 borrow, 4 unborrow. Constraint 1000 = never, 500 = user-initiated.
 
+The "navigation quits" bug is one of these. About 3 seconds after the phone becomes the turn-by-turn
+controller, the car side sends `00 x8, ffffffff, ffffffff, 01000000`: nothing asked for screen or audio, and
+the last field (turn-by-turn) set to 1 = the accessory takes it. The phone gives way and its guidance ends.
+Seen only with the car stopped. `mitm -N` drops exactly that message (screen and audio fields empty, last
+field 1) and passes every other mode change.
+
+### Inputs while our screen is showing
+
+`mitm` forwards head-unit messages to the hub one whole message at a time, so it can hold some back. While
+the injected screen is up, CarPlayControl values 100-200 (knob, press, Back, tilt, Home) and the NAV/MEDIA
+keys (value 3 with a `maps:` or `nowplaying:` URL) are not sent to the hub and go to the gauge program
+instead (NAV and MEDIA as 0x10001 and 0x10002). Everything else passes: 301 hang-up, 5/6 talk button, and
+any code not listed here, which is where call answer and track skip fall.
+
 ## Getting video without a car
 
 With no real head unit, each phone session starts with the screen and audio "borrowed" by the

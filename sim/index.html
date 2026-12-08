@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mazda screen simulator</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #14161a; color: #d8dbe0; font: 14px/1.4 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 1320px; margin: 0 auto; padding: 16px 20px 40px; }
+  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: #8b919b; margin: 0 0 14px; }
+  canvas { width: 100%; height: auto; aspect-ratio: 1280 / 480; background: #000; border: 1px solid #2a2e36; border-radius: 6px; display: block; image-rendering: auto; }
+  .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 16px; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  section { background: #1b1e24; border: 1px solid #2a2e36; border-radius: 6px; padding: 12px 14px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #8b919b; margin: 0 0 10px; }
+  .row { display: grid; grid-template-columns: 110px 1fr 86px 70px; gap: 10px; align-items: center; margin: 6px 0; }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; }
+  button { background: #2a2f38; color: inherit; border: 1px solid #3a404b; border-radius: 5px; padding: 7px 10px; font: inherit; cursor: pointer; min-width: 44px; }
+  button:hover { background: #343a45; } button:active { background: #4a5261; }
+  .pad { display: grid; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(3, 44px); gap: 6px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .flex { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+  kbd { background: #2a2f38; border: 1px solid #3a404b; border-radius: 4px; padding: 0 5px; font: 12px ui-monospace, Consolas, monospace; }
+  .hint { color: #8b919b; margin: 10px 0 0; }
+  #log { font: 12px ui-monospace, Consolas, monospace; color: #8b919b; white-space: pre; height: 5.6em; overflow: hidden; margin: 10px 0 0; }
+  #err { color: #ff7b72; white-space: pre-wrap; }
+  label.chk { display: inline-flex; gap: 6px; align-items: center; margin-right: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mazda screen simulator</h1>
+  <p class="sub">Runs <code>tools/screens.c</code>, the same code the dongle runs, at the car's 1280×480. Screen: <b id="name">…</b> · built <span id="built">…</span> · <span id="fps"></span></p>
+  <div id="err"></div>
+  <canvas id="c" width="1280" height="480" tabindex="0"></canvas>
+
+  <div class="cols">
+    <section>
+      <h2>Commander</h2>
+      <div class="flex">
+        <div class="pad">
+          <span></span><button data-in="113" title="Tilt up">▲</button><span></span>
+          <button data-in="111" title="Tilt left">◀</button><button id="press" title="Press">●</button><button data-in="112" title="Tilt right">▶</button>
+          <span></span><button data-in="114" title="Tilt down">▼</button><span></span>
+        </div>
+        <div>
+          <div class="keys"><button data-in="100">⟲ Turn left</button><button data-in="101">Turn right ⟳</button></div>
+          <div class="keys"><button data-in="106">Back</button><button data-in="200">Home</button><button data-in="65537">Nav</button><button data-in="65538">Media</button></div>
+        </div>
+      </div>
+      <p class="hint">Keys: <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> tilt · <kbd>,</kbd> <kbd>.</kbd> or mouse wheel over the screen turn · <kbd>Enter</kbd> press · <kbd>Backspace</kbd> back · <kbd>H</kbd> <kbd>N</kbd> <kbd>M</kbd> Home, Nav, Media.<br>
+      In the car, holding call decline switches between CarPlay and these screens; call and track-skip buttons always go to the phone.</p>
+      <div id="log"></div>
+    </section>
+
+    <section>
+      <h2>Car data</h2>
+      <div style="margin-bottom:8px">
+        <label class="chk"><input type="checkbox" id="have" checked> Engine data arriving</label>
+        <label class="chk"><input type="checkbox" id="sweep"> Sweep boost</label>
+        <label class="chk"><input type="checkbox" id="fast"> 30 frames/s (car: 10)</label>
+      </div>
+      <div class="row"><span>Boost</span><input type="range" id="boost" min="-12" max="26" step="0.1" value="-9.5"><output id="boost_o"></output><span></span></div>
+      <div class="row"><span>Coolant</span><input type="range" id="t0" min="-40" max="300" value="192"><output id="t0_o"></output><label><input type="checkbox" id="n0"> none</label></div>
+      <div class="row"><span>Oil</span><input type="range" id="t1" min="-40" max="320" value="205"><output id="t1_o"></output><label><input type="checkbox" id="n1"> none</label></div>
+      <div class="row"><span>Trans</span><input type="range" id="t2" min="-40" max="300" value="188"><output id="t2_o"></output><label><input type="checkbox" id="n2"> none</label></div>
+      <div class="row"><span>IAT2</span><input type="range" id="t3" min="-40" max="250" value="96"><output id="t3_o"></output><label><input type="checkbox" id="n3"> none</label></div>
+      <div class="row"><span>Status text</span><input type="text" id="status" value="OBD 10/s" maxlength="47" style="grid-column: span 3; background:#14161a; color:inherit; border:1px solid #3a404b; border-radius:5px; padding:6px 8px; font:inherit"></div>
+      <p class="hint">After changing <code>tools/screens.c</code>: run <code>sim/build.sh</code>, then reload this page.</p>
+    </section>
+  </div>
+</main>
+
+<script src="screens.wasm.js"></script>
+<script>
+"use strict";
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  function fail(msg) { $("err").textContent = msg; }
+  if (typeof SCREENS_WASM_B64 !== "string") { fail("screens.wasm.js is missing. Run sim/build.sh first."); return; }
+
+  var bin = Uint8Array.from(atob(SCREENS_WASM_B64), function (c) { return c.charCodeAt(0); });
+  // screens.c does no I/O, so the module normally imports nothing; answer "not supported" to anything it might ask
+  var wasi = new Proxy({}, { get: function () { return function () { return 52; }; } });
+  var x;
+  try { x = new WebAssembly.Instance(new WebAssembly.Module(bin), { wasi_snapshot_preview1: wasi }).exports; }
+  catch (e) { fail("Could not start the WebAssembly module: " + e); return; }
+  if (x._initialize) x._initialize();
+  x.sim_init();
+  $("built").textContent = typeof SCREENS_BUILT === "string" ? SCREENS_BUILT : "?";
+
+  var W = 1280, H = 480, ctx = $("c").getContext("2d"), img = ctx.createImageData(W, H);
+  function mem() { return new Uint8Array(x.memory.buffer); }
+  function cstr(p) { var m = mem(), s = ""; while (m[p]) s += String.fromCharCode(m[p++]); return s; }
+  function setStatus(s) { var p = x.sim_status_buf(), m = mem(), n = Math.min(47, s.length); for (var i = 0; i < n; i++) m[p + i] = s.charCodeAt(i) & 127; m[p + n] = 0; }
+
+  var NAMES = { 100: "turn left", 101: "turn right", 104: "press", 105: "release", 106: "back", 200: "home", 65537: "nav", 65538: "media", 111: "tilt left", 112: "tilt right", 113: "tilt up", 114: "tilt down" };
+  var lines = [];
+  function send(code) { x.sim_input(code); lines.unshift(code + "  " + (NAMES[code] || "")); var act = x.sim_action(); if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (act === 1 ? " (mirroring experiment)" : "")); lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n"); }
+
+  Array.prototype.forEach.call(document.querySelectorAll("button[data-in]"), function (b) { b.addEventListener("click", function () { send(+b.dataset.in); }); });
+  var pressBtn = $("press"), down = false;
+  function press(on) { if (on === down) return; down = on; send(on ? 104 : 105); }
+  pressBtn.addEventListener("mousedown", function () { press(true); });
+  window.addEventListener("mouseup", function () { press(false); });
+  $("c").addEventListener("wheel", function (e) { e.preventDefault(); send(e.deltaY > 0 ? 101 : 100); }, { passive: false });
+  window.addEventListener("keydown", function (e) {
+    if (e.target && e.target.tagName === "INPUT" && e.target.type === "text") return;
+    var k = { ArrowLeft: 111, ArrowRight: 112, ArrowUp: 113, ArrowDown: 114, ",": 100, ".": 101, Backspace: 106, h: 200, n: 65537, m: 65538 }[e.key];
+    if (e.key === "Enter") { if (!e.repeat) press(true); e.preventDefault(); return; }
+    if (k) { send(k); e.preventDefault(); }
+  });
+  window.addEventListener("keyup", function (e) { if (e.key === "Enter") press(false); });
+
+  var t0 = performance.now(), last = 0, shown = 0, shownAt = t0;
+  function frame(nowMs) {
+    requestAnimationFrame(frame);
+    var period = $("fast").checked ? 1000 / 30 : 100;
+    if (nowMs - last < period - 2) return;
+    last = nowMs;
+    var t = (nowMs - t0) / 1000, boost = +$("boost").value;
+    if ($("sweep").checked) { boost = Math.max(-11, Math.min(24, 6 + 14 * Math.sin(t * 0.9) + 4 * Math.sin(t * 2.7))); $("boost").value = boost; }
+    $("boost_o").textContent = boost.toFixed(1) + " psi";
+    x.sim_set(0, $("have").checked ? 1 : 0); x.sim_set(1, boost);
+    for (var i = 0; i < 4; i++) { var none = $("n" + i).checked, v = +$("t" + i).value; $("t" + i + "_o").textContent = none ? "--" : v + " °F"; x.sim_set(2 + i, none ? -9999 : v); }
+    var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
+    setStatus($("status").value);
+    var p = x.sim_frame(t);
+    img.data.set(mem().subarray(p, p + W * H * 4)); ctx.putImageData(img, 0, 0);
+    $("name").textContent = cstr(x.sim_name());
+    shown++; if (nowMs - shownAt >= 1000) { $("fps").textContent = shown + " frames/s"; shown = 0; shownAt = nowMs; }
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
