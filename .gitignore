@@ -13,3 +13,4 @@ authorized_keys
 ghidra_out/
 __pycache__/
 .DS_Store
+.venv/
