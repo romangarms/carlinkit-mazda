@@ -47,7 +47,8 @@ that writes, clears or resets.
    A second scan with the car cold (overnight) gives a log to compare: the oil level is the value that sits a
    few mm higher cold than right after the drive.
 
-Then put the identifier in `XREQ[X_OIL_LEVEL]` in `tools/screens.c` (and its scaling in `car_draw`).
+Then put the identifier in `XREQ[X_OIL_LEVEL]` in `tools/screens.c` (and its scaling in `car_draw`). CAR leaves
+the oil level tile out while the identifier is 0 and shows it once it is set.
 
 ## In the car (parked)
 

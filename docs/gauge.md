@@ -76,7 +76,7 @@ visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's 
 |---|---|---|
 | Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The gauge adds an adapter filter for 726 the first time |
 | Tire temperature | `22 D926`-`D929` at 726 = A - 50 C | not tried |
-| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. TESTS > OIL SCAN finds it (`docs/testing.md`). The tile says ENGINE ON while rpm > 0 |
+| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. TESTS > OIL SCAN finds it (`docs/testing.md`). CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0 |
 | Oil life | `22 054B` at 7E0 = A % | not tried |
 | Oil temperature | `22 1310` at 7E0 | verified |
 | Battery | `01 42` volts; charge `22 4028` at 7E0 = A % | `42` offered; `4028` not tried |

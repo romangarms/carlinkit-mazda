@@ -499,29 +499,35 @@ static void fuel_draw(const Car*c){ char b[64],u[8],sub[48];
 // ---------------------------------------------------------------- screen 7: car
 // The car's health on one page: tire pressures and temperatures, oil level and life, temperatures, battery, fuel,
 // odometer, and the check engine light with the trouble codes (read once, on the first visit). Press opens CODES.
+// A tile whose request is not known yet (OIL LEVEL, did 0 in XREQ[]; TESTS > OIL SCAN looks for it) is left out
+// and the tiles after it close up.
 static char ca_k[16][48]; static int car_read;
 static int ca_changed(int i,const char*s){ if(!strcmp(ca_k[i],s))return 0; snprintf(ca_k[i],sizeof ca_k[i],"%s",s); return 1; }
-#define CT_X(i) (520+(i)%2*355)
-#define CT_Y(i) (72+(i)/2*78)
+enum { CV_OIL_LEVEL, CV_OIL_LIFE, CV_OIL_TEMP, CV_COOLANT, CV_BATTERY, CV_FUEL, CV_MILEAGE, CV_OUTSIDE, CV_N };
+static const int CV_NEED[CV_N]={X_OIL_LEVEL,X_OIL_LIFE,X_OIL_TEMP,-1,-1,-1,X_ODO,-1};   // the mode 22 value each tile needs
+static int ct_pos[CV_N];                                                              // slot of each tile; -1: left out
+#define CT_X(i) (520+ct_pos[i]%2*355)
+#define CT_Y(i) (72+ct_pos[i]/2*78)
 #define CT_W 345
 #define CT_H 70
-static const char*CT_NAME[8]={"OIL LEVEL","OIL LIFE","OIL TEMP","COOLANT","BATTERY","FUEL","MILEAGE","OUTSIDE"};
+static const char*CT_NAME[CV_N]={"OIL LEVEL","OIL LIFE","OIL TEMP","COOLANT","BATTERY","FUEL","MILEAGE","OUTSIDE"};
 static const int TIRE_X[4]={205,335,205,335}, TIRE_Y[4]={140,140,280,280};
 #define OIL_MIN 55
 #define OIL_MAX 78
 static int oil_x(int x,double mm){ double f=(mm-48)/(85-48); if(f<0)f=0; if(f>1)f=1; return x+16+(int)(f*(CT_W-32)); }   // dipstick drawn from 48 to 85 mm
 static void open_codes(void);
-static void car_enter(void){ header_static("CAR"); for(int i=0;i<16;i++)strcpy(ca_k[i],"\1");
+static void car_layout(void){ int n=0; for(int i=0;i<CV_N;i++)ct_pos[i]=CV_NEED[i]<0||XREQ[CV_NEED[i]].did?n++:-1; }
+static void car_enter(void){ header_static("CAR"); for(int i=0;i<16;i++)strcpy(ca_k[i],"\1"); car_layout();
   text(&FONT_SML,60,100,"TIRES",150);
   rrect(225,110,110,254,28,OFF); rect(239,176,82,28,PANEL); rect(239,306,82,22,PANEL);                    // the car from above
-  for(int i=0;i<8;i++)rect(CT_X(i),CT_Y(i),CT_W,CT_H,PANEL);
-  text(&FONT_SML,CT_X(0)+16,CT_Y(0)+28,CT_NAME[0],150);
+  for(int i=0;i<CV_N;i++)if(ct_pos[i]>=0)rect(CT_X(i),CT_Y(i),CT_W,CT_H,PANEL);
+  if(ct_pos[CV_OIL_LEVEL]>=0)text(&FONT_SML,CT_X(CV_OIL_LEVEL)+16,CT_Y(CV_OIL_LEVEL)+28,CT_NAME[CV_OIL_LEVEL],150);
   rect(60,390,1160,56,PANEL); text(&FONT_SML,60,472,"PRESS: TROUBLE CODES",110);
   if(!car_read&&!dtc_busy){ car_read=1; pending_action=ACT_READ_DTC; } }
 static int car_input(int code){ if(code==IN_PRESS){ open_codes(); return 1; } return code==IN_RELEASE; }
 // one tile: the name, an optional second line under it (sub), and the value right-aligned: big digits and a
 // small unit; without the unit, or all small, if that does not fit beside the name
-static void car_val(int i,const char*v,const char*u,const char*sub,int luma){ char k[64]; snprintf(k,sizeof k,"%s|%s|%s",v,u,sub); if(!ca_changed(i,k))return;
+static void car_val(int i,const char*v,const char*u,const char*sub,int luma){ char k[64]; if(ct_pos[i]<0)return; snprintf(k,sizeof k,"%s|%s|%s",v,u,sub); if(!ca_changed(i,k))return;
   int x=CT_X(i),y=CT_Y(i),xr=x+CT_W-16,nw=text_w(&FONT_SML,CT_NAME[i]),sw=text_w(&FONT_SML,sub),avail=CT_W-16-(nw>sw?nw:sw)-20;
   rect(x,y,CT_W,CT_H,PANEL); text(&FONT_SML,x+16,*sub?y+30:y+44,CT_NAME[i],150); if(*sub)text(&FONT_SML,x+16,y+58,sub,200);
   int uw=*u?6+text_w(&FONT_SML,u):0, mw=text_w(&FONT_MED,v)+uw;
@@ -538,10 +544,10 @@ static void car_draw(const Car*c){ char b[64],u[24];
     if(ca_changed(8+k,k2)){ rect(TIRE_X[k],TIRE_Y[k],20,54,p<0?PANEL:p<28?RED:p<32||p>42?AMB:GRN);
       rect(left?60:365,yb-40,left?135:150,74,BG);
       if(left){ text_r(&FONT_MED,xt,yb,b,p>=0?235:110); text_r(&FONT_SML,xt,yb+27,u,150); } else { text(&FONT_MED,xt,yb,b,p>=0?235:110); text(&FONT_SML,xt,yb+27,u,150); } } }
-  { int known=XREQ[X_OIL_LEVEL].did!=0, ok=known&&xfresh(c,X_OIL_LEVEL); double mm=ok?c->x[X_OIL_LEVEL].b[0]:-1;   // oil level. A = mm is a guess until the request is found
+  if(ct_pos[CV_OIL_LEVEL]>=0){ int ok=xfresh(c,X_OIL_LEVEL); double mm=ok?c->x[X_OIL_LEVEL].b[0]:-1;      // oil level. A = mm is a guess until the request is found
     int running=fresh(c,0x0C)&&c->pid[0x0C].n>=2&&(c->pid[0x0C].b[0]<<8|c->pid[0x0C].b[1])>0;              // the manual reads it engine off
-    if(ok)snprintf(b,sizeof b,"%.0f MM%s",mm,running?"  ENGINE ON":mm<OIL_MIN?"  LOW":mm>OIL_MAX?"  HIGH":""); else strcpy(b,known?"--":"UNKNOWN");
-    if(ca_changed(0,b)){ int x=CT_X(0),y=CT_Y(0); rect(x+180,y+6,CT_W-186,28,PANEL); text_r(&FONT_SML,x+CT_W-16,y+28,b,ok?220:110);
+    if(ok)snprintf(b,sizeof b,"%.0f MM%s",mm,running?"  ENGINE ON":mm<OIL_MIN?"  LOW":mm>OIL_MAX?"  HIGH":""); else strcpy(b,"--");
+    if(ca_changed(CV_OIL_LEVEL,b)){ int x=CT_X(CV_OIL_LEVEL),y=CT_Y(CV_OIL_LEVEL); rect(x+180,y+6,CT_W-186,28,PANEL); text_r(&FONT_SML,x+CT_W-16,y+28,b,ok?220:110);
       rect(x+16,y+42,CT_W-32,16,OFF); if(ok)rect(x+16,y+42,oil_x(x,mm)-x-16,16,mm<OIL_MIN||mm>OIL_MAX?AMB:GRN);
       rect(oil_x(x,OIL_MIN)-1,y+38,3,24,WHT); rect(oil_x(x,OIL_MAX)-1,y+38,3,24,WHT); } }
   if(xfresh(c,X_OIL_LIFE)){ snprintf(b,sizeof b,"%d",c->x[X_OIL_LIFE].b[0]); car_val(1,b,"%","",235); } else car_val(1,"--","","",110);
