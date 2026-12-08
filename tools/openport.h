@@ -91,5 +91,12 @@ static int op_connect(char*version){ char r[200]; uint8_t junk[1024]; rn=0; ep_i
   { const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[12]={0xff,0xff,0xff,0xff, 0,0,7,0xE8, 0,0,7,0xE0}; memcpy(m+hl,f,12); send_bytes(m,hl+12); expect("arf",r,2000); }
   { const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[12]={0xff,0xff,0xff,0xff, 0,0,7,0xE9, 0,0,7,0xE1}; memcpy(m+hl,f,12); send_bytes(m,hl+12); expect("arf",r,2000); }   // second module (transmission): 7E1 / 7E9
   return 0; }
+// One more ISO 15765 flow-control filter, for a module other than the two op_connect sets up: answers on rx reach
+// us, our flow-control frames go out on tx. Returns the adapter's filter id (>=0), -1 no reply, -2 refused (for
+// example out of filters), -4 acknowledged without an id. Filters last until the channel is reopened.
+static int op_filter_add(uint32_t tx,uint32_t rx){ char r[200]; const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl);
+  const uint8_t f[12]={0xff,0xff,0xff,0xff, rx>>24,rx>>16,rx>>8,rx, tx>>24,tx>>16,tx>>8,tx}; memcpy(m+hl,f,12); if(send_bytes(m,hl+12)<0)return -1;
+  int e=expect("arf",r,1000); if(e)return e;
+  char*p=r; while(*p&&*p!=' ')p++; char*q; long id=strtol(p,&q,10); return q==p?-4:(int)id; }
 static void op_close(void){ if(fd<0)return; send_txt("atc6\r\n"); expect("aro",0,300); send_txt("atz\r\n"); expect("aro",0,300); for(unsigned i=0;i<2;i++)ioctl(fd,USBDEVFS_RELEASEINTERFACE,&i); close(fd); fd=-1; }
 #endif

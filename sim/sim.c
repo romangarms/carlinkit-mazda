@@ -1,8 +1,8 @@
 // Simulator side of tools/screens.c: compiled to WebAssembly by sim/build.sh and driven by sim/index.html.
 // It owns the picture planes, feeds the screen a Car made of whatever the page's sliders say, and
 // converts the result to RGBA for a canvas. No encoder and no OBD here: this shows what a screen draws.
-// It also plays the engine computer: the mode 01 values this Mazda offers, made up from the sliders, and
-// trouble codes that can be read and cleared.
+// It also plays the engine computer: the mode 01 values this Mazda offers, made up from the sliders, the mode 22
+// values in XREQ (tires, odometer, ...), and trouble codes that can be read and cleared.
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
@@ -10,15 +10,17 @@
 #define EXPORT(n) __attribute__((export_name(#n)))
 static uint8_t Y[SW*SH],U[SW*SH/4],V[SW*SH/4],RGBA[SW*SH*4];
 static Car car;
-static double mph, rpm; static int has_codes, cleared;
+static double scan_t0, mph, rpm, fuel_pct=62, tire_psi=36, odo_km=23456, odo_t=-1; static int has_codes, cleared;
 // what this car answers to 01 00, 01 20, .. 01 80 (logged on the real car)
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP); screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
-// 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back)
+// 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),
+// 13 tire pressure (psi; the four tires differ a little from it)
 EXPORT(sim_set) void sim_set(int field,double v){ if(field==0)car.have=v!=0; else if(field==1)car.boost_psi=v; else if(field>=2&&field<2+T_COUNT)car.tile[field-2]=(int)v;
   else if(field==6)car.clock_ok=v!=0; else if(field==7)car.hour=(int)v; else if(field==8)car.minute=(int)v;
-  else if(field==9)mph=v; else if(field==10)rpm=v; else if(field==11){ if((v!=0)!=has_codes)cleared=0; has_codes=v!=0; } }
+  else if(field==9)mph=v; else if(field==10)rpm=v; else if(field==11){ if((v!=0)!=has_codes)cleared=0; has_codes=v!=0; }
+  else if(field==12)fuel_pct=v; else if(field==13)tire_psi=v; }
 static char status[48]; EXPORT(sim_status_buf) char*sim_status_buf(void){ return status; }       // page writes a C string here, then calls sim_frame
 
 // ---- the engine computer
@@ -60,7 +62,7 @@ static void fill(double t){
     case 0x23: SETB(p,W16(rail)); break;
     case 0x2C: SETB(p,clampi(rpm>0?20+10*w2:0,0,255)); break;
     case 0x2E: SETB(p,clampi(rpm>0?50+20*w2:0,0,255)); break;
-    case 0x2F: SETB(p,158); break;
+    case 0x2F: SETB(p,clampi(fuel_pct*2.55+2*w2,0,255)); break;
     case 0x30: SETB(p,cleared?0:12); break;
     case 0x31: SETB(p,W16(cleared?0:555)); break;
     case 0x32: SETB(p,W16(65536-480+40*w)); break;
@@ -94,10 +96,36 @@ static void fill(double t){
     case 0x9E: SETB(p,W16(maf*1.07*3.6*5)); break;
     default: SETB(p,0); break;
     } }
+  // mode 22 values (XREQ in screens.c), the way the car would answer
+  if(odo_t>=0)odo_km+=ckph*(t-odo_t)/3600; odo_t=t;
+  static const double tire_off[4]={0.2,-0.4,-1.0,-0.6};
+  for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&car.x[i]; d->t=t; d->n=1;
+    if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=clampi((tire_psi+tire_off[i-X_TIRE_FL]+0.05*w2)*5,0,253);
+    else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=clampi(21+mph/10+i-X_TTEMP_FL+50,0,253);
+    else if(i==X_OIL_LEVEL)d->b[0]=71;
+    else if(i==X_OIL_LIFE)d->b[0]=62;
+    else if(i==X_BATT_SOC)d->b[0]=clampi(rpm>0?86:78,0,100);
+    else if(i==X_OIL_TEMP){ double o=car.tile[T_OIL]==NOVAL?95:(car.tile[T_OIL]-32)*5/9.0; int v=clampi((o+40)*100,0,65535); d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
+    else if(i==X_ODO){ int k=(int)odo_km; d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } }
 }
 // trouble codes: a read or clear takes a moment, like on the car
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
-static void act(int a){ if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
+// identifier scan: a made-up engine computer. About one identifier in 37 answers; 22 05C3 is planted as the oil level,
+// 62 mm and creeping up 1 mm a minute from the start of the scan (as after a drive). The real scan takes 10-15
+// minutes; this one 20 s.
+#define SIM_OIL_DID 0x05C3
+static int sim_did(int did,double t,uint8_t*b){ unsigned h=(unsigned)did*2654435761u;
+  if(did==SIM_OIL_DID){ b[0]=(uint8_t)(62+(t-scan_t0)/60); return 1; }
+  if(h%37)return 0; int n=1+(h>>8)%3; for(int i=0;i<n;i++)b[i]=(uint8_t)(h>>(8*i+4)); return n; }
+static void scan_step(void){ uint8_t b[4];
+  if(car.scan_state==SCAN_RUNNING)for(int k=0;k<330&&car.scan_pos<=0xFFFF;k++,car.scan_pos++){ int did=scan_did(car.scan_pos), n=sim_did(did,car.t,b); if(!n)continue; car.scan_answers++;
+      if(car.scan_n<SCAN_MAX&&scan_match(b,n)){ ScanHit*h=&car.scan[car.scan_n++]; h->did=(uint16_t)did; h->n=(uint8_t)n; memcpy(h->b,b,n); memcpy(h->b0,b,n); } }
+  if(car.scan_state==SCAN_RUNNING&&car.scan_pos>0xFFFF)car.scan_state=SCAN_WATCHING;
+  if(car.scan_state!=SCAN_IDLE)for(int i=0;i<car.scan_n;i++){ ScanHit*h=&car.scan[i]; sim_did(h->did,car.t,b); memcpy(h->b,b,h->n); } }
+static void act(int a){
+  if(a==ACT_SCAN){ car.scan_state=SCAN_RUNNING; car.scan_pos=car.scan_answers=car.scan_n=0; scan_t0=car.t; return; }
+  if(a==ACT_SCAN_STOP){ car.scan_state=car.scan_state==SCAN_RUNNING?SCAN_WATCHING:SCAN_IDLE; return; }
+  if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
 static void dtc_step(void){ if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
   else car.dtc_clear=0;
@@ -110,18 +138,21 @@ EXPORT(sim_action) int sim_action(void){ int a=last_action; last_action=0; retur
 EXPORT(sim_name) const char*sim_name(void){ return screen_name(); }
 
 // what the screen asks the car for, as text for the page: "BOOST SET, 0C 0D 10 ABOUT 5/S, 01 ABOUT 1/S"
-static char wants[600]; EXPORT(sim_wants) const char*sim_wants(void){ return wants; }
-static void wants_text(void){ uint8_t w[256]; int r=screen_wants(w,1), n=0; static const char*RATE[]={0,"about 1/s","about 5/s","fast"};
+static char wants[900]; EXPORT(sim_wants) const char*sim_wants(void){ return wants; }
+static void wants_text(void){ uint8_t w[256],xw[X_COUNT]; int r=screen_wants(w,xw,1), n=0; static const char*RATE[]={0,"about 1/s","about 5/s","fast"};
   wants[0]=0; if(r&W_BOOST)n+=snprintf(wants,sizeof wants,"BOOST SET");
   for(int q=R_FAST;q>=R_SLOW;q--){ int any=0;
     for(int p=0;p<256;p++)if(w[p]==q&&n<(int)sizeof wants-40){ n+=snprintf(wants+n,sizeof wants-n,"%s%02X",any?" ":n?", ":"",p); any=1; }
+    if(any)n+=snprintf(wants+n,sizeof wants-n," %s",RATE[q]); }
+  for(int q=R_FAST;q>=R_SLOW;q--){ int any=0;                                      // mode 22: module:identifier
+    for(int i=0;i<X_COUNT;i++)if(xw[i]==q&&n<(int)sizeof wants-40){ n+=snprintf(wants+n,sizeof wants-n,"%s%03X:%04X",any?" ":n?", ":"",XREQ[i].tx,XREQ[i].did); any=1; }
     if(any)n+=snprintf(wants+n,sizeof wants-n," %s",RATE[q]); }
   if(!n)strcpy(wants,"nothing"); }
 
 static uint8_t clamp(int v){ return v<0?0:v>255?255:v; }
 EXPORT(sim_frame) uint8_t*sim_frame(double t){ car.t=t; memcpy(car.status,status,sizeof car.status); car.status[sizeof car.status-1]=0;
   if(car.have)fill(t);                                    // no engine data: the values age and show as --
-  dtc_step(); screen_draw(&car); took(screen_action()); wants_text();
+  dtc_step(); scan_step(); screen_update(&car); screen_draw(&car); took(screen_action()); wants_text();
   for(int j=0;j<SH;j++)for(int i=0;i<SW;i++){ int y=Y[j*SW+i]-16,u=U[(j/2)*(SW/2)+i/2]-128,v=V[(j/2)*(SW/2)+i/2]-128; uint8_t*p=RGBA+4*(j*SW+i);
     p[0]=clamp((298*y+409*v+128)>>8); p[1]=clamp((298*y-100*u-208*v+128)>>8); p[2]=clamp((298*y+516*u+128)>>8); p[3]=255; }
   return RGBA; }
@@ -129,3 +160,9 @@ EXPORT(sim_frame) uint8_t*sim_frame(double t){ car.t=t; memcpy(car.status,status
 // calls sim_select(). Returns 1 if that screen still exists.
 static char scratch[64]; EXPORT(sim_scratch) char*sim_scratch(void){ return scratch; }
 EXPORT(sim_select) int sim_select(void){ scratch[sizeof scratch-1]=0; return screen_select(scratch); }
+// Stored totals (the fuel trip and tank): the page keeps them in localStorage. It writes what it stored to
+// sim_text() and calls sim_load() once at start; it calls sim_save() now and then and stores sim_text() when that
+// returns more than 0.
+static char text_buf[2048]; EXPORT(sim_text) char*sim_text(void){ return text_buf; }
+EXPORT(sim_load) void sim_load(void){ text_buf[sizeof text_buf-1]=0; screen_load(text_buf); }
+EXPORT(sim_save) int sim_save(void){ return screen_save(text_buf,sizeof text_buf); }

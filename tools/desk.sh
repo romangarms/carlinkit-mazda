@@ -56,7 +56,9 @@ car)
   if [ -x $T/gauge ] && [ ! -f /mnt/UPAN/gauge_off.txt ]; then
     GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log
     NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
-    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} >> $GL 2>&1 &)
+    # fuel totals are read while CarPlay shows and kept in trips.txt on the stick; fuel_bg_off.txt stops the reading
+    BG=""; [ -f /mnt/UPAN/fuel_bg_off.txt ] && BG="-nobg"
+    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} $BG >> $GL 2>&1 &)
   fi
   # AirPlay screen-mirroring receiver (tools/airmirror.c, docs/airplay.md): the phone sees "Mazda Mirror" under Screen
   # Mirroring; picking it puts the phone's screen on the car's display until mirroring is stopped on the phone (or the

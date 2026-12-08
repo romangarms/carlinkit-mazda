@@ -76,6 +76,8 @@
       <div class="row"><span>Boost</span><input type="range" id="boost" min="-12" max="26" step="0.1" value="-9.5"><output id="boost_o"></output><span></span></div>
       <div class="row"><span>Speed</span><input type="range" id="mph" min="0" max="130" value="0"><output id="mph_o"></output><span></span></div>
       <div class="row"><span>RPM</span><input type="range" id="rpm" min="0" max="7000" step="50" value="750"><output id="rpm_o"></output><span></span></div>
+      <div class="row"><span>Fuel level</span><input type="range" id="fuel" min="0" max="100" value="62"><output id="fuel_o"></output><span></span></div>
+      <div class="row"><span>Tires</span><input type="range" id="tire" min="15" max="50" step="0.5" value="36"><output id="tire_o"></output><span></span></div>
       <div class="row"><span>Coolant</span><input type="range" id="t0" min="-40" max="300" value="192"><output id="t0_o"></output><label><input type="checkbox" id="n0"> none</label></div>
       <div class="row"><span>Oil</span><input type="range" id="t1" min="-40" max="320" value="205"><output id="t1_o"></output><label><input type="checkbox" id="n1"> none</label></div>
       <div class="row"><span>Trans</span><input type="range" id="t2" min="-40" max="300" value="188"><output id="t2_o"></output><label><input type="checkbox" id="n2"> none</label></div>
@@ -102,6 +104,9 @@
   function cstr(p) { var m = mem(), s = ""; while (m[p]) s += String.fromCharCode(m[p++]); return s; }
   function cput(p, s, max) { var m = mem(), n = Math.min(max, s.length); for (var i = 0; i < n; i++) m[p + i] = s.charCodeAt(i) & 127; m[p + n] = 0; }
   function setStatus(s) { cput(x.sim_status_buf(), s, 47); }
+  // the fuel trip and tank totals, kept between visits the way the dongle keeps them on the stick
+  function recall() { try { return localStorage.getItem("mazda-sim-totals") || ""; } catch (e) { return ""; } }
+  function store(s) { try { localStorage.setItem("mazda-sim-totals", s); } catch (e) {} }
 
   // screens.c does no I/O, so the module normally imports nothing; answer "not supported" to anything it might ask
   var wasi = new Proxy({}, { get: function () { return function () { return 52; }; } });
@@ -114,6 +119,7 @@
       nx.sim_init();
     } catch (e) { errors.run = "Could not start the WebAssembly module: " + e; showErr(); return false; }
     x = nx;
+    if (x.sim_load) { var saved = recall(); if (saved) { cput(x.sim_text(), saved, 2047); x.sim_load(); } }   // fuel totals, as the dongle keeps them on the stick
     if (keep && x.sim_select) { cput(x.sim_scratch(), keep, 63); x.sim_select(); }
     errors.run = ""; showErr();
     $("built").textContent = label || "?";
@@ -130,7 +136,7 @@
     logAction();
   }
   // what the screen asked the dongle to do, after an input or a frame; the simulator itself answers 3 and 4
-  var ACTS = { 1: " (mirroring experiment)", 2: " (back to CarPlay)", 3: " (read trouble codes)", 4: " (clear trouble codes)" };
+  var ACTS = { 1: " (mirroring experiment)", 2: " (back to CarPlay)", 3: " (read trouble codes)", 4: " (clear trouble codes)", 5: " (start the identifier scan)", 6: " (stop the identifier scan)" };
   function logAction(quiet) {
     var act = x.sim_action(); if (!act && quiet) return; if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (ACTS[act] || ""));
     lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n");
@@ -155,7 +161,7 @@
   function trap(e) { errors.run = "The screen code crashed: " + e + (served ? "\nFix it and save; the next build starts again." : "\nFix it, run sim/build.sh, then reload."); showErr(); x = null; }
 
   // ---- frames
-  var t0 = performance.now(), last = 0, shown = 0, shownAt = t0;
+  var t0 = performance.now(), last = 0, shown = 0, shownAt = t0, savedAt = t0;
   function frame(nowMs) {
     requestAnimationFrame(frame);
     var period = $("fast").checked ? 1000 / 30 : 100;
@@ -165,12 +171,14 @@
     if ($("sweep").checked) { boost = Math.max(-11, Math.min(24, 6 + 14 * Math.sin(t * 0.9) + 4 * Math.sin(t * 2.7))); $("boost").value = boost; }
     $("boost_o").textContent = boost.toFixed(1) + " psi";
     $("mph_o").textContent = $("mph").value + " mph"; $("rpm_o").textContent = $("rpm").value + " rpm";
+    $("fuel_o").textContent = $("fuel").value + " %"; $("tire_o").textContent = $("tire").value + " psi";
     for (var i = 0; i < 4; i++) $("t" + i + "_o").textContent = $("n" + i).checked ? "--" : $("t" + i).value + " °F";
     if (!x) return;
     try {
       x.sim_set(0, $("have").checked ? 1 : 0); x.sim_set(1, boost);
       for (i = 0; i < 4; i++) x.sim_set(2 + i, $("n" + i).checked ? -9999 : +$("t" + i).value);
       x.sim_set(9, +$("mph").value); x.sim_set(10, +$("rpm").value); x.sim_set(11, $("codes").checked ? 1 : 0);
+      x.sim_set(12, +$("fuel").value); x.sim_set(13, +$("tire").value);
       var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
       setStatus($("status").value);
       var p = x.sim_frame(t);
@@ -178,6 +186,7 @@
       $("name").textContent = cstr(x.sim_name());
       if (x.sim_wants) $("wants").textContent = "Asking the car for: " + cstr(x.sim_wants());
       logAction(true);
+      if (x.sim_save && nowMs - savedAt > 2000) { savedAt = nowMs; if (x.sim_save() > 0) store(cstr(x.sim_text())); }
     } catch (e) { trap(e); return; }
     shown++; if (nowMs - shownAt >= 1000) { $("fps").textContent = shown + " frames/s"; shown = 0; shownAt = nowMs; }
   }

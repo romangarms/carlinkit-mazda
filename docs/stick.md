@@ -36,6 +36,7 @@ Switches: create an empty file with this name on the stick.
 | `gauge_off.txt` | No gauge program; the toggle shows the test clip instead |
 | `mirror_off.txt` | No AirPlay receiver ("Mazda Mirror" is not advertised) |
 | `nav_fix_off.txt` | Pass the car's turn-by-turn claim through unchanged (see `docs/protocol.md`) |
+| `fuel_bg_off.txt` | Ask the car nothing while CarPlay shows. FUEL then only counts while our screens show |
 | `bench.txt`, `obd_test.txt` | Run the encoder benchmark / the OBD link test once at start (see the files in `stick/`) |
 
 Remove `car_test.txt` to get a stick that only gives SSH and logs.
@@ -49,6 +50,7 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 | `logs/carN.log` | Pass-through log of each in-car start: every message between the dongle's halves except video and audio |
 | `logs/carN.gauge.log` | Adapter, engine computer, which requests were chosen, frame rate |
 | `logs/carN.mirror.log` | AirPlay receiver: connections and stream sizes |
+| `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level, rewritten every 30 s while they change |
 | `logs/mirrorN.log` | Runs of the MIRROR TEST screen |
 | `linkfix.txt` | A line each time the CarPlay launcher had to be restarted |
 | `car_attempts` | In-car starts begun but not finished; arming stops at 3. Reset by writing `0`, or re-run `make_stick.sh` |

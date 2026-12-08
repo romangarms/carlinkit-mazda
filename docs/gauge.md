@@ -47,6 +47,42 @@ source (for example the adapter was replugged and the first questions went unans
 every 6 seconds, up to 8 times, keeping what it already found. That block in `logs/carN.gauge.log` is what
 to check when a tile reads wrong or stays at `--`.
 
+## FUEL and CAR
+
+**FUEL** works out mpg from `01 0D` (speed) and `01 9D` (engine fuel rate, grams a second, the engine
+computer's own figure; this car offers it). Where `9D` is missing it falls back to airflow and commanded lambda
+(`01 10`, `01 44`). Gallons are grams / 2820 (gasoline at 0.745 kg/L). Each new sample is integrated against
+the one before, so the totals do not depend on the frame rate. Three columns:
+
+- TRIP: since the car started. The dongle starts with the car, so this restarts by itself.
+- LAST: the trip before (once it had half a mile, so switching on to sit in the car does not replace it).
+- TANK: since the last fill-up. A fill-up is the smoothed fuel level (`01 2F`, 20 s smoothing) standing 10
+  points (about 1.3 gal) above the lowest it has been since the last fill-up, for 20 s while stopped. That
+  catches a fill-up with the car off (against the level stored at switch-off) and one with the ignition on.
+  Smaller top-ups are missed; press twice to reset by hand.
+
+LAST, TANK and the last fuel level go to `trips.txt` on the stick every 30 s while they change (new
+file, sync, rename). If the dongle restarts mid-drive, TRIP starts over and the part before becomes LAST. Range is the fuel level times 12.7 gal (the AWD tank; front-wheel drive is 13.2, `TANK_GAL`)
+times the tank's mpg, or the trip's, or 26 until one has 20 miles. Speed and fuel rate are read 5 times a second
+and fuel level once a second **also while CarPlay shows**, so the totals cover the whole drive. That is the
+first time the gauge asks the car anything while hidden; `fuel_bg_off.txt` on the stick stops it.
+
+**CAR** shows one page of health values and opens CODES on a press. It reads trouble codes once, on the first
+visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's Mazda 3 list
+(github.com/OBDb/Mazda-3). Only oil temperature is verified on this car. The first answer to each is logged
+(`first answer, tire pressure FL (726 22 d922): ...`); a request refused 3 times is dropped for the run.
+
+| Value | Request | Status |
+|---|---|---|
+| Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The gauge adds an adapter filter for 726 the first time |
+| Tire temperature | `22 D926`-`D929` at 726 = A - 50 C | not tried |
+| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. TESTS > OIL SCAN finds it (`docs/testing.md`). The tile says ENGINE ON while rpm > 0 |
+| Oil life | `22 054B` at 7E0 = A % | not tried |
+| Oil temperature | `22 1310` at 7E0 | verified |
+| Battery | `01 42` volts; charge `22 4028` at 7E0 = A % | `42` offered; `4028` not tried |
+| Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
+| Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
+
 ## Screens and the commander
 
 What is drawn lives in `tools/screens.c`, shared with the desktop simulator (`docs/simulator.md`). While our
@@ -59,12 +95,16 @@ always go to the phone; holding call-decline is the way back to CarPlay.
 ## How the pieces fit
 
 - **Paused unless shown.** While CarPlay is on screen the gauge does not encode, and asks the car only for what
-  a screen wants in the background (nothing yet).
+  the screens want in the background: speed, fuel rate and fuel level for the fuel totals.
 - **Screens decide what is read.** OBD runs on its own thread. Each frame (every 200 ms while hidden) the main
   thread asks `screen_wants()` and hands the answer over: mode 01 PIDs at about 1/s, 5/s or as fast as possible
   (at most 20/s), plus the boost set (`W_BOOST`: 0B, the wide pressure and one of the five slow values, 10 times
   a second, the same as the frame rate). Every mode 01 answer lands raw in `Car.pid[]` with its time; screens decode what they show. A PID
   that times out is left alone for 2 s. Until the survey has run, a showing screen counts as wanting it.
+- **Identifier scan.** TESTS > OIL SCAN: `ACT_SCAN` makes the thread read `22 0000`-`FFFF` on 7E0 (likely ranges
+  first, 60 ms timeout, 150 ms at a time), logging every answer. Live values wait meanwhile.
+- **Mode 22 values.** `xwant[X_..]` from `screen_wants()`, at most 4 per pass, 100 ms timeout. A timeout leaves
+  the value alone for 5 s.
 - **Trouble codes.** A screen asks with `ACT_READ_DTC` / `ACT_CLEAR_DTC`. Reading asks modes 03, 07 and 0A
   (stored, pending, permanent) of the engine (7E0) and transmission (7E1), 500 ms each. Clearing sends 04 to
   both, 3 s each, then reads again. Live values pause meanwhile. Codes and refusals go to the log.
@@ -89,6 +129,8 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - The OBD thread (boost still read 10 times a second, as before)
 - DATA (every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
   with the engine running)
+- FUEL (whether `9D` gives sensible numbers; trip mpg against the car's own) and the reading while hidden
+- CAR: every mode 22 request, and whether the Tactrix takes a third filter (726)
 
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug

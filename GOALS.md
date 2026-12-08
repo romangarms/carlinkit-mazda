@@ -48,10 +48,14 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] OBD on its own thread; screens say what to read (`screen_wants`), raw mode 01 answers in `Car.pid[]` (2026-12-07)
 - [x] DATA: every value the engine computer offers, decoded (simulator; car test pending)
 - [x] CODES: read stored / pending / permanent trouble codes, clear with a confirm (simulator; car test pending)
-- [ ] FUEL: instant and trip mpg from `9D` (engine fuel rate) and `0D`, tank level `2F`, range. Needs reading in the background while CarPlay shows, and trip totals saved to the stick
+- [x] FUEL: instant mpg, TRIP (this drive) / LAST / TANK totals, range, a bar per minute; read while CarPlay shows, totals in `trips.txt` on the stick (2026-12-08, simulator; car test pending)
+- [ ] FUEL: check that a fill-up resets TANK (fuel level up 10 points while stopped)
+- [ ] FUEL: compare trip mpg with the car's own figure; tune `G_PER_GAL` if it is off
 - [ ] TIMER: 0-60, 1/8 and 1/4 mile. Fast speed-only polling with timestamps, distance from speed; check whether the car's `PASCD` speed samples beat OBD
 - [ ] LAPS: GPS lap timer. `mitm` passes the car's NMEA (1/s) to `gauge`; interpolate line crossings. Tracks from TrackAddict QR codes: the text is `TRACKADDICT:` + base32 (`+` as padding) of `TTE1`, a byte (1 = segment, probably), name length, name, then 21-byte points (lat f64, lon f64, heading f32 with -1 = none, a byte, 1 so far). A circuit's QR would confirm the rest
-- [ ] CAR: battery voltage, ambient, fuel, run time, VIN. Tire pressures are likely body module 726/72E, `22 D922`-`D925` = A/5 psi (OBDb, captured on 2019+ Mazda 3s); oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet. A read-only module/DID discovery tool for optest is kept in `git stash` ("OBD discovery")
+- [x] CAR: tires (726 `22 D922`-`D929`), oil life, oil temp, coolant, battery volts and charge, fuel and range, mileage, outside, check engine light; CODES opens from it (2026-12-08, simulator; car test pending, requests from OBDb)
+- [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. TESTS > OIL SCAN reads every identifier on 7E0 and lists values that could be mm, rising ones first (`docs/testing.md`); run it after a drive
+- [ ] Oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet
 
 ## Later
 

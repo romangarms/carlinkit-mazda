@@ -2,10 +2,12 @@
 // Plain C, no I/O: runs unchanged on the dongle and in the simulator.
 //
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt to
-// pick, press to open): BOOST, DATA (every value the engine computer offers), CODES (read and clear trouble
-// codes), the TESTS folder and CARPLAY. A tile can be an app, a folder of more tiles (TESTS), or an action for
-// the platform (CARPLAY). Back leaves an app for the grid it was opened from; Home or Back on HOME returns to
-// the last app.
+// pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
+// and clear trouble codes), DATA (every value the engine computer offers), the TESTS folder and CARPLAY. A tile
+// can be an app, a folder of more tiles (TESTS), or an action for the platform (CARPLAY). An app can also sit
+// under another app (CODES under CAR). Back leaves an app for where it was opened from; Home or Back on HOME
+// returns to the last app.
+// Fuel totals are kept whether or not anything shows (screen_update), and stored by the platform (screen_save).
 //
 // To add an app, write its enter / input / draw functions and an icon, then add a line to APPS[] at the bottom:
 //   enter()        draw everything that never changes (called when the app becomes current)
@@ -13,11 +15,13 @@
 //                  unused Home opens HOME.
 //   draw(car)      redraw only what changes; x264 spends least on frames where little moved.
 //   icon(cx,cy)    draw the tile picture centred on cx,cy, within about 110x90 pixels.
-//   wants(want)    optional: which mode 01 values to read while the app shows (want[pid] = R_SLOW..R_FAST)
-//                  and which whole sets (return W_BOOST..). Every request costs bus time, so ask for what is drawn.
+//   wants(want,xw) optional: which mode 01 values to read while the app shows (want[pid] = R_SLOW..R_FAST),
+//                  which mode 22 values (xw[X_..], requests in XREQ[]) and which whole sets (return W_BOOST..).
+//                  Every request costs bus time, so ask for what is drawn.
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 #include "screen.h"
 #include "font.h"
 #define W SW
@@ -83,7 +87,7 @@ static void boost_enter(void){
   for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); }
 }
 static int boost_input(int code){ if(code==IN_PRESS){ peak_psi=0; return 1; } return 0; }       // press: reset the peak
-static int boost_wants(uint8_t*want){ (void)want; return W_BOOST; }
+static int boost_wants(uint8_t*want,uint8_t*xw){ (void)want; (void)xw; return W_BOOST; }
 static void boost_draw(const Car*v){ char b[48];
   if(v->have&&v->boost_psi>peak_psi)peak_psi=v->boost_psi;
   rect(40,92,560,132,BG);                                                                  // big number
@@ -146,6 +150,7 @@ int screen_action(void){ int a=pending_action; pending_action=0; return a; }
 static int sup_cn; static uint8_t sup_c[7][4];
 static int offered(int p){ if(p<1||p>(int)sizeof sup_c*8)return 0; int k=(p-1)/32,b=(p-1)%32; return k<sup_cn&&(sup_c[k][b/8]>>(7-b%8)&1); }
 static int fresh(const Car*c,int p){ const Pid*d=&c->pid[p]; return d->n&&c->t-d->t<=5; }          // read, and not older than 5 s
+static int dtc_busy, dtc_seen=-1; static double T=-1, dtc_t=-1;   // a trouble code read is running; Car.t now and when the last read finished
 static void fmt_dtc(char*s,int n,unsigned code){ snprintf(s,n,"%c%X%03X","PCBU"[code>>14&3],code>>12&3,code&0xFFF); }
 
 // ---------------------------------------------------------------- screen 4: engine data
@@ -292,14 +297,14 @@ static void data_draw(const Car*c){ uint8_t l[224]; int n=0; char b[48];
     snprintf(k,sizeof k,"%s|%s",v,u);
     if(strcmp(k,dtxt[i])){ strcpy(dtxt[i],k); data_value(i,v,u,strcmp(v,"--")?235:110); } }
   header(c); }
-static int data_wants(uint8_t*want){ for(int i=dpage*DPER;i<dn&&i<(dpage+1)*DPER;i++)want[dl[i]]=R_MED; return 0; }
+static int data_wants(uint8_t*want,uint8_t*xw){ (void)xw; for(int i=dpage*DPER;i<dn&&i<(dpage+1)*DPER;i++)want[dl[i]]=R_MED; return 0; }
 
 // ---------------------------------------------------------------- screen 5: trouble codes
 // Reads stored, pending and permanent codes from the engine and transmission on entry (the platform does the
 // talking: ACT_READ_DTC). Clearing is deliberate: pick CLEAR CODES, press to arm, press again. Back or a turn disarms.
 static int cd_sel, cd_armed, cd_clearing, cd_from, cd_seen, cd_busy;   // cd_from: dtc_seq when the clear was asked for
 static int cd_dl, cd_dk1, cd_dk2, cd_db;                               // what is drawn: light, codes, buttons (-9: nothing yet)
-static void codes_enter(void){ header_static("TROUBLE CODES"); pending_action=ACT_READ_DTC; cd_sel=cd_armed=cd_clearing=0; cd_dl=cd_dk1=cd_dk2=cd_db=-9;
+static void codes_enter(void){ header_static("TROUBLE CODES"); if(!dtc_busy&&(dtc_t<0||T-dtc_t>30))pending_action=ACT_READ_DTC; cd_sel=cd_armed=cd_clearing=0; cd_dl=cd_dk1=cd_dk2=cd_db=-9;
   text(&FONT_SML,60,446,"CLEARING TURNS THE LIGHT OFF AND RESETS THE READINESS MONITORS",130);
   text(&FONT_SML,60,472,"AN EMISSIONS TEST CHECKS.  BEST WITH ENGINE OFF, IGNITION ON.",130); }
 static int codes_input(int code){
@@ -339,7 +344,272 @@ static void codes_draw(const Car*c){ char b[64]; int st=c->dtc_state;
     else for(int i=0;i<2;i++){ int x=60+i*590; rect(x,366,570,48,cd_sel==i?VAC:PANEL);
       text_c(&FONT_MED,x+285,406,i?"CLEAR CODES":"READ AGAIN",cd_sel==i?(cd_busy?150:235):(cd_busy?100:170)); } }
   header(c); }
-static int codes_wants(uint8_t*want){ want[0x01]=R_SLOW; return 0; }
+static int codes_wants(uint8_t*want,uint8_t*xw){ (void)xw; want[0x01]=R_SLOW; return 0; }
+
+// ---------------------------------------------------------------- car-specific values (mode 22)
+// Where each X_ value is read: OBDb's Mazda 3 list (github.com/OBDb/Mazda-3, 2019+ entries where it has a filter).
+// None of these but oil temperature is verified on this car; the gauge logs the first raw answer to each, so a
+// wrong guess shows in logs/carN.gauge.log. did 0: the request is not known yet, so it is never asked.
+const XReq XREQ[X_COUNT]={
+  [X_OIL_LEVEL]={0x7E0,0x0000,"oil level"},          // ENG_OIL_LVL: mm, the same as the dipstick (2.5: min ~55, max ~78; shop manual SM2565849,
+                                                     // ignition on, engine off). Mazda's tool reads it; the request bytes are not public. Not found yet
+  [X_OIL_LIFE] ={0x7E0,0x054B,"oil life"},           // A = %
+  [X_OIL_TEMP] ={0x7E0,0x1310,"oil temp"},           // (A*256+B)/100 - 40 C (verified: the boost screen's oil tile)
+  [X_BATT_SOC] ={0x7E0,0x4028,"battery charge"},     // A = %
+  [X_ODO]      ={0x7E0,0xDD01,"odometer"},           // A B C = km
+  [X_TIRE_FL]  ={0x726,0xD922,"tire pressure FL"},   // body module. A/5 psi; 254 and 255: no reading
+  [X_TIRE_FR]  ={0x726,0xD923,"tire pressure FR"},
+  [X_TIRE_RL]  ={0x726,0xD924,"tire pressure RL"},
+  [X_TIRE_RR]  ={0x726,0xD925,"tire pressure RR"},
+  [X_TTEMP_FL] ={0x726,0xD926,"tire temp FL"},       // A - 50 C
+  [X_TTEMP_FR] ={0x726,0xD927,"tire temp FR"},
+  [X_TTEMP_RL] ={0x726,0xD928,"tire temp RL"},
+  [X_TTEMP_RR] ={0x726,0xD929,"tire temp RR"},
+};
+static int xfresh(const Car*c,int i){ const Pid*d=&c->x[i]; return d->n&&c->t-d->t<=10; }
+static int f_dirty;                                    // fuel totals changed since the last screen_save
+static void go(int a); static int eat_release;          // the shell, further down
+
+// ---------------------------------------------------------------- fuel bookkeeping (runs shown or not)
+// Distance from vehicle speed (01 0D). Fuel from the engine fuel rate (01 9D: grams a second, the engine computer's
+// own figure), or where that is not offered from airflow and commanded lambda (01 10, 01 44). Both are integrated
+// sample to sample, so the totals do not depend on how often this runs. Three sets of totals: TRIP (since the car,
+// and so the dongle, started), LAST (the trip before) and TANK (since the last fill-up). A fill-up is the smoothed
+// fuel level standing 10 points (about 1.3 gallons) above the lowest it has been since the last one, while the car
+// is stopped, for 20 s: at start against the level stored when the car was switched off, or at the pump with the
+// ignition on. TANK can also be reset by hand. LAST, TANK and the fuel level are kept on the stick.
+#define G_PER_GAL 2820.0       /* gasoline, 0.745 kg per litre */
+#define TANK_GAL 12.7          /* 2019+ Mazda 3 with all-wheel drive (every US 2.5 Turbo); front-wheel drive: 13.2 */
+#define EPA_MPG 26.0           /* for the range until a trip or tank has 20 miles of its own */
+typedef struct { double mi, gal, s, idle_gal, coast_mi; } Trip;   // miles, gallons, seconds with fuel data, gallons burnt standing, miles with no fuel
+enum { TR_TRIP, TR_LAST, TR_TANK, TR_N };
+static Trip trip[TR_N];
+static double fs_t=-1, fs_mph, ff_t=-1, ff_gps;        // the last speed and fuel samples integrated
+static double inst_mph, inst_gps, inst_t=-1; static int f_live;   // smoothed over about a second, for the instant figure
+static double lvl=-1, lvl_saved=-1, lvl_t=-1, lvl_low=-1; static int lvl_n;   // fuel level %, smoothed; as stored last time; lowest since the last fill-up
+#define FILL_PTS 10
+static double fill_t=-1;                               // since when the level has stood FILL_PTS above lvl_low, stopped
+#define HIST 30
+static double hist[HIST], hb_mi, hb_gal, hb_s; static int hist_n, hist_seq;     // mpg for each minute with fuel data, newest first; -1: standing
+static int fuel_src(void){ if(!sup_cn||offered(0x9D))return 1; if(offered(0x10))return 2; return 0; }
+static void fuel_wants(uint8_t*want){ int s=fuel_src(); if(!s)return;
+  if(want[0x0D]<R_MED)want[0x0D]=R_MED; if(want[0x2F]<R_SLOW)want[0x2F]=R_SLOW;
+  if(s==1){ if(want[0x9D]<R_MED)want[0x9D]=R_MED; } else { if(want[0x10]<R_MED)want[0x10]=R_MED; if(want[0x44]<R_SLOW)want[0x44]=R_SLOW; } }
+static void add_all(double mi_,double gal,double s,int standing,int coast){ for(int i=0;i<TR_N;i++){ Trip*t=&trip[i]; if(i==TR_LAST)continue; t->mi+=mi_; t->gal+=gal; t->s+=s; if(standing)t->idle_gal+=gal; if(coast)t->coast_mi+=mi_; }
+  if(mi_>0||gal>0)f_dirty=1; }
+static double trip_mpg(const Trip*t){ return t->gal>0.005&&t->mi>0.05?fmin(t->mi/t->gal,99.9):-1; }
+static double range_mi(void){ if(lvl<0)return -1; double m=EPA_MPG;
+  for(int i=TR_N-1;i>=0;i--)if(trip[i].mi>=20&&trip_mpg(&trip[i])>0){ m=trip_mpg(&trip[i]); break; }    // TANK, else LAST, else TRIP
+  return lvl/100*TANK_GAL*m; }
+static void fuel_update(const Car*c){ int s=fuel_src();
+  const Pid*v=&c->pid[0x0D];
+  if(v->n&&v->t!=fs_t){ double mph=mi(v->b[0]), dt=v->t-fs_t;
+    if(fs_t>=0&&dt>0&&dt<3){ double d=(fs_mph+mph)/2*dt/3600; add_all(d,0,0,0,ff_t>=0&&v->t-ff_t<2&&ff_gps<0.05&&mph>5); hb_mi+=d; }
+    fs_t=v->t; fs_mph=mph; }
+  double gps=-1,ft=0;
+  if(s==1){ const Pid*f=&c->pid[0x9D]; if(f->n>=2&&f->t!=ff_t){ gps=(f->b[0]*256+f->b[1])*0.02; ft=f->t; } }
+  else if(s==2){ const Pid*f=&c->pid[0x10],*l=&c->pid[0x44]; if(f->n>=2&&f->t!=ff_t){ double lam=l->n>=2&&c->t-l->t<5?(l->b[0]*256+l->b[1])*2/65536.0:1; if(lam<0.5)lam=1;
+      gps=(f->b[0]*256+f->b[1])/100.0/(14.7*lam); ft=f->t; } }
+  if(gps>=0){ double dt=ft-ff_t;
+    if(ff_t>=0&&dt>0&&dt<3){ double g=(ff_gps+gps)/2*dt/G_PER_GAL; add_all(0,g,dt,fs_t>=0&&ft-fs_t<2&&fs_mph<1,0); hb_gal+=g; hb_s+=dt;
+      if(hb_s>=60){ memmove(hist+1,hist,sizeof hist-sizeof*hist); hist[0]=hb_mi<0.05?-1:hb_gal>0?fmin(hb_mi/hb_gal,99.9):99.9; if(hist_n<HIST)hist_n++; hist_seq++; hb_mi=hb_gal=hb_s=0; } }
+    ff_t=ft; ff_gps=gps; }
+  int live=fs_t>=0&&ff_t>=0&&c->t-fs_t<3&&c->t-ff_t<3;
+  if(live){ if(!f_live){ inst_mph=fs_mph; inst_gps=ff_gps; } else { double a=1-exp(-(c->t-inst_t)); inst_mph+=(fs_mph-inst_mph)*a; inst_gps+=(ff_gps-inst_gps)*a; } }
+  f_live=live; inst_t=c->t;
+  const Pid*L=&c->pid[0x2F];
+  if(L->n&&L->t!=lvl_t){ double p=L->b[0]*100/255.0; lvl=lvl<0?p:lvl+(p-lvl)*(1-exp(-(L->t-lvl_t)/20)); lvl_t=L->t;
+    if(++lvl_n==10){ if(lvl_low<0||lvl_saved<lvl_low)lvl_low=lvl_saved; f_dirty=1; }               // 10 readings in: the smoothing has settled
+    if(lvl_n>=10){ int stopped=fs_t>=0&&c->t-fs_t<3&&fs_mph<1;
+      if(lvl_low<0||lvl<lvl_low)lvl_low=lvl;
+      else if(!stopped||lvl-lvl_low<FILL_PTS)fill_t=-1;
+      else if(fill_t<0)fill_t=L->t;
+      else if(L->t-fill_t>=20){ memset(&trip[TR_TANK],0,sizeof(Trip)); lvl_low=lvl; fill_t=-1; f_dirty=1; } } } }   // up for 20 s, standing: not a hill
+static void put_trip(char*b,int n,int*k,const char*name,const Trip*t){ if(*k<n)*k+=snprintf(b+*k,n-*k,"%s %.4f %.5f %.0f %.5f %.4f\n",name,t->mi,t->gal,t->s,t->idle_gal,t->coast_mi); }
+// "last" is this trip once it has half a mile (so switching on to sit in the car keeps the real last trip), else
+// the one read at start; it shows as LAST after the next start.
+int screen_save(char*buf,int max){ if(!f_dirty)return 0; f_dirty=0; if(lvl_n>=10&&lvl>=0)lvl_saved=lvl;
+  int k=snprintf(buf,max,"# fuel totals (tools/screens.c): miles gallons seconds standing-gallons coasting-miles\n");
+  put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]);
+  if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
+  return k<max?k:0; }
+void screen_load(const char*s){
+  while(s&&*s){ Trip t; char nm[8]; double l; memset(&t,0,sizeof t);
+    if(sscanf(s,"%7s %lf %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal,&t.coast_mi)==6){ if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; }
+    else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
+    s=strchr(s,'\n'); if(s)s++; } }
+
+// ---------------------------------------------------------------- screen 6: fuel
+// Instant mpg (gallons an hour while standing) with a bar against the trip's average, then TRIP / LAST / TANK
+// totals, the range left in the tank and a bar for every minute of the trip. Press twice to reset TANK by hand.
+static int fu_armed, fu_dsel, fu_bar, fu_hist; static char fu_k[32][40];   // fu_k: text drawn per slot
+static int fu_changed(int i,const char*s){ if(!strcmp(fu_k[i],s))return 0; snprintf(fu_k[i],sizeof fu_k[i],"%s",s); return 1; }
+#define FU_EDGE(i) (966+(i)*127)                        /* right edges of the TRIP, LAST and TANK columns */
+#define FU_ROWY(r) ((r)?160+(r)*30:152)                /* baselines: MPG in the big font, then the small rows */
+static const char*FU_ROW[7]={"MPG","MILES","GALLONS","ENGINE TIME","AVERAGE MPH","IDLE GALLONS","COAST MILES"};
+static int fu_x(double mpg){ return 60+(int)(fmin(mpg,60)/60*540); }
+static void fuel_enter(void){ header_static("FUEL"); for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
+  text(&FONT_SML,60,100,"INSTANT",150);
+  for(int m=0;m<=60;m+=20){ char b[8]; snprintf(b,sizeof b,"%d",m); rect(fu_x(m)-1,344,2,8,OFF); text_c(&FONT_SML,fu_x(m),372,b,130); }
+  rect(60,388,540,58,PANEL); text(&FONT_SML,76,424,"RANGE",150); text(&FONT_SML,384,424,"FUEL",150);
+  rect(630,70,610,288,PANEL); for(int r=0;r<7;r++)text(&FONT_SML,646,r?FU_ROWY(r):FU_ROWY(0)-6,FU_ROW[r],150);
+  rect(630,366,610,80,PANEL); }
+static int fuel_input(int code){
+  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ fu_armed=0; return 1; }
+  if(code==IN_PRESS){ if(!fu_armed)fu_armed=1; else { fu_armed=0; memset(&trip[TR_TANK],0,sizeof(Trip)); f_dirty=1; } return 1; }
+  if(code==IN_RELEASE)return 1;
+  if(code==IN_BACK&&fu_armed){ fu_armed=0; return 1; }
+  return 0; }
+static void trip_cells(const Trip*t,char v[7][20]){ double m=trip_mpg(t); int min=(int)(t->s/60);
+  if(m>=0)snprintf(v[0],20,"%.1f",m); else strcpy(v[0],"--");
+  snprintf(v[1],20,"%.1f",t->mi); snprintf(v[2],20,"%.2f",t->gal); snprintf(v[3],20,"%d:%02d",min/60,min%60);
+  if(t->s>=30)snprintf(v[4],20,"%.0f",t->mi/(t->s/3600)); else strcpy(v[4],"--");
+  snprintf(v[5],20,"%.2f",t->idle_gal); snprintf(v[6],20,"%.1f",t->coast_mi); }
+static void fuel_draw(const Car*c){ char b[64],u[8],sub[48];
+  double dm=trip_mpg(&trip[TR_TRIP]), gph=inst_gps*3600/G_PER_GAL, mpg=-1;
+  if(!f_live){ strcpy(b,"--.-"); strcpy(u,"MPG"); strcpy(sub,c->have?"WAITING FOR SPEED AND FUEL RATE":"NO ENGINE DATA"); }
+  else if(inst_mph<2){ snprintf(b,sizeof b,"%.2f",gph); strcpy(u,"GAL/H"); strcpy(sub,"STANDING: GALLONS AN HOUR"); }
+  else if(gph<0.02){ strcpy(b,"99.9"); strcpy(u,"MPG"); strcpy(sub,"COASTING: NO FUEL"); mpg=99.9; }
+  else { mpg=fmin(inst_mph/gph,99.9); snprintf(b,sizeof b,"%.1f",mpg); strcpy(u,"MPG"); snprintf(sub,sizeof sub,"%.1f GAL/H",gph); }
+  if(fu_changed(0,b)){ rect(40,104,420,144,BG); text_r(&FONT_BIG,440,240,b,f_live?235:110); }
+  if(fu_changed(1,u)){ rect(450,190,170,60,BG); text(&FONT_MED,456,240,u,150); }
+  if(fu_changed(2,sub)){ rect(40,254,580,30,BG); text(&FONT_SML,60,276,sub,150); }
+  { int lit=mpg<0?0:(int)ceil(mpg/2); if(lit>30)lit=30; int good=dm<0||mpg>=dm, mk=dm<0?-1:fu_x(dm), k=lit*2+good+(mk+1)*64;  // the bar, 2 mpg a segment
+    if(k!=fu_bar){ fu_bar=k; for(int i=0;i<30;i++)rect(60+i*18,300,15,40,i<lit?(good?GRN:AMB):OFF);
+      rect(52,288,560,10,BG); if(mk>=0)rect(mk-4,288,8,10,WHT); } }
+  double r=range_mi();
+  if(r>=0)snprintf(b,sizeof b,"%.0f MI",r); else strcpy(b,"--");
+  if(fu_changed(3,b)){ rect(176,394,180,46,PANEL); text(&FONT_MED,186,434,b,r>=0?235:110); }
+  if(lvl>=0)snprintf(b,sizeof b,"%.0f%%",lvl); else strcpy(b,"--");
+  if(fu_changed(4,b)){ rect(470,394,124,46,PANEL); text_r(&FONT_MED,584,434,b,lvl>=0?235:110); }
+  int ds=fu_armed;                                                               // column heads and the line at the bottom
+  if(ds!=fu_dsel){ fu_dsel=ds; static const char*HD[3]={"TRIP","LAST","TANK"};
+    for(int i=0;i<3;i++){ int sel=i==TR_TANK&&fu_armed, e=FU_EDGE(i); rect(e-122,78,136,36,sel?(fu_armed?AMB:VAC):PANEL); text_r(&FONT_SML,e,104,sel&&fu_armed?"RESET?":HD[i],sel?(fu_armed?16:235):150); }
+    rect(0,450,W,30,BG);
+    if(fu_armed)strcpy(b,"PRESS AGAIN TO RESET TANK.  BACK CANCELS"); else strcpy(b,"TANK RESETS AT A FILL-UP, OR PRESS TWICE");
+    text(&FONT_SML,60,472,b,fu_armed?220:110); text_r(&FONT_SML,1220,472,"BARS: MPG EACH MINUTE",110); }
+  for(int i=0;i<3;i++){ char v[7][20]; trip_cells(&trip[i],v); int e=FU_EDGE(i);               // the totals
+    for(int rr=0;rr<7;rr++)if(fu_changed(5+i*7+rr,v[rr])){ if(!rr){ rect(e-122,118,136,42,PANEL); text_r(&FONT_MED,e,FU_ROWY(0),v[0],235); }
+      else { rect(e-122,FU_ROWY(rr)-22,136,28,PANEL); text_r(&FONT_SML,e,FU_ROWY(rr),v[rr],200); } } }
+  if(hist_seq!=fu_hist){ fu_hist=hist_seq; rect(640,372,590,70,PANEL);           // a bar for every minute, newest at the right
+    for(int i=0;i<hist_n;i++){ int x=1206-(i+1)*19; double m=hist[i];
+      if(m<0)rect(x,434,16,4,OFF); else { int h=(int)(fmin(m,60)/60*60); if(h<4)h=4; rect(x,438-h,16,h,dm<0||m>=dm?GRN:AMB); } } }
+  header(c); }
+
+// ---------------------------------------------------------------- screen 7: car
+// The car's health on one page: tire pressures and temperatures, oil level and life, temperatures, battery, fuel,
+// odometer, and the check engine light with the trouble codes (read once, on the first visit). Press opens CODES.
+static char ca_k[16][48]; static int car_read;
+static int ca_changed(int i,const char*s){ if(!strcmp(ca_k[i],s))return 0; snprintf(ca_k[i],sizeof ca_k[i],"%s",s); return 1; }
+#define CT_X(i) (520+(i)%2*355)
+#define CT_Y(i) (72+(i)/2*78)
+#define CT_W 345
+#define CT_H 70
+static const char*CT_NAME[8]={"OIL LEVEL","OIL LIFE","OIL TEMP","COOLANT","BATTERY","FUEL","MILEAGE","OUTSIDE"};
+static const int TIRE_X[4]={205,335,205,335}, TIRE_Y[4]={140,140,280,280};
+#define OIL_MIN 55
+#define OIL_MAX 78
+static int oil_x(int x,double mm){ double f=(mm-48)/(85-48); if(f<0)f=0; if(f>1)f=1; return x+16+(int)(f*(CT_W-32)); }   // dipstick drawn from 48 to 85 mm
+static void open_codes(void);
+static void car_enter(void){ header_static("CAR"); for(int i=0;i<16;i++)strcpy(ca_k[i],"\1");
+  text(&FONT_SML,60,100,"TIRES",150);
+  rrect(225,110,110,254,28,OFF); rect(239,176,82,28,PANEL); rect(239,306,82,22,PANEL);                    // the car from above
+  for(int i=0;i<8;i++)rect(CT_X(i),CT_Y(i),CT_W,CT_H,PANEL);
+  text(&FONT_SML,CT_X(0)+16,CT_Y(0)+28,CT_NAME[0],150);
+  rect(60,390,1160,56,PANEL); text(&FONT_SML,60,472,"PRESS: TROUBLE CODES",110);
+  if(!car_read&&!dtc_busy){ car_read=1; pending_action=ACT_READ_DTC; } }
+static int car_input(int code){ if(code==IN_PRESS){ open_codes(); return 1; } return code==IN_RELEASE; }
+// one tile: the name, an optional second line under it (sub), and the value right-aligned: big digits and a
+// small unit; without the unit, or all small, if that does not fit beside the name
+static void car_val(int i,const char*v,const char*u,const char*sub,int luma){ char k[64]; snprintf(k,sizeof k,"%s|%s|%s",v,u,sub); if(!ca_changed(i,k))return;
+  int x=CT_X(i),y=CT_Y(i),xr=x+CT_W-16,nw=text_w(&FONT_SML,CT_NAME[i]),sw=text_w(&FONT_SML,sub),avail=CT_W-16-(nw>sw?nw:sw)-20;
+  rect(x,y,CT_W,CT_H,PANEL); text(&FONT_SML,x+16,*sub?y+30:y+44,CT_NAME[i],150); if(*sub)text(&FONT_SML,x+16,y+58,sub,200);
+  int uw=*u?6+text_w(&FONT_SML,u):0, mw=text_w(&FONT_MED,v)+uw;
+  if(mw>avail&&text_w(&FONT_MED,v)<=avail){ mw-=uw; uw=0; u=""; }                     // too wide: the name says enough without the unit
+  if(mw<=avail){ text(&FONT_MED,xr-mw,y+56,v,luma); if(*u)text(&FONT_SML,xr-uw+6,y+56,u,150); }
+  else { char t[64]; snprintf(t,sizeof t,"%s %s",v,u); text_r(&FONT_SML,xr,y+44,t,luma); } }
+static void car_draw(const Car*c){ char b[64],u[24];
+  for(int k=0;k<4;k++){ const Pid*pp=&c->x[X_TIRE_FL+k],*pt=&c->x[X_TTEMP_FL+k];                         // tires
+    double p=xfresh(c,X_TIRE_FL+k)&&pp->b[0]<254?pp->b[0]/5.0:-1; int tf=xfresh(c,X_TTEMP_FL+k)&&pt->b[0]<254?(int)lround(degf(pt->b[0]-50)):NOVAL;
+    int left=!(k&1), yb=TIRE_Y[k]+35, xt=left?190:370;
+    if(p>=0)snprintf(b,sizeof b,"%.1f",p); else strcpy(b,"--");
+    if(tf!=NOVAL)snprintf(u,sizeof u,"PSI  %d~F",tf); else strcpy(u,"PSI");
+    char k2[64]; snprintf(k2,sizeof k2,"%s|%s",b,u);
+    if(ca_changed(8+k,k2)){ rect(TIRE_X[k],TIRE_Y[k],20,54,p<0?PANEL:p<28?RED:p<32||p>42?AMB:GRN);
+      rect(left?60:365,yb-40,left?135:150,74,BG);
+      if(left){ text_r(&FONT_MED,xt,yb,b,p>=0?235:110); text_r(&FONT_SML,xt,yb+27,u,150); } else { text(&FONT_MED,xt,yb,b,p>=0?235:110); text(&FONT_SML,xt,yb+27,u,150); } } }
+  { int known=XREQ[X_OIL_LEVEL].did!=0, ok=known&&xfresh(c,X_OIL_LEVEL); double mm=ok?c->x[X_OIL_LEVEL].b[0]:-1;   // oil level. A = mm is a guess until the request is found
+    int running=fresh(c,0x0C)&&c->pid[0x0C].n>=2&&(c->pid[0x0C].b[0]<<8|c->pid[0x0C].b[1])>0;              // the manual reads it engine off
+    if(ok)snprintf(b,sizeof b,"%.0f MM%s",mm,running?"  ENGINE ON":mm<OIL_MIN?"  LOW":mm>OIL_MAX?"  HIGH":""); else strcpy(b,known?"--":"UNKNOWN");
+    if(ca_changed(0,b)){ int x=CT_X(0),y=CT_Y(0); rect(x+180,y+6,CT_W-186,28,PANEL); text_r(&FONT_SML,x+CT_W-16,y+28,b,ok?220:110);
+      rect(x+16,y+42,CT_W-32,16,OFF); if(ok)rect(x+16,y+42,oil_x(x,mm)-x-16,16,mm<OIL_MIN||mm>OIL_MAX?AMB:GRN);
+      rect(oil_x(x,OIL_MIN)-1,y+38,3,24,WHT); rect(oil_x(x,OIL_MAX)-1,y+38,3,24,WHT); } }
+  if(xfresh(c,X_OIL_LIFE)){ snprintf(b,sizeof b,"%d",c->x[X_OIL_LIFE].b[0]); car_val(1,b,"%","",235); } else car_val(1,"--","","",110);
+  if(xfresh(c,X_OIL_TEMP)&&c->x[X_OIL_TEMP].n>=2){ snprintf(b,sizeof b,"%.0f",degf((c->x[X_OIL_TEMP].b[0]*256+c->x[X_OIL_TEMP].b[1])/100.0-40)); car_val(2,b,"~F","",235); } else car_val(2,"--","","",110);
+  if(fresh(c,0x05)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x05].b[0]-40)); car_val(3,b,"~F","",235); } else car_val(3,"--","","",110);
+  { const Pid*d=&c->pid[0x42]; int soc=xfresh(c,X_BATT_SOC)?c->x[X_BATT_SOC].b[0]:-1;                  // battery: module voltage, charge
+    if(soc>=0)snprintf(u,sizeof u,"CHARGE %d%%",soc); else *u=0;
+    if(fresh(c,0x42)&&d->n>=2){ snprintf(b,sizeof b,"%.1f",(d->b[0]*256+d->b[1])/1000.0); car_val(4,b,"V",u,235); } else car_val(4,"--","",u,110); }
+  { double r=range_mi(); if(r>=0)snprintf(u,sizeof u,"RANGE %.0f MI",r); else *u=0;                       // fuel: level, range
+    if(lvl>=0){ snprintf(b,sizeof b,"%.0f",lvl); car_val(5,b,"%",u,235); } else car_val(5,"--","",u,110); }
+  if(xfresh(c,X_ODO)&&c->x[X_ODO].n>=3){ const uint8_t*o=c->x[X_ODO].b; snprintf(b,sizeof b,"%.0f",mi(o[0]<<16|o[1]<<8|o[2])); car_val(6,b,"","",235); } else car_val(6,"--","","",110);
+  if(fresh(c,0x46)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x46].b[0]-40)); car_val(7,b,"~F","",235); } else car_val(7,"--","","",110);
+  { int l=fresh(c,0x01)?c->pid[0x01].b[0]:-1; char cs[48];                                     // check engine light and codes
+    if(dtc_busy)strcpy(cs,"READING CODES...");
+    else if(c->dtc_state==DTC_FAILED)strcpy(cs,"COULD NOT READ THE CODES");
+    else if(c->dtc_state!=DTC_DONE)strcpy(cs,"");
+    else if(!c->dtc_n)strcpy(cs,"NO CODES");
+    else { int n=snprintf(cs,sizeof cs,"%d CODE%s:",c->dtc_n,c->dtc_n==1?"":"S"); for(int i=0;i<c->dtc_n&&i<3;i++){ char d[8]; fmt_dtc(d,sizeof d,c->dtc[i].code); n+=snprintf(cs+n,sizeof cs-n," %s",d); }
+      if(c->dtc_n>3)snprintf(cs+n,sizeof cs-n," +%d",c->dtc_n-3); }
+    snprintf(b,sizeof b,"%d|%s",l,cs);
+    if(ca_changed(12,b)){ rect(64,394,1152,48,PANEL); rect(76,404,28,28,l<0?OFF:l&0x80?AMB:GRN);
+      text(&FONT_MED,122,436,l<0?"CHECK ENGINE --":l&0x80?"CHECK ENGINE ON":"CHECK ENGINE OFF",l<0?110:235);
+      text_r(&FONT_SML,1204,428,cs,c->dtc_n?235:150); } }
+  header(c); }
+static int car_wants(uint8_t*want,uint8_t*xw){ static const uint8_t P[]={0x01,0x05,0x0C,0x2F,0x42,0x46}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
+  for(int i=0;i<X_COUNT;i++)xw[i]=R_SLOW; return 0; }
+
+// ---------------------------------------------------------------- screen 8: oil level scan (in TESTS)
+// Finds the oil level's identifier: press, and the dongle reads every identifier of the engine computer (about 10-15
+// minutes, read-only). Answers that could be an oil level in mm are kept and read again; rising ones are listed
+// first, since after a drive the oil level creeps up as oil drains back into the pan. Everything goes to the log too.
+static int sc_state; static char sc_k[24][64];
+static int sc_changed(int i,const char*s){ if(!strcmp(sc_k[i],s))return 0; snprintf(sc_k[i],sizeof sc_k[i],"%s",s); return 1; }
+// The shop manual's sensor reads about 49-78 mm across both engines. 1 byte: mm. 2 bytes: mm, or mm x 10 or x 100.
+int scan_match(const uint8_t*b,int n){ if(n==1)return b[0]>=40&&b[0]<=95;
+  if(n==2){ int w=b[0]<<8|b[1]; return (w>=40&&w<=95)||(w>=400&&w<=950)||(w>=4000&&w<=9500); } return 0; }
+// where OBDb has this engine computer's values first (0000-1FFF, 4000-40FF, D900-DDFF, F400-F4FF), then the rest
+static const uint16_t SCAN_SEG[8][2]={{0x0000,0x1FFF},{0x4000,0x40FF},{0xD900,0xDDFF},{0xF400,0xF4FF},{0x2000,0x3FFF},{0x4100,0xD8FF},{0xDE00,0xF3FF},{0xF500,0xFFFF}};
+int scan_did(int pos){ for(int i=0;i<8;i++){ int n=SCAN_SEG[i][1]-SCAN_SEG[i][0]+1; if(pos<n)return SCAN_SEG[i][0]+pos; pos-=n; } return -1; }
+static int hit_val(const ScanHit*h,int now){ const uint8_t*b=now?h->b:h->b0; return h->n==1?b[0]:b[0]<<8|b[1]; }
+static void scan_enter(void){ header_static("OIL LEVEL SCAN"); for(int i=0;i<24;i++)strcpy(sc_k[i],"\1");
+  text(&FONT_SML,60,96,"FINDS WHICH ENGINE COMPUTER VALUE IS THE OIL LEVEL.  READ-ONLY.",200);
+  text(&FONT_SML,60,128,"BEST RIGHT AFTER A DRIVE: ENGINE OFF, IGNITION ON, STAY ON THIS SCREEN.",150);
+  text(&FONT_SML,60,472,"RISING FIRST: THE OIL LEVEL RISES AS OIL DRAINS BACK.  EVERY ANSWER IS LOGGED",110); }
+static int scan_input(int code){
+  if(code==IN_PRESS){ pending_action=sc_state==SCAN_RUNNING?ACT_SCAN_STOP:ACT_SCAN; return 1; }
+  return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT; }
+static int scan_wants(uint8_t*want,uint8_t*xw){ (void)want; (void)xw; return W_SCAN; }
+static void scan_draw(const Car*c){ char b[96]; sc_state=c->scan_state; int run=c->scan_state==SCAN_RUNNING;
+  int fill=(int)(640.0*c->scan_pos/65536); snprintf(b,sizeof b,"%d|%d",fill,c->scan_state);
+  if(sc_changed(1,b)){ rect(60,146,1160,56,PANEL); rect(76,160,640,28,OFF); if(fill>0)rect(76,160,fill,28,run?VAC:GRN);
+    text_r(&FONT_SML,1204,184,run?"PRESS TO STOP":c->scan_state==SCAN_WATCHING?"DONE.  PRESS TO SCAN AGAIN":"PRESS TO START",run?235:200); }
+  if(c->scan_state==SCAN_IDLE&&!c->scan_pos)strcpy(b,"NOT STARTED.  ABOUT 10-15 MINUTES FOR ALL 65536 IDENTIFIERS");
+  else { int n=snprintf(b,sizeof b,"%d OF 65536 READ,  %d ANSWERED",c->scan_pos,c->scan_answers);
+    if(run)snprintf(b+n,sizeof b-n,c->scan_pos<10240?",  LIKELY RANGES FIRST":",  NOW THE REST");
+    else if(c->scan_state==SCAN_WATCHING)snprintf(b+n,sizeof b-n,".  READING THE LIST EVERY 5 S"); else snprintf(b+n,sizeof b-n,".  STOPPED"); }
+  if(sc_changed(2,b)){ rect(60,206,1160,30,BG); text(&FONT_SML,60,228,b,c->have?200:110); }
+  int n=c->scan_n<SCAN_MAX?c->scan_n:SCAN_MAX, ord[SCAN_MAX];
+  snprintf(b,sizeof b,"COULD BE THE OIL LEVEL: %d.  IDENTIFIER,  VALUE NOW,  CHANGE SINCE FOUND",n);
+  if(sc_changed(0,b)){ rect(60,240,1160,30,BG); text(&FONT_SML,60,262,b,150); }
+  for(int i=0;i<n;i++)ord[i]=i;                                                  // biggest rise first; otherwise in the order found
+  for(int i=1;i<n;i++)for(int j=i;j>0;j--){ const ScanHit*p=&c->scan[ord[j-1]],*q=&c->scan[ord[j]];
+    if(hit_val(q,1)-hit_val(q,0)>hit_val(p,1)-hit_val(p,0)){ int t=ord[j]; ord[j]=ord[j-1]; ord[j-1]=t; } else break; }
+  for(int i=0;i<15;i++){ int x=60+i%3*390,y=274+i/3*34;
+    if(i<n){ const ScanHit*h=&c->scan[ord[i]]; snprintf(b,sizeof b,"22 %04X   %d   %+d",h->did,hit_val(h,1),hit_val(h,1)-hit_val(h,0)); }
+    else strcpy(b,!i&&c->scan_pos?"NONE YET":"");
+    if(sc_changed(3+i,b)){ rect(x,y,380,30,i<n?PANEL:BG); text(&FONT_SML,x+12,y+23,b,i<n?235:110); } }
+  header(c); }
 
 // ---------------------------------------------------------------- icons
 static void icon_boost(int cx,int cy){ static const int h[5]={22,38,54,70,86}; Col c[5]; c[0]=c[1]=c[2]=GRN; c[3]=AMB; c[4]=RED;
@@ -354,28 +624,38 @@ static void icon_tests(int cx,int cy){ for(int i=0;i<3;i++){ int y=cy-36+i*28; r
 static void icon_carplay(int cx,int cy){ rrect(cx-42,cy-42,84,84,18,VAC); tri(cx-14,cy-22,cx-14,cy+22,cx+22,cy,WHT); }
 static void icon_knob(int cx,int cy){ disc(cx,cy,44,OFF); disc(cx,cy,34,PANEL); disc(cx,cy-22,6,WHT);
   tri(cx-62,cy,cx-52,cy-9,cx-52,cy+9,WHT); tri(cx+62,cy,cx+52,cy-9,cx+52,cy+9,WHT); }
+static void icon_scan(int cx,int cy){ rect(cx-6,cy-44,12,70,OFF); rect(cx-6,cy-10,12,36,AMB); rect(cx-22,cy-44,44,10,WHT);   // a dipstick with marks
+  rect(cx-14,cy+2,28,3,WHT); rect(cx-14,cy+18,28,3,WHT); disc(cx+28,cy+28,14,VAC); disc(cx+28,cy+28,9,PANEL); tri(cx+36,cy+36,cx+42,cy+32,cx+52,cy+44,VAC); }
 static void icon_airplay(int cx,int cy){ rrect(cx-50,cy-42,100,66,8,WHT); rect(cx-44,cy-36,88,54,PANEL); rect(cx-20,cy+18,40,8,PANEL);
   tri(cx,cy+2,cx-26,cy+40,cx+26,cy+40,VAC); }
+
+static void icon_fuel(int cx,int cy){ rrect(cx-46,cy-42,56,80,8,GRN); rect(cx-38,cy-32,40,24,PANEL); rect(cx-54,cy+36,72,8,GRN);   // a fuel pump
+  rect(cx+10,cy-20,22,6,GRN); rect(cx+28,cy-20,6,46,GRN); rect(cx+28,cy+20,20,6,GRN); rect(cx+42,cy-36,6,62,GRN); rect(cx+36,cy-40,18,10,GRN); }
+static void icon_car(int cx,int cy){ rect(cx-36,cy-30,10,22,WHT); rect(cx+26,cy-30,10,22,WHT); rect(cx-36,cy+14,10,22,WHT); rect(cx+26,cy+14,10,22,WHT);   // the car from above
+  rrect(cx-28,cy-44,56,88,14,VAC); rect(cx-20,cy-22,40,14,PANEL); rect(cx-20,cy+18,40,10,PANEL); }
 
 // ---------------------------------------------------------------- the shell
 // A tile is an app (enter/input/draw), a folder of tiles (MENU) or a request to the platform (action).
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
-                 void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_DATA, A_CODES, A_TESTS, A_CARPLAY, A_KNOB, A_MIRROR };     // index into APPS[]
+                 void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_DATA, A_TESTS, A_CARPLAY, A_KNOB, A_MIRROR, A_SCAN, A_CODES };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
   { "boost",       "BOOST",    "BOOST, COOLANT, OIL, TRANSMISSION AND INTAKE TEMPERATURES",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
+  { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
+  { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_HOME,   0, icon_data, data_enter, data_input, data_draw, data_wants },
-  { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_HOME,   0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },
   { "tests",       "TESTS",    "COMMANDER AND SCREEN MIRRORING EXPERIMENTS",                      MENU,   A_HOME,   0, icon_tests },
   { "carplay",     "CARPLAY",  "BACK TO THE PHONE.  HOLD CALL DECLINE TO RETURN HERE",            ACTION, A_HOME,   ACT_CARPLAY, icon_carplay },
   { "commander",   "KNOB",     "SHOWS WHAT THE COMMANDER KNOB AND KEYS SEND",                     APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "mirror test", "AIRPLAY",  "SCREEN MIRRORING EXPERIMENT.  PARKED ONLY",                       APP,    A_TESTS,  0, icon_airplay, mt_enter, mt_input, mt_draw },
+  { "oil scan",    "OIL SCAN", "FIND THE OIL LEVEL: READ EVERY ENGINE COMPUTER VALUE.  PARKED ONLY",  APP,    A_TESTS,  0, icon_scan, scan_enter, scan_input, scan_draw, scan_wants },
+  { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
-static int cur=A_BOOST, entered, ret=A_BOOST, eat_release;  // ret: the app Home returns to from HOME
+static int cur=A_BOOST, entered, ret=A_BOOST;  // ret: the app Home returns to from HOME
 static int msel[NAPPS];                                        // selected tile in each menu, as an index into APPS[]
 
 // the grid: up to 4 x 2 tiles a page (one row of taller tiles when a menu has 4 or fewer), description of the
@@ -402,7 +682,8 @@ static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[
     if(n>COLS*ROWS){ char b[16]; snprintf(b,sizeof b,"PAGE %d/%d",page+1,(n+COLS*ROWS-1)/(COLS*ROWS)); text_r(&FONT_SML,1220,470,b,150); } }
   drawn_sel=s; drawn_page=page; header(c); }
 
-static void go(int a){ cur=a; entered=0; mt_state=0; cd_armed=0; if(APPS[a].kind==APP)ret=a; }
+static void go(int a){ cur=a; entered=0; mt_state=0; cd_armed=0; fu_armed=0; if(APPS[a].kind==APP)ret=a; }
+static void open_codes(void){ eat_release=1; go(A_CODES); }   // the release of the press that opened it is not for CODES
 static void go_up(void){ int p=APPS[cur].parent; if(p<0){ if(ret!=cur)go(ret); return; } msel[p]=cur; go(p); }
 static void open_tile(int a){ if(APPS[a].kind==ACTION){ pending_action=APPS[a].action; return; } if(APPS[a].kind==MENU&&!msel[a]){ int k[NAPPS]; if(kids(a,k))msel[a]=k[0]; } go(a); }
 static int menu_input(int code){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), t=s;
@@ -422,11 +703,16 @@ void screen_input(int code){
   if(code==IN_BACK)go_up();
   else if(code==IN_HOME){ if(cur==A_HOME){ if(ret!=cur)go(ret); } else { msel[A_HOME]=cur; for(int a=cur;a>=0&&APPS[a].parent>=0;a=APPS[a].parent)msel[A_HOME]=a; go(A_HOME); } }
 }
-int screen_wants(uint8_t want[256],int shown){ const App*a=&APPS[cur]; memset(want,0,256);
-  if(!shown||a->kind!=APP||!a->wants)return 0;
-  int r=a->wants(want); for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;     // an unanswered request costs a timeout
+int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*a=&APPS[cur]; int r=0; memset(want,0,256); memset(xwant,0,X_COUNT);
+  if(shown&&a->kind==APP&&a->wants)r=a->wants(want,xwant);
+  fuel_wants(want);                                                                      // the fuel totals, always
+  if(sup_cn)for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;                  // an unanswered request costs a timeout
+  for(int i=0;i<X_COUNT;i++)if(!XREQ[i].did)xwant[i]=R_OFF;
   return r; }
-void screen_draw(const Car*car){ const App*a=&APPS[cur];
-  sup_cn=car->sup_n<0?0:car->sup_n>7?7:car->sup_n; memcpy(sup_c,car->sup,sizeof sup_c);
+void screen_update(const Car*c){ T=c->t;
+  sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
+  dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
+  fuel_update(c); }
+void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car); }

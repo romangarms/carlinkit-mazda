@@ -29,6 +29,26 @@ A stray `ARMiPhoneIAP2` that ignores SIGTERM needs the power cycle.
 What the desk cannot test: `fakeiOSDevice` only talks to a real car, so anything it does to the
 video (see `video-injection.md`) and anything the car's decoder does is invisible here.
 
+## Finding the oil level (parked)
+
+The CAR screen's oil level tile needs the engine computer's identifier for ENG_OIL_LVL, which no public list
+has. TESTS > OIL SCAN finds it. It sends only `22` (read by identifier) to the engine computer (7E0): nothing
+that writes, clears or resets.
+
+1. Drive at least 10 minutes, park, switch the engine off, then the ignition on without the brake (the
+   dongle restarts with the car; wait for it).
+2. Open TESTS > OIL SCAN at once and press. It reads all 65536 identifiers, about 10-15 minutes; the ranges
+   where Mazda keeps engine values (0000-1FFF, 4000-40FF, D900-DDFF, F400-F4FF) go first, in about 2 minutes.
+3. Stay on the screen. Answers that could be an oil level in mm (a byte of 40-95, or two bytes of 40-95,
+   400-950 or 4000-9500) are kept, up to 200, and read again: every 15 s during the scan, every 5 s after.
+   The ones that rose most are listed first. After a drive the oil level should rise a few mm over 10-20
+   minutes as oil drains back into the pan; temperatures fall.
+4. The log (`logs/carN.gauge.log`) has every answer (`DID 7e0 xxxx: ...`) and every change (`now .. (was ..)`).
+   A second scan with the car cold (overnight) gives a log to compare: the oil level is the value that sits a
+   few mm higher cold than right after the drive.
+
+Then put the identifier in `XREQ[X_OIL_LEVEL]` in `tools/screens.c` (and its scaling in `car_draw`).
+
 ## In the car (parked)
 
 1. Make sure `car_test.txt` is on the stick and `car_attempts` is `0` or missing.

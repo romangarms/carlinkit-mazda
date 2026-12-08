@@ -53,21 +53,31 @@ logs), tile label, description, kind (`APP`, `MENU` or `ACTION`), which folder i
 | `input(code)` | a commander input or the Home / NAV / MEDIA key arrives | return 1 if used. Unused Back goes up a level; unused Home opens HOME |
 | `draw(car)` | every frame | redraw only what changes |
 | `icon(cx, cy)` | the tile is drawn | draw the tile picture centred there, within about 110x90 pixels; `rect`, `rrect`, `disc` and `tri` are available |
-| `wants(want)` | often, while the app shows (optional) | set `want[pid]` to `R_SLOW`, `R_MED` or `R_FAST` for the mode 01 values drawn, return `W_BOOST` for the boost set. The dongle reads only what is wanted; requests for values the engine computer does not offer are dropped |
+| `wants(want, xw)` | often, while the app shows (optional) | set `want[pid]` to `R_SLOW`, `R_MED` or `R_FAST` for the mode 01 values drawn, `xw[X_..]` the same for mode 22 values (`XREQ[]` in `screens.c` says which module and identifier), return `W_BOOST` for the boost set. The dongle reads only what is wanted; requests for values the engine computer does not offer are dropped |
+
+Work that must go on while CarPlay shows (the fuel totals) goes in `screen_update()`, which the dongle calls
+every frame and every 200 ms while hidden, and its reads in `screen_wants()` outside the app's `wants`. Totals
+that outlive a drive go through `screen_save()` / `screen_load()`: the dongle keeps the text in `trips.txt` on
+the stick, the simulator in the browser's localStorage.
 
 `car` (`Car` in `tools/screen.h`) holds boost, the four temperatures (`NOVAL` when the car gives nothing),
 the status text, the clock and a running time for animation. Drawing is `rect()` and `text()` with the
 three sizes in `tools/font.h`; text only touches brightness, so it is white or grey, and colour comes from
 the rectangle under it.
 
-The apps so far: `boost` (press resets the peak), `engine data` (tile DATA: every mode 01 value the engine
-computer offers, 14 a page, decoded in `pid_decode()`), `trouble codes` (tile CODES: reads codes on entry, clears
-them after two presses), `commander` (tile KNOB: shows what the knob sends; the
+The apps so far: `boost` (press resets the peak), `fuel` (instant mpg, TRIP / LAST / TANK totals, range, a bar
+for each minute; press twice to reset TANK), `car` (tires, oil, battery, fuel, mileage,
+check engine light; press opens `trouble codes`, which reads codes on entry and clears them after two presses),
+`oil scan` (TESTS > OIL SCAN: reads every identifier of the engine computer
+to find the oil level; the simulator's made-up engine computer plants it at 22 05C3, rising 1 mm a minute),
+`engine data` (tile DATA: every mode 01 value the engine computer offers, 14 a page, decoded in `pid_decode()`),
+`commander` (tile KNOB: shows what the knob sends; the
 smallest example of an app that uses input) and `mirror test` (tile AIRPLAY: asks the dongle to run an
 experiment through `screen_action()`). For actions, the simulator only reports what was asked, except reading and clearing trouble codes, which it
 answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
-(code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM and boost
-sliders, and shows under the status line what the screen is asking the car for.
+(code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM, boost, fuel level
+and tire sliders (mode 22 values too), and shows under the status line what the screen is asking the car for.
+FUEL counts real time: at 60 mph a mile takes a minute.
 
 ## What differs from the car
 
