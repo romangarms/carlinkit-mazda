@@ -132,3 +132,40 @@ faked connect, with no reboot:
 So the car side of mirroring works: stop the phone side, fake a connect, send H.264 with 4-byte start codes.
 The gauge encoder no longer has to imitate the phone's headers either. Next: the receiver on the dongle
 (UxPlay's `lib/`), then audio.
+
+## The receiver and the full path (2026-12-07, late)
+
+`tools/airmirror.c` + UxPlay's `lib/` runs on the dongle (`tools/build_airmirror.sh`, 2.5 MB static). An iPhone on the
+dongle's Wi-Fi lists it under Screen Mirroring and connects **while CarPlay stays connected**; on the phone the audio
+output can still be set to CarPlay. The stream is H.264 High, no B-frames, one NAL per frame, 4-byte start codes:
+exactly what the car side needs. The receiver used about 23% of the CPU.
+
+**Sizes.** The phone ignores heights below 720. It keeps the shape of the display we claim and scales it to 720 high.
+Portrait is always sent as 332x720. In landscape a mirrored app screen is sent at its own size, limited by the claimed
+width; apps that present content themselves (Photos, full-screen video) fill the claimed canvas instead.
+
+**The Mazda does not scale.** It centres the picture and shows the middle 1280x480 (car test with 1560x720 and
+332x720 clips: borders gone, outer colour bars half width, strip at full pixel size). So the claim decides what is lost:
+
+| Claim | Mirrored app screen (landscape) | 16:9 video | 4:3 photo |
+|---|---|---|---|
+| 853x720 | whole, 853x394 | whole, 853x480 | 80 rows off top and bottom |
+| **1040x720** (used) | whole, 1040x478 (measured, Safari) | 52 rows off top and bottom | 120 rows off (measured, Photos) |
+| 1280x720 | 55 rows off top and bottom | fills the screen, loses a third | 120 rows off |
+
+`MIRROR_SIZE` in `desk.sh` changes it. Portrait loses its top and bottom thirds whatever is claimed.
+
+**How it is wired.** `desk.sh car` starts `airmirror -S /tmp/mirror.sock` 25 s after boot (unless `mirror_off.txt` is on
+the stick) and `mitm -M /tmp/mirror.sock`. Mirroring is started and stopped on the phone; holding hang-up also leaves
+it. The phone side of CarPlay is no longer stopped. Each time the mirrored stream's SPS/PPS change (start, rotation,
+end) `mitm` holds the hub off for about two seconds and tells `fakeiOSDevice` 0x04, then 0x02 + phase 7, then the saved
+mode message + phase 8, then sends the frames queued since the key frame that carried the SPS/PPS. While mirroring,
+CarPlay's video is dropped, the rest (audio included) passes, commander inputs are kept from CarPlay. On the way back the
+phone is asked for a key frame and, if it arrives without SPS/PPS, the saved ones are put in front of it.
+
+Tested only against the simulator so far (CarPlay -> 1040x480 -> 332x720 -> CarPlay, every segment decodes cleanly).
+Not yet run against the real `fakeiOSDevice` or in the car. Least certain: whether CarPlay audio keeps playing after the
+faked reconnect, and how visible the two-second switch is.
+
+Also fixed: `mitm -W` waits for `fakeiOSDevice`'s socket with inotify and takes its place at once. The shell loop that
+did this before lost the race with the hub about one boot in ten (nothing of ours worked until a replug).

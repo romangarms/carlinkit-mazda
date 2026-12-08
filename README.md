@@ -40,6 +40,8 @@ Other models and firmware versions will differ; check `docs/device.md` before re
 | `tools/gauge.c`, `tools/openport.h` | Live screens on the dongle: OBD through a Tactrix, encoded with x264 (`docs/gauge.md`) |
 | `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn, and how it reacts to the commander. Shared with the simulator |
 | `sim/` | Desktop simulator: open `sim/index.html` (`docs/simulator.md`) |
+| `tools/airmirror.c`, `tools/build_airmirror.sh` | AirPlay screen-mirroring receiver for the dongle, built on UxPlay's library (GPL-3.0); `docs/airplay.md` |
+| `tools/mirror_test.sh` | The parked-car experiment behind the MIRROR TEST screen |
 | `tools/optest.c` | OBD link test |
 | `tools/desk.sh` | Runs the above on the dongle (`record`, `inject`, `car`, `tidy`, `stop`, `status`) |
 | `tools/build.sh` | Cross-compiles `hu` and `mitm` for the dongle |

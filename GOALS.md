@@ -46,7 +46,8 @@ moment instead. Fixing it would make this dongle usable full time.
 ## Later
 
 - [ ] Purpose-built encoder that only touches the blocks that changed (x264 spends ~54 ms a frame even on a still picture)
-- [ ] Screen mirroring / AirPlay onto the Mazda screen: the car side works (own SPS/PPS accepted, narrower picture centred); the AirPlay receiver on the dongle is next (`docs/airplay.md`)
+- [ ] Screen mirroring / AirPlay onto the Mazda screen: receiver runs on the dongle and is wired to the car path; first car test pending (`docs/airplay.md`)
+- [ ] Mirroring: check CarPlay audio keeps playing, shorten the switch, pick the size from our own screen
 - [ ] Run without a phone connected at all (needs the link-program side of the hub protocol)
 - [ ] Audio: ours instead of, or mixed with, the phone's
 - [ ] Find out why killing `fakeiOSDevice` in the car reboots the dongle

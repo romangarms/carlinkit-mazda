@@ -47,24 +47,27 @@ car)
     echo "For the car test, plug the stick in BEFORE powering the dongle."
     sync; exit 1
   fi
-  i=0
-  while [ $i -lt 9000 ]; do
-    ino=`ls -i $S 2>/dev/null | awk '{print $1}'`
-    [ -n "$ino" ] && [ "$ino" != "$ino0" ] && break
-    usleep 10000; i=$((i+1))
-  done
-  if [ $i -ge 9000 ]; then echo "no new socket within 90 s - giving up, nothing changed"; sync; exit 1; fi
-  mv $S $S.real
+  # mitm -W waits for the car-facing program's socket itself and takes its place the instant it appears. (A shell
+  # loop polling for it lost the race with the hub about one boot in ten; nothing of ours worked until a replug.)
   # -N holds back the car's turn-by-turn claim (the "navigation quits" bug); nav_fix_off.txt on the stick turns that off
   NF="-N"; [ -f /mnt/UPAN/nav_fix_off.txt ] && NF=""
-  (nohup $T/mitm -T $NF -L $T/gauge.sock -R -l $S -u $S.real -v $VID -a $AFTER -d $SHOW -t $SECS >> $L 2>&1 &)
+  (nohup $T/mitm -W 120 -T $NF -L $T/gauge.sock -M $T/mirror.sock -R -l $S -u $S.real -v $VID -a $AFTER -d $SHOW -t $SECS >> $L 2>&1 &)
   # live gauge screen (tools/gauge.c): shown by the toggle in place of the clip. gauge_off.txt on the stick disables it.
   if [ -x $T/gauge ] && [ ! -f /mnt/UPAN/gauge_off.txt ]; then
     GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log
     NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
     (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} >> $GL 2>&1 &)
   fi
-  echo "socket appeared after $i polls (uptime `cut -d' ' -f1 /proc/uptime`); pass-through started"
+  # AirPlay screen-mirroring receiver (tools/airmirror.c, docs/airplay.md): the phone sees "Mazda Mirror" under Screen
+  # Mirroring; picking it puts the phone's screen on the car's display until mirroring is stopped on the phone (or the
+  # hang-up button is held). 1040x720 is asked for because the Mazda shows the middle 1280x480 of whatever it gets and a
+  # landscape iPhone screen then arrives as 1040x478. mirror_off.txt on the stick disables it.
+  if [ -f /mnt/UPAN/tools/airmirror ] && [ ! -f /mnt/UPAN/mirror_off.txt ]; then
+    cp /mnt/UPAN/tools/airmirror $T/airmirror && chmod 755 $T/airmirror
+    ML=$T/airmirror.log; [ -d /mnt/UPAN/logs ] && ML=${L%.log}.mirror.log
+    (sleep 25; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -t $SECS >> $ML 2>&1 &) &
+  fi
+  i=0; while [ $i -lt 240 ] && ! grep -q "took the place\|nothing changed" $L; do usleep 500000; i=$((i+1)); done
   sleep 6
   grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
   } >> $L 2>&1
