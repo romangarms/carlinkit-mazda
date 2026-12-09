@@ -70,6 +70,7 @@
       <div style="margin-bottom:8px">
         <label class="chk"><input type="checkbox" id="have" checked> Engine data arriving</label>
         <label class="chk" title="A scripted 6-minute drive (parking lot, town, highway, back road, park, engine off) through a model of the 2.5T and its 6-speed. It moves the sliders below; untick to take them back."><input type="checkbox" id="drive"> Drive loop</label>
+        <label class="chk" title="Start the drive loop with the engine and transmission already at running temperature instead of a cold start. Ticking it during a drive warms them at once."><input type="checkbox" id="warm"> warm start</label>
         <label class="chk"><input type="checkbox" id="sweep"> Sweep boost</label>
         <label class="chk"><input type="checkbox" id="fast"> 30 frames/s (car: 10)</label>
         <label class="chk" title="P0301 stored, P0420 pending, transmission P0700 pending. Clearing is refused (code 22) while RPM is above 0; cleared codes come back when this is ticked again."><input type="checkbox" id="codes" checked> Car has trouble codes</label>
@@ -214,7 +215,12 @@
     var out = +$("out").value;                              // a cold start: everything at the outside temperature
     D = { v: 0, g: 0, rpm: 0, map: 101.3, ped: 0, a: 0, wheel: 0, t: 0, run: false, runT: 0, cool: out, oil: out, trans: out, iat: out,
           fuel: +$("fuel").value, tire0: +$("tire").value, tw: 0 };
+    if ($("warm").checked) driveWarm();
     driveEnter(0);
+  }
+  function driveWarm() {                                   // where the heat model settles at idle: thermostat open, oil and trans behind it
+    var out = +$("out").value;
+    D.cool = 194; D.oil = 207; D.trans = 187; D.iat = Math.max(D.iat, out + 15);
   }
   function driveStep(dt) {
     var s = ROUTE[D.si], out = +$("out").value, a = 0, f = 0, g0 = D.g;      // a: mph/s; f: what the foot wants, -1 off .. 1 floored
@@ -291,6 +297,7 @@
     var on = $("drive").checked; $("drive_row").hidden = !on;
     if (on) { $("sweep").checked = false; $("have").checked = true; driveStart(); }
   });
+  $("warm").addEventListener("change", function () { if (D && $("warm").checked) driveWarm(); });
   $("drive_skip").addEventListener("click", function () { if (D) driveEnter(D.si + 1); });
 
   // ---- frames

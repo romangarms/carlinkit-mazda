@@ -79,6 +79,8 @@ FUEL counts real time: at 60 mph a mile takes a minute.
 **Drive loop** plays a scripted 6.5-minute drive and moves the sliders for you: a cold start, a parking lot, town
 with lights and turns, a floored on-ramp, highway cruise at 75 with a kick-down pass, a back road with bends and a
 hairpin, parking, and 10 s with the engine off. Then it starts again, warm. **Next ▸** skips to the next part.
+**warm start** skips the 3-minute warm-up: coolant 194 F, oil 207 F, transmission 187 F from the first second
+(ticking it mid-drive jumps them there).
 Behind it is a small model of the 2.5T and its 6-speed (it lives in `sim/index.html`, no rebuild needed): rpm
 follows speed and gear (75 mph in 6th is 2130 rpm), shift points rise with the pedal, boost builds to about
 19 psi past 2400 rpm with turbo lag, a lift cuts fuel (-11 psi), the cold idle hunts near 1400 rpm for 20 s,
