@@ -96,6 +96,35 @@ static void pup_clip(int u,const uint8_t*vh,int have_vh){ if(!pf_on||now()<pf_ne
   pf_sent++; if(pf_sent<=2||pf_sent%150==0)LOG("puppet: -> clip frame #%lu (%u bytes)",pf_sent,n); pfi=(pfi+1)%pfn; pf_next+=pf_dt; if(pf_next<now()-0.5)pf_next=now(); }
 
 static int live_fd=-1, ours_shown, live_shown, nav_fix, mir_block; static unsigned long nav_dropped, keys_held;
+// ---- audio (type 0x07) passes untouched; we only note what it looks like, to learn its format (GOALS: our own chime) ----
+// A run = messages in one direction with the same first 12 bytes (believed to be {decodeType, volume, audioType}, as in
+// Carlinkit's USB protocol). Logged when it starts, with its first 32 bytes, and when it ends (1 s without a message or a
+// different header): messages, bytes, length range, and the loudest 16-bit sample after byte 12 (0 = silence or not PCM).
+// Messages of 32 bytes or less are taken to be commands (stream start/stop) and logged one by one.
+typedef struct { int on; uint8_t key[12]; unsigned long n, bytes; uint32_t lmin, lmax; int peak; double t0, last; } ARun;
+static ARun arun[2]; static unsigned long a_lines;
+static const char*adir(int d){ return d?"HU->hub":"hub->HU"; }
+static void ahex(const uint8_t*p,uint32_t n,char*o){ o[0]=0; for(uint32_t k=0;k<n;k++)sprintf(o+2*k,"%02x",p[k]); }
+static void audio_end(int d){ ARun*a=&arun[d]; if(!a->on)return; a->on=0;
+  LOG("audio %s: run ended: %lu messages, %lu bytes in %.1f s, lengths %u-%u, loudest sample %d",adir(d),a->n,a->bytes,a->last-a->t0,a->lmin,a->lmax,a->peak); }
+static void audio_note(int d,const uint8_t*p,uint32_t n){ ARun*a=&arun[d]; char x[65];
+  if(n<=32){ audio_end(d); if(a_lines++<5000){ ahex(p,n,x); LOG("audio %s: short message len %u: %s",adir(d),n,x); } return; }
+  if(a->on&&(memcmp(p,a->key,12)||now()-a->last>1.0))audio_end(d);
+  if(!a->on){ memset(a,0,sizeof *a); a->on=1; memcpy(a->key,p,12); a->t0=now(); a->lmin=a->lmax=n;
+    if(a_lines++<5000){ ahex(p,32,x); LOG("audio %s: run started, len %u: %s",adir(d),n,x); } }
+  a->n++; a->bytes+=n; a->last=now(); if(n<a->lmin)a->lmin=n; if(n>a->lmax)a->lmax=n;
+  for(uint32_t i=12;i+1<n;i+=2){ int16_t s; memcpy(&s,p+i,2); int v=s<0?-s:s; if(v>a->peak)a->peak=v; }
+  if(a->last-a->t0>=120){ audio_end(d); }                                          // a long run is summed up every 2 minutes
+}
+static void audio_tick(void){ for(int d=0;d<2;d++) if(arun[d].on&&now()-arun[d].last>1.0)audio_end(d); }
+// Frequent iAP2 messages that tell us nothing new, about two thirds of a car log (car46, car50): the phone's play
+// position (hub->HU, several a second while media plays) and the car's GPS (HU->hub, about once a second,
+// docs/protocol.md). The first of each is printed, then only a count every 1000.
+static int quiet_28(const uint8_t*p,uint32_t n){ static unsigned long pos, gps; unsigned long*c=0; const char*what=0;
+  if(n<240&&memmem(p,n,"playbackElapsedTime",19)){ c=&pos; what="play position updates"; }
+  else if(memmem(p,n,"LocationInformation",19)){ c=&gps; what="car GPS messages"; }
+  if(!c)return 0; ++*c; if(*c%1000==0)LOG("%lu %s so far (not printed)",*c,what); return *c>1; }
+
 static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg; static uint32_t hn,need,got,type,cap; static int raw; static unsigned long lines;
   if(raw)return writen(h,b,r);
   for(ssize_t i=0;i<r;i++){
@@ -106,7 +135,8 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
       memcpy(msg,hd,16); got=0; if(need)continue; }
     else { uint32_t take=need-got; if(take>(uint32_t)(r-i))take=r-i; memcpy(msg+16+got,b+i,take); got+=take; i+=take-1; if(got<need)continue; }
     hn=0; const uint8_t*pl=msg+16; int drop=0; uint32_t code=0; if(type==8&&need>=4)memcpy(&code,pl,4);
-    if(type!=0xAA&&type!=7&&lines<20000){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
+    if(type==7&&need)audio_note(1,pl,need);
+    if(type!=0xAA&&type!=7&&lines<20000&&!(type==0x28&&quiet_28(pl,need))){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
     if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
     if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
@@ -264,7 +294,7 @@ int main(int argc,char**argv){
       int tmo=toggle_on?80:250; if(injecting&&!src_live){double d=nextf-now(); tmo=d<=0?0:(int)(d*1000);} 
       pup_commands(u); pup_clip(u,vh,have_vh); if(pf_on){ double d=pf_next-now(); int m=d<=0?0:(int)(d*1000); if(m<tmo)tmo=m; }
 
-      mir_tick(u,h,vh,have_vh); if(mir_state==MIR_TO_MIRROR||mir_state==MIR_TO_PHONE){ if(tmo>40)tmo=40; }
+      audio_tick(); mir_tick(u,h,vh,have_vh); if(mir_state==MIR_TO_MIRROR||mir_state==MIR_TO_PHONE){ if(tmo>40)tmo=40; }
       if(mir_state!=MIR_IDLE&&injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } injecting=0; manual=0; src_live=0; LOG("mirror: our own screen put away"); }
       struct pollfd p[6]={{h,POLLIN,0},{u,POLLIN,0},{live_ls,POLLIN,0},{live_fd,POLLIN,0},{mir_ls,POLLIN,0},{mir_fd,POLLIN,0}}; int pr=poll(p,6,tmo); if(pr<0)break;
       if(mir_ls>=0&&(p[4].revents&POLLIN)){ int nf=accept(mir_ls,0,0); if(nf>=0){ if(mir_fd>=0)close(mir_fd); mir_fd=nf; LOG("mirror source connected"); } }
@@ -275,7 +305,8 @@ int main(int argc,char**argv){
         if((hd[0]!=0x55aa55aa&&hd[0]!=0x55bb55bb)||hd[3]!=~hd[2]){LOG("bad header from hub %08x %08x %08x - stopping",hd[0],hd[1],hd[2]);break;}
         uint32_t len=hd[1],type=hd[2]; uint8_t*data=0; if(len){if(len>(64u<<20)){LOG("absurd len");break;} data=malloc(len); if(readn(h,data,len)){free(data);LOG("short payload");break;}}
         int drop=0;
-        if(type!=6&&type!=7){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
+        if(type==7&&len)audio_note(0,data,len);
+        if(type!=6&&type!=7&&!(type==0x28&&quiet_28(data,len))){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
         if(type==0x10&&len==24){ memcpy(last10,data,24); have_last10=1; }
         if(type==6&&len>=20&&!phonevid&&have_last10){ memcpy(snap10,last10,24); have_snap10=1; }
         if(pup_hold&&type!=0xAA)drop=1;
@@ -337,7 +368,7 @@ int main(int argc,char**argv){
         fi=(fi+1)%nframes; nextf+=1.0/fps; if(nextf<now()-0.5)nextf=now(); }
     }
     if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} }
-    mq_clear(); mir_state=MIR_IDLE; mir_block=0; pup_hold=0; mir_need_phone_ps=0; mir_real_gone=0; mir_psn=0;
+    audio_end(0); audio_end(1); mq_clear(); mir_state=MIR_IDLE; mir_block=0; pup_hold=0; mir_need_phone_ps=0; mir_real_gone=0; mir_psn=0;
     close(h); close(u); LOG("link closed: passed=%lu dropped=%lu injected=%lu, upstream->hub bytes=%lu",passed,dropped,sent,up2hub);
   }
   close(ls); unlink(lpath); if(restore){int r=rename(upath,lpath); LOG("restored %s -> %s : %s",upath,lpath,r?"FAILED":"ok");} LOG("done"); return 0;

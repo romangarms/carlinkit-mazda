@@ -58,6 +58,9 @@ the oil level tile out while the identifier is 0 and shows it once it is set.
 
 TESTS > WHEEL, engine running (power steering). Wheel straight, press: about half a minute of reading. Half a turn
 left, hold, press. Half a turn right, hold, press. Pick the value that moved and press; DOOM shows the angle under
+| `audio hub->HU: run started, len N: ...` / `run ended: ...` | one stream of `AudioFrame`s (type 0x07): its first 32 bytes, then messages, bytes, lengths and the loudest 16-bit sample. `HU->hub` is the car's microphone |
+| `audio ...: short message` | an `AudioFrame` of 32 bytes or less, probably a stream start or stop |
+| `N play position updates` / `N car GPS messages so far (not printed)` | counted, not logged (since 2026-12-08); the first of each is still printed in full |
 WHEEL from then on. If nothing is listed, the gauge log has every reading (`wheel finder: ...`). Details in
 `docs/doom.md`.
 

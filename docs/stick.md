@@ -48,7 +48,7 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 |---|---|
 | `ssh.txt` | Result of starting SSH |
 | `logs/N/` | One folder per start: `ttyLog_at_insert.txt`, `ttyLog_live.txt` (the dongle's own log, followed while the stick stays in), `dmesg.txt`, `info.txt` |
-| `logs/carN.log` | Pass-through log of each in-car start: every message between the dongle's halves except video and audio |
+| `logs/carN.log` | Pass-through log of each in-car start: every message between the dongle's halves except video, audio (one line per audio stream instead), play-position updates and the car's GPS |
 | `logs/carN.gauge.log` | Adapter, engine computer, which requests were chosen, frame rate |
 | `logs/carN.mirror.log` | AirPlay receiver: connections and stream sizes |
 | `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level, rewritten every 30 s while they change |

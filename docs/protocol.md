@@ -25,7 +25,7 @@ use over USB, as documented by pycarplay and node-CarPlay.
 | 0x04 | PlugOut | hub -> HU | phone session ended |
 | 0x05 | Command / touch | HU -> hub | |
 | 0x06 | VideoFrame | hub -> HU | `{width, height, flags, length, 1}` then Annex-B H.264, inline |
-| 0x07 | AudioFrame | both | |
+| 0x07 | AudioFrame | both | not decoded yet; `mitm` logs each stream's first 32 bytes (2026-12-08) |
 | 0x08 | CarPlayControl | both | one uint32, see below |
 | 0x10 | Mode state | hub -> HU | 24 bytes `{screen, mainAudio, ?, ?, -1, turns}`; 1 = phone owns it, 2 = car owns it |
 | 0x10 | AirPlayModeChanges | HU -> hub | 44 bytes, see below |
