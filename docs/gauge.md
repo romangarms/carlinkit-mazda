@@ -135,9 +135,9 @@ identifier a CX-5 2.5T (same generation) answered, which a Havne developer share
 None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
 answer to each, or that it was refused.
 
-**Searched-for values.** The rear diff temperature sits at different modules on different Mazdas, so it has a list
-of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3 times (about 30 s) is
-given up and the next is asked. Until one answers it is asked about once a second in the background, whatever screen
+**Searched-for values.** The rear diff temperature and the outside air sit at different modules on different Mazdas,
+so each has a list of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3 times (about 30 s) is
+given up and the next is asked. Until one answers each is asked about once a second in the background, whatever screen
 shows. The one that answers is written to `trips.txt` on the stick as a `found` line, so the next start asks it first.
 
 **How the coupling, compressor outlet and pre-throttle requests were found** (2026-12-09). Every published request
@@ -165,7 +165,7 @@ Green driving, blue and backwards when engine braking. Icons: engine, a gear for
 | Engine | torque (`01 62` x `01 63`, else 7E1 `22 1EE4`), hp from torque x rpm | mode 01 |
 | Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0. Lever is refused here; `1E12` itself gives `3C` in R and `46` in P (the lever's codes), shown as R and P |
 | Converter | slip = rpm minus turbine speed 7E1 `22 1E13` = (A*256+B)/4 rpm, both about 5 a second, rpm interpolated to the moment of the turbine reading. Smoothed (0.6 s); LOCKED once the smoothed slip stays under 150 rpm or 6% of rpm, whichever is more, plus 0.3 s of the rpm's rate of change, for 1 s; OPEN again above 1.5 times that. On the road the lock-up holds hard (it feels locked while up to 200 rpm showed, 2026-12-09); that 200 rpm is the two modules sampling at different moments, so the deadzone grows with how fast rpm moves. An open converter slips 500+ rpm. LOCKED comes from the lock-up flag 7E1 `22 1E24` (1 locked, 0 open; in logs/car57 it is 1 whenever rpm and turbine agree on the move, and looked right in the car); the slip rule above is used only without it. Standing still it is never LOCKED; in D with the turbine near engine speed the line says IN D: LET GO. The bottom line shows the transmission's own slip 7E1 `22 11B8` = (A*256+B)/1.6385 rpm as TCM, to compare. | `22 1E14` (slip) does not answer on the CX-5; `11B8` answers at the CX-5's 7E1 (OBDb says 7E0) |
-| Split | rear share = coupling % x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | a guess until measured |
+| Split | rear share = coupling % x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | i-ACTIV sends at most about half to the rear, so a full coupling shows 50%. A guess until measured |
 
 A wheel 2.5 mph or more faster than the slowest turns amber (spinning). Wheel speed resolution is only 0.6 mph (1 km/h).
 The tread moves at most 9 px a frame (half its 20 px pitch at 10 frames/s), so above about 40 mph all wheels look alike;
@@ -176,7 +176,11 @@ Dropped on 2026-12-08 to make room: rpm, gear ratio, line pressure (still logged
 back to the throttle -> engine; exhaust through the turbine to the catalyst; the radiator with its fan. Temperatures sit
 on coloured badges and the pipes take the same colours:
 
-- Intake (`01 0F`) against the outside air (`01 46`): green within 10 F, amber to 25 F above, red beyond.
+- Intake (`01 0F`) against the outside air: green within 10 F, amber to 25 F above, red beyond. Outside air is the
+  bumper sensor, searched for at 726 `22 DD05` (body module, which the sensor is wired to), 7E0 `DD05`, 733 `DD05`,
+  each A - 40 C (Ford's identifier; the cluster 720 refuses it). Until one answers, `01 46`, which on this car
+  stays near the intake temperature and well above the cluster's outside figure (2026-12-09). CAR's OUTSIDE tile and
+  FUEL's tips use the same value.
 - Charge air: green under 105 F (where the engine starts pulling timing), amber, red above 130 F (where the
   air-to-water intercooler's pump runs at its maximum). FROM THE TURBO: compressor outlet, 7E0 `22 0520` = A - 40 C
   (58-64 C cruising in a warm engine bay, 87 C after 13 psi, logs/car57).

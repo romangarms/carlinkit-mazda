@@ -414,6 +414,9 @@ XReq XREQ[X_COUNT]={
   [X_TIP]      ={0x7E0,0x0496,"pressure before the throttle"}, // A kPa absolute: the barometer in vacuum, 201 with 169 in the
                                                      // manifold (logs/car57). 033F, once taken for it, is the barometer (/20.48 kPa)
   [X_MCT]      ={0x7E0,0x03CA,"manifold charge temp"},    // A C. Refused by this car (logs/car55); no longer asked
+  [X_OUT_T]    ={0x726,0xDD05,"outside air temp"},  // A - 40 C (Ford's DD05; DD01 odometer answers at 7E0). Searched for (WALKS): the
+                                                     // bumper sensor is wired to the body module 726. 01 46 reads near the intake temperature,
+                                                     // far warmer than the cluster's outside figure (2026-12-09); the cluster 720 refuses DD05
   [X_FAN]      ={0x7E0,0x03B9,"cooling fan"},        // (A*256+B)*40/13107 % duty
   [X_PROBE]    ={0x7E0,0x0000,"probe"},              // set by TESTS > PROBE
 };
@@ -433,8 +436,9 @@ static int f_dirty;                                    // fuel totals changed si
 // answered is kept with the fuel totals ("found" lines), so the next start asks it first.
 // logs/car54-55 (2026-12-09): 761 silent; 7E0 070D refused.
 static const uint16_t W_RDT[][2]={{0x761,0x1943},{0x7E0,0x070D}};                               // CX-5 sweep; OBDb CX-30 (transfer case fluid)
+static const uint16_t W_OUT[][2]={{0x726,0xDD05},{0x7E0,0xDD05},{0x733,0xDD05}};               // body module, engine computer, climate control (Ford's address)
 typedef struct { int x; const char*key; const uint16_t(*c)[2]; int n, i, tried, found, gone; } Walk;
-static Walk WALKS[]={{X_RDIFF_T,"rear-diff",W_RDT,2}};
+static Walk WALKS[]={{X_RDIFF_T,"rear-diff",W_RDT,2},{X_OUT_T,"outside",W_OUT,3}};
 #define NWALKS (int)(sizeof WALKS/sizeof*WALKS)
 static void walk_set(Walk*w,int i){ w->i=i; XREQ[w->x].tx=w->c[i][0]; XREQ[w->x].did=w->c[i][1]; }
 static int walk_now(const Car*c,const Walk*w){ return c->xkey[w->x]==((uint32_t)XREQ[w->x].tx<<16|XREQ[w->x].did); }
@@ -442,6 +446,9 @@ static void walk_update(const Car*c){ for(int k=0;k<NWALKS;k++){ Walk*w=&WALKS[k
   if(c->x[w->x].n&&!w->found){ w->found=1; f_dirty=1; }
   else if(c->xdead>>w->x&1){ w->found=0; if(w->tried<w->n-1){ w->tried++; walk_set(w,(w->i+1)%w->n); } else w->gone=1; } } }
 static void walk_wants(uint8_t*xw){ for(int k=0;k<NWALKS;k++){ const Walk*w=&WALKS[k]; if(!w->found&&!w->gone&&!xw[w->x])xw[w->x]=R_SLOW; } }
+// outside air, C, no older than age s: the bumper sensor once found, else 01 46 (which follows the intake on this car)
+static double outside_c(const Car*c,double age){ const Pid*x=&c->x[X_OUT_T],*p=&c->pid[0x46];
+  if(!(c->xdead>>X_OUT_T&1)&&x->n&&c->t-x->t<=age)return x->b[0]-40.0; return p->n&&c->t-p->t<=age?p->b[0]-40.0:NAN; }
 static void go(int a); static int eat_release;          // the shell, further down
 
 // ---------------------------------------------------------------- fuel bookkeeping (runs shown or not)
@@ -510,7 +517,7 @@ static void tips_update(const Car*c){ static const char*TN[4]={"FRONT LEFT","FRO
   if(tp_boost_scr)tp_psi=c->have?c->boost_psi:NOVAL;
   else { p=&c->pid[0x0B]; const Pid*b=&c->pid[0x33]; tp_psi=p->n&&c->t-p->t<2?(p->b[0]-(b->n?b->b[0]:101))*0.145038:NOVAL; }
   p=&c->pid[0x05]; tp_cool=p->n&&c->t-p->t<30?p->b[0]-40:NOVAL; if(stale(p,c->t,10))tp_want|=TW_COOL;
-  p=&c->pid[0x46]; tp_out=p->n&&c->t-p->t<180?p->b[0]-40:NOVAL; if(stale(p,c->t,60))tp_want|=TW_OUT;
+  { double o=outside_c(c,180); tp_out=isnan(o)?NOVAL:o; } p=&c->pid[0x46]; if(stale(p,c->t,60))tp_want|=TW_OUT;
   if(stale(&c->pid[0x33],c->t,60))tp_want|=TW_BARO;
   p=&c->x[X_AC]; tp_ac=p->n&&c->t-p->t<10?p->b[0]&1:-1; if(stale(p,c->t,3))tp_want|=TW_AC;
   int low=0,lw=-1; double lp=99;
@@ -544,7 +551,7 @@ static void tips_update(const Car*c){ static const char*TN[4]={"FRONT LEFT","FRO
   else if(n&&c->t-tp_sel_t>=10){ tp_sel=(tp_sel+1)%n; tp_sel_t=c->t; } }
 static void tips_wants(uint8_t*want,uint8_t*xw,int boost_scr){ tp_boost_scr=boost_scr;
   if(!boost_scr&&want[0x0B]<R_MED)want[0x0B]=R_MED;
-  if((tp_want&TW_COOL)&&!want[0x05])want[0x05]=R_SLOW; if((tp_want&TW_OUT)&&!want[0x46])want[0x46]=R_SLOW;
+  if((tp_want&TW_COOL)&&!want[0x05])want[0x05]=R_SLOW; if(tp_want&TW_OUT){ if(!want[0x46])want[0x46]=R_SLOW; if(!xw[X_OUT_T])xw[X_OUT_T]=R_SLOW; }
   if((tp_want&TW_BARO)&&!want[0x33])want[0x33]=R_SLOW; if((tp_want&TW_AC)&&!xw[X_AC])xw[X_AC]=R_SLOW;
   if(tp_want&TW_TIRE)for(int i=X_TIRE_FL;i<=X_TIRE_RR;i++)if(!xw[i])xw[i]=R_SLOW; }
 static void fuel_update(const Car*c){ int s=fuel_src();
@@ -761,7 +768,7 @@ static void car_draw(const Car*c){ char b[64],u[24];
   if(xfresh(c,X_ODO)&&c->x[X_ODO].n>=3){ const uint8_t*o=c->x[X_ODO].b; snprintf(b,sizeof b,"%.0f",mi(o[0]<<16|o[1]<<8|o[2])); car_val(CV_MILEAGE,b,"","",235); } else car_val(CV_MILEAGE,"--","","",110);
   if(xfresh(c,X_RDIFF_T)&&c->x[X_RDIFF_T].n>=2){ const uint8_t*r=c->x[X_RDIFF_T].b; double dc=XREQ[X_RDIFF_T].did==0x070D?(int16_t)(r[0]<<8|r[1])/16.0:(r[0]*256+r[1])-32768.0;
     snprintf(b,sizeof b,"%.0f",degf(dc)); car_val(CV_RDIFF,b,"~F","",235); } else car_val(CV_RDIFF,"--","","",110);
-  if(fresh(c,0x46)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x46].b[0]-40)); car_val(CV_OUTSIDE,b,"~F","",235); } else car_val(CV_OUTSIDE,"--","","",110);
+  { double o=outside_c(c,5); if(!isnan(o)){ snprintf(b,sizeof b,"%.0f",degf(o)); car_val(CV_OUTSIDE,b,"~F","",235); } else car_val(CV_OUTSIDE,"--","","",110); }
   { int l=fresh(c,0x01)?c->pid[0x01].b[0]:-1; char cs[48];                                     // check engine light and codes
     if(dtc_busy)strcpy(cs,"READING CODES...");
     else if(c->dtc_state==DTC_FAILED)strcpy(cs,"COULD NOT READ THE CODES");
@@ -774,7 +781,7 @@ static void car_draw(const Car*c){ char b[64],u[24];
       text(&FONT_MED,122,436,l<0?"CHECK ENGINE --":l&0x80?"CHECK ENGINE ON":"CHECK ENGINE OFF",l<0?110:235);
       text_r(&FONT_SML,1204,428,cs,c->dtc_n?235:150); } }
   header(c); }
-static int car_wants(uint8_t*want,uint8_t*xw){ static const uint8_t P[]={0x01,0x05,0x0C,0x2F,0x42,0x46}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
+static int car_wants(uint8_t*want,uint8_t*xw){ static const uint8_t P[]={0x01,0x05,0x0C,0x2F,0x42,0x46}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW; xw[X_OUT_T]=R_SLOW;
   for(int i=0;i<X_STEER;i++)xw[i]=R_SLOW; return 0; }                                   // not DOOM's
 
 // ---------------------------------------------------------------- the steering wheel and the brake (DOOM)
@@ -1076,7 +1083,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   double map=pok(c,0x87,3)&&(c->pid[0x87].b[0]&1)?(c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0:pok(c,0x0B,1)?c->pid[0x0B].b[0]:NAN;
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):NAN;
-  double t_in=pok(c,0x0F,1)?degf(c->pid[0x0F].b[0]-40):NAN, t_amb=pok(c,0x46,1)?degf(c->pid[0x46].b[0]-40):NAN;
+  double t_in=pok(c,0x0F,1)?degf(c->pid[0x0F].b[0]-40):NAN, t_amb=degf(outside_c(c,5));
   double t_comp=xok(c,X_BOOST_AIR_T,1)?degf(c->x[X_BOOST_AIR_T].b[0]-40.0):NAN;
   double tip=xok(c,X_TIP,1)?c->x[X_TIP].b[0]:NAN;                                       // kPa absolute
   double t_ic=pok(c,0x68,3)&&(c->pid[0x68].b[0]&2)?degf(c->pid[0x68].b[2]-40):xok(c,X_CAC_T,2)?degf(xs16(c,X_CAC_T)/64.0-40):NAN;
@@ -1168,7 +1175,7 @@ static int power_wants(uint8_t*want,uint8_t*xw){
     xw[X_WH_FR]=xw[X_WH_FL]=xw[X_WH_RR]=xw[X_WH_RL]=xw[X_COUPLING]=xw[X_GEAR]=xw[X_TURBINE]=xw[X_TCC_SLIP]=R_MED;
     xw[X_TCC]=R_MED; xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
   else { want[offered(0x87)?0x87:0x0B]=R_MED; want[0x0C]=R_MED;
-    static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
+    static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW; xw[X_OUT_T]=R_SLOW;
     xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_FAN]=R_SLOW; xw[X_TIP]=R_MED; }
   return 0; }
 // The stop-light question, in the background: for the first 3 minutes of each standstill (after the car has moved

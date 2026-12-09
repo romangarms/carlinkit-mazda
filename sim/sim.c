@@ -41,7 +41,7 @@ static void w16(uint8_t*b,int v){ b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; }
 static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   int g=mph<12?1:mph<22?2:mph<35?3:mph<45?4:mph<55?5:6, lock=g>=3&&mph>25, hard=rpm>0&&mph<20&&load>50;
   double slip=rpm<=0?0:mph<1?rpm:lock?4:80+load*3, nm=load*0.9/100*420, boost=car.boost_psi, kmh=mph*1.609;
-  double cpl=rpm<=0?0:hard?60:load>60?15:0,                          // on demand: nothing while cruising
+  double cpl=rpm<=0?0:hard?95:load>60?15:0,                          // on demand: nothing while cruising
          comp=(out_f-32)*5/9+10+fmax(0,boost)*4;
   d->n=2;
   switch(i){
@@ -59,6 +59,7 @@ static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
   case X_TIP: d->b[0]=(uint8_t)clampi(fmax(kpa+3,100),0,255); d->n=1; break;             // 0496; near the barometer in vacuum
   case X_MCT: d->b[0]=(uint8_t)clampi(iat+5,0,255); d->n=1; break;
+  case X_OUT_T: d->b[0]=(uint8_t)clampi((out_f-32)*5/9+40,0,255); d->n=1; break;
   case X_FAN: w16(d->b,(int)((cool>100?60:0)*13107/40)); break;
   default: d->n=0; } }
 // plausible answers for every offered value, from the sliders plus slow wobbles
