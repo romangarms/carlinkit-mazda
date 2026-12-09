@@ -69,10 +69,12 @@
       <h2>Car data</h2>
       <div style="margin-bottom:8px">
         <label class="chk"><input type="checkbox" id="have" checked> Engine data arriving</label>
+        <label class="chk" title="A scripted 6-minute drive (parking lot, town, highway, back road, park, engine off) through a model of the 2.5T and its 6-speed. It moves the sliders below; untick to take them back."><input type="checkbox" id="drive"> Drive loop</label>
         <label class="chk"><input type="checkbox" id="sweep"> Sweep boost</label>
         <label class="chk"><input type="checkbox" id="fast"> 30 frames/s (car: 10)</label>
         <label class="chk" title="P0301 stored, P0420 pending, transmission P0700 pending. Clearing is refused (code 22) while RPM is above 0; cleared codes come back when this is ticked again."><input type="checkbox" id="codes" checked> Car has trouble codes</label>
       </div>
+      <div class="row" id="drive_row" hidden><span>Driving</span><span id="drive_o" style="grid-column: span 2"></span><button id="drive_skip" title="Jump to the next part of the drive">Next ▸</button></div>
       <div class="row"><span>Boost</span><input type="range" id="boost" min="-12" max="26" step="0.1" value="-9.5"><output id="boost_o"></output><span></span></div>
       <div class="row"><span>Speed</span><input type="range" id="mph" min="0" max="130" value="0"><output id="mph_o"></output><span></span></div>
       <div class="row"><span>RPM</span><input type="range" id="rpm" min="0" max="7000" step="50" value="750"><output id="rpm_o"></output><span></span></div>
@@ -164,15 +166,145 @@
   // A crash inside the screen code (say, drawing outside the picture) stops the module until the next build.
   function trap(e) { errors.run = "The screen code crashed: " + e + (served ? "\nFix it and save; the next build starts again." : "\nFix it, run sim/build.sh, then reload."); showErr(); x = null; }
 
+  // ---- the drive loop: a scripted drive through a small model of this car (2.5 turbo, 6-speed automatic, 18" tires).
+  // Each step brings the speed to `to` mph (a: how hard it speeds up, d: how hard it slows), then holds it `hold`
+  // seconds. turn: wheel degrees (+ left) through the speed change; hturn: through the hold; lanes: lane changes
+  // while holding; off: engine off; park: stopped in P, foot off the brake. Like Havne's mock drive cycle
+  // (github.com/erickramer42/havne, core/src/mock_drive_cycle.h; a drag car, so only its ideas are used) the
+  // values follow each other: rpm from speed and gear, manifold pressure from pedal and rpm with turbo lag,
+  // temperatures from the heat that went in, a fast idle that hunts on a cold start, and nothing holding dead still.
+  var ROUTE = [
+    { say: "Engine started", to: 0, hold: 25, park: 1 },
+    { say: "Backing out of the parking spot", to: 5, a: "gentle", turn: -420, hold: 3 },
+    { say: "Stop at the lot exit", to: 0, d: "normal", hold: 3 },
+    { say: "Left onto the street", to: 30, a: "normal", turn: 400, hold: 16 },
+    { say: "Red light", to: 0, d: "normal", hold: 9 },
+    { say: "Green, brisk pull", to: 42, a: "brisk", hold: 12 },
+    { say: "Slowing for a right turn", to: 12, d: "normal", hold: 0 },
+    { say: "Right turn", to: 33, a: "normal", turn: -380, hold: 15 },
+    { say: "Stop sign", to: 0, d: "firm", hold: 3 },
+    { say: "On-ramp, floored", to: 70, a: "full", turn: 60, hold: 0 },
+    { say: "Highway cruise", to: 75, a: "gentle", hold: 45, lanes: 1 },
+    { say: "Passing, kick-down", to: 90, a: "full", hold: 4 },
+    { say: "Back to cruise", to: 75, d: "coast", hold: 25, lanes: 1 },
+    { say: "Exit ramp", to: 35, d: "normal", turn: -70, hold: 0 },
+    { say: "Light at the end of the ramp", to: 0, d: "normal", hold: 8 },
+    { say: "Back road, floored", to: 52, a: "full", hold: 3 },
+    { say: "Braking into a bend", to: 28, d: "firm", hold: 0 },
+    { say: "Bend", to: 28, hold: 4, hturn: 160 },
+    { say: "Out of the bend, floored", to: 58, a: "full", hold: 2 },
+    { say: "Braking for a hairpin", to: 18, d: "firm", hold: 0 },
+    { say: "Hairpin", to: 18, hold: 5, hturn: -320 },
+    { say: "Pulling out of it", to: 50, a: "brisk", hold: 12 },
+    { say: "Into town", to: 25, d: "normal", hold: 15 },
+    { say: "Into a parking lot", to: 7, d: "normal", turn: 340, hold: 4 },
+    { say: "Parking", to: 2, d: "normal", hold: 4, hturn: -460 },
+    { say: "Parked, idling", to: 0, d: "normal", hold: 12, park: 1 },
+    { say: "Engine off", to: 0, hold: 10, off: 1, park: 1 }];
+  var ACC = { gentle: 2.5, normal: 4.5, brisk: 7, full: 99 }, DEC = { coast: 1, normal: 4, firm: 8 };   // mph per second
+  var GEAR = [3.552, 2.022, 1.452, 1.0, 0.708, 0.599], FINAL = 3.6, REV_PER_MILE = 1609 / 2.04;
+  var D = null;
+  function rpmIn(g, v) { return v / 60 * REV_PER_MILE * GEAR[g] * FINAL; }   // 75 mph in 6th: 2130 rpm
+  function aFull(v) { return Math.max(3, 13 - v * 0.11); }                   // floored: 0-60 in about 6 s
+  function driveEnter(i) {
+    D.si = i % ROUTE.length; D.ph = "change"; D.v0 = D.v; D.ht = 0;
+    var s = ROUTE[D.si]; if (s.off) D.run = false; else if (!D.run) { D.run = true; D.runT = 0; }
+  }
+  function driveStart() {
+    var out = +$("out").value;                              // a cold start: everything at the outside temperature
+    D = { v: 0, g: 0, rpm: 0, map: 101.3, ped: 0, a: 0, wheel: 0, t: 0, run: false, runT: 0, cool: out, oil: out, trans: out, iat: out,
+          fuel: +$("fuel").value, tire0: +$("tire").value, tw: 0 };
+    driveEnter(0);
+  }
+  function driveStep(dt) {
+    var s = ROUTE[D.si], out = +$("out").value, a = 0, f = 0, g0 = D.g;      // a: mph/s; f: what the foot wants, -1 off .. 1 floored
+    D.t += dt; if (D.run) D.runT += dt;
+    if (D.ph === "change") {
+      var err = s.to - D.v;
+      if (Math.abs(err) < 0.15) { D.v = s.to; D.ph = "hold"; }
+      else if (err > 0) { var full = aFull(D.v); a = Math.min(ACC[s.a || "normal"], full, 0.8 * err + 0.5); f = a / full; }
+      else { a = -Math.min(DEC[s.d || "normal"], 0.9 * -err + 0.6); f = -1; }
+    }
+    if (D.ph === "hold") {
+      D.ht += dt;
+      if (s.to > 0) { a = (s.to + 0.8 * Math.sin(D.t * 0.21) + 0.4 * Math.sin(D.t * 0.53) - D.v) * 0.5; f = a > 0 ? a / aFull(D.v) : a < -0.4 ? -1 : 0; }   // a foot never holds a speed exactly
+      if (D.ht >= s.hold) driveEnter(D.si + 1);
+    }
+    D.v = Math.max(0, D.v + a * dt); D.a = a;
+    D.ped += Math.max(-4 * dt, Math.min(3 * dt, f - D.ped));               // the foot moves at a human rate
+    var p = Math.max(0, D.ped);
+    // gears: up past a shift point that rises with the pedal, down under 1150 rpm, kick-down when floored
+    var up = 2000 + Math.pow(p, 1.6) * 4300;
+    while (D.g < 5 && rpmIn(D.g, D.v) > up && rpmIn(D.g + 1, D.v) > 1100) D.g++;
+    while (D.g > 0 && rpmIn(D.g, D.v) < 1150) D.g--;
+    if (p > 0.7) while (D.g > 0 && rpmIn(D.g - 1, D.v) < 5000) D.g--;
+    // engine speed: cranking, the catch, then idle (fast and hunting for 20 s when cold) or what the gear and converter give
+    var warm = Math.max(0, Math.min(1, (D.cool - 60) / 120)), hunt = 15 * Math.sin(D.t * 1.9) + 8 * Math.sin(D.t * 5.3);
+    var idle = (D.runT < 20 && D.cool < 120 ? 1400 + 50 * Math.sin(D.t * 2.3) : 750 + 150 * (1 - warm)) + hunt, rt;
+    if (!D.run) rt = 0;
+    else if (D.runT < 0.6) rt = 220;
+    else {
+      var lock = D.g >= 2 && D.v > 25;
+      rt = Math.max(idle, rpmIn(D.g, D.v) + (lock ? 0 : 60 + 300 * p), p > 0 && D.v < 20 ? idle + p * 1800 * (1 - D.v / 20) : 0);
+      if (D.runT < 2) rt += 400 * (1 - (D.runT - 0.6) / 1.4);
+    }
+    D.rpm += (rt - D.rpm) * Math.min(1, dt / (D.runT < 0.6 ? 0.08 : 0.2));
+    // manifold pressure: idle vacuum, cruise, boost up to 20 psi past 2400 rpm with turbo lag, fuel cut on a lift
+    var cruise = 32 + 0.55 * D.v, top = D.rpm < 1400 ? 105 : Math.min(240, 105 + (D.rpm - 1400) * 0.135) - Math.max(0, D.rpm - 5000) * 0.017, mt;
+    if (!D.run || D.runT < 0.6) mt = 101.3;
+    else if (D.v < 0.5 && D.ped <= 0.05) mt = 31 + 1.5 * Math.sin(D.t * 1.7);
+    else if (D.ped >= 0) mt = cruise + D.ped * (top - cruise);
+    else mt = D.rpm > 1300 ? 23 : 31;
+    D.map += (mt - D.map) * Math.min(1, dt / (mt > D.map ? (mt > 101 ? 0.7 : 0.3) : 0.2));
+    if (D.g > g0 && p > 0.3) D.map -= 25;                                     // the boost dips through each upshift
+    var boost = (D.map - 101.3) * 0.145038, load = D.run ? Math.max(0, Math.min(1, (D.map - 25) / 200)) : 0;
+    // heat: coolant to the thermostat, oil and transmission behind it, charge air with boost (heat soak when slow)
+    if (D.run) {
+      if (D.cool < 194) D.cool += (0.3 + 1.6 * load) * dt; else D.cool += (194 + 10 * load - D.cool) * dt / 20;
+      D.oil += (D.cool + 12 + 35 * load - D.oil) * dt / 200;
+      D.trans += (D.cool - 8 + 25 * load - D.trans) * dt / 250;
+      var it = out + 15 + Math.max(0, boost) * 2.4 + (D.v < 3 ? 12 : 0) - Math.min(10, D.v * 0.12);
+      D.iat += (it - D.iat) * dt / (it > D.iat ? 6 : 25);
+    } else {
+      D.cool += (out - D.cool) * dt / 1500; D.oil += (out - D.oil) * dt / 1500; D.trans += (out - D.trans) * dt / 1500;
+      D.iat += (out + 35 - D.iat) * dt / 90;                                  // heat soak with the engine off
+    }
+    var gph = D.run ? 0.25 + 0.024 * D.v + 5 * load * load : 0;               // 75 mph cruise: about 32 mpg
+    D.fuel = Math.max(0, D.fuel - gph * dt / 3600 / 13.2 * 100);
+    D.tw += (Math.min(2.5, D.v / 30) - D.tw) * dt / 300;                      // tires warm up a couple of psi
+    // the wheel: turns shaped over the speed change or the hold, lane changes, a hand that is never quite still
+    var w = 0;
+    if (D.ph === "change" && s.turn) w = s.turn * Math.sin(Math.PI * Math.min(1, Math.abs(D.v - D.v0) / (Math.abs(s.to - D.v0) || 1)));
+    if (D.ph === "hold" && s.hturn) w = s.hturn * Math.sin(Math.PI * Math.min(1, D.ht / s.hold));
+    if (D.ph === "hold" && s.lanes) { var k = D.ht % 14; if (k < 3) w += 9 * Math.sin(2 * Math.PI * k / 3) * (Math.floor(D.ht / 14) % 2 ? -1 : 1); }
+    if (D.v > 1) w += 2.5 * Math.sin(D.t * 0.7) + 1.2 * Math.sin(D.t * 1.9);
+    D.wheel += (w - D.wheel) * Math.min(1, dt / 0.3);
+    var brake = (D.a < -1.2 && D.v > 0) || (D.v === 0 && D.run && !s.park);
+    // the sliders show it; speed, rpm, boost and wheel go to the car unrounded
+    $("mph").value = D.v; $("rpm").value = D.rpm; $("boost").value = boost; $("wheel").value = D.wheel;
+    $("fuel").value = D.fuel; $("tire").value = D.tire0 + D.tw; $("brake").checked = brake; $("ac").checked = D.run && out >= 70 && D.t % 40 < 28;
+    $("t0").value = D.cool; $("t1").value = D.oil; $("t2").value = D.trans; $("t3").value = D.iat;
+    $("drive_o").textContent = s.say + (D.si === 0 && D.runT < 20 && D.cool < 120 ? ", cold: fast idle" : "") + " · " + (!D.run ? "engine off" : D.v < 0.5 ? (s.park ? "P" : "D, stopped") : "D" + (D.g + 1)) + (D.ped > 0.9 ? " · floored" : "");
+    return { mph: D.v, rpm: D.rpm, boost: boost, wheel: D.wheel };
+  }
+  $("drive").addEventListener("change", function () {
+    var on = $("drive").checked; $("drive_row").hidden = !on;
+    if (on) { $("sweep").checked = false; $("have").checked = true; driveStart(); }
+  });
+  $("drive_skip").addEventListener("click", function () { if (D) driveEnter(D.si + 1); });
+
   // ---- frames
   var t0 = performance.now(), last = 0, shown = 0, shownAt = t0, savedAt = t0;
   function frame(nowMs) {
     requestAnimationFrame(frame);
     var period = $("fast").checked ? 1000 / 30 : 100;
     if (nowMs - last < period - 2) return;
+    var dt = last ? Math.min(0.5, (nowMs - last) / 1000) : 0;     // a hidden tab pauses the drive instead of jumping it
     last = nowMs;
     var t = (nowMs - t0) / 1000, boost = +$("boost").value;
-    if ($("sweep").checked) { boost = Math.max(-11, Math.min(24, 6 + 14 * Math.sin(t * 0.9) + 4 * Math.sin(t * 2.7))); $("boost").value = boost; }
+    var drv = $("drive").checked && D ? driveStep(dt) : null;
+    if (drv) boost = drv.boost;
+    else if ($("sweep").checked) { boost = Math.max(-11, Math.min(24, 6 + 14 * Math.sin(t * 0.9) + 4 * Math.sin(t * 2.7))); $("boost").value = boost; }
     $("boost_o").textContent = boost.toFixed(1) + " psi";
     $("mph_o").textContent = $("mph").value + " mph"; $("rpm_o").textContent = $("rpm").value + " rpm";
     $("fuel_o").textContent = $("fuel").value + " %"; $("tire_o").textContent = $("tire").value + " psi"; $("out_o").textContent = $("out").value + " °F";
@@ -182,9 +314,9 @@
     try {
       x.sim_set(0, $("have").checked ? 1 : 0); x.sim_set(1, boost);
       for (i = 0; i < 4; i++) x.sim_set(2 + i, $("n" + i).checked ? -9999 : +$("t" + i).value);
-      x.sim_set(9, +$("mph").value); x.sim_set(10, +$("rpm").value); x.sim_set(11, $("codes").checked ? 1 : 0);
+      x.sim_set(9, drv ? drv.mph : +$("mph").value); x.sim_set(10, drv ? drv.rpm : +$("rpm").value); x.sim_set(11, $("codes").checked ? 1 : 0);
       x.sim_set(12, +$("fuel").value); x.sim_set(13, +$("tire").value);
-      x.sim_set(14, +$("wheel").value); x.sim_set(16, $("brake").checked ? 1 : 0); x.sim_set(17, $("ac").checked ? 1 : 0); x.sim_set(18, +$("out").value);
+      x.sim_set(14, drv ? drv.wheel : +$("wheel").value); x.sim_set(16, $("brake").checked ? 1 : 0); x.sim_set(17, $("ac").checked ? 1 : 0); x.sim_set(18, +$("out").value);
       var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
       setStatus($("status").value);
       var p = x.sim_frame(t);

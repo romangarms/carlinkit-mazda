@@ -74,7 +74,19 @@ smallest example of an app that uses input). For actions, the simulator only rep
 answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
 (code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM, boost, fuel level
 and tire sliders (mode 22 values too), and shows under the status line what the screen is asking the car for.
-FUEL counts real time: at 60 mph a mile takes a minute. The A/C box and the Outside slider are for FUEL's tips
+FUEL counts real time: at 60 mph a mile takes a minute.
+
+**Drive loop** plays a scripted 6.5-minute drive and moves the sliders for you: a cold start, a parking lot, town
+with lights and turns, a floored on-ramp, highway cruise at 75 with a kick-down pass, a back road with bends and a
+hairpin, parking, and 10 s with the engine off. Then it starts again, warm. **Next ▸** skips to the next part.
+Behind it is a small model of the 2.5T and its 6-speed (it lives in `sim/index.html`, no rebuild needed): rpm
+follows speed and gear (75 mph in 6th is 2130 rpm), shift points rise with the pedal, boost builds to about
+19 psi past 2400 rpm with turbo lag, a lift cuts fuel (-11 psi), the cold idle hunts near 1400 rpm for 20 s,
+coolant reaches the thermostat after about 3 minutes with oil and transmission behind it, and IAT2 climbs to
+about 110 F after the pulls. It borrows ideas, not data, from Havne's mock drive cycle
+(`core/src/mock_drive_cycle.h` in github.com/erickramer42/havne). That one is a 4.5 L manual drag car and is
+synthetic too. Neither has a real logged drive. The sim still picks POWER's gear from speed alone, so it can
+disagree with the loop's gear by one. The A/C box and the Outside slider are for FUEL's tips
 (A/C on below 65 F shows one; Coolant under 158 F and Tires under 33 psi do too).
 
 ## What differs from the car
