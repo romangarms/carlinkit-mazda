@@ -68,7 +68,9 @@ Kept because the dead ends save time.
     address on this car. Wheel speeds moved to the ABS module 760 `22 2B06`-`2B09` (OBDb's CX-30, which WHEEL FINDER
     had already seen answer); the coupling now tries 761, 7E1 and 7E0 in turn. The converter read as slipping up to
     200 rpm while accelerating locked: turbine speed was read once a second against rpm five times a second. Both are
-    now read five times a second, lined up in time, with a 75 rpm threshold for LOCKED.
+    now read five times a second, lined up in time, with a 75 rpm threshold for LOCKED. The coupling and rear diff
+    requests became searches over several modules (OBDb's general Mazda list has the AWD clutch at the engine
+    computer, 7E0 `22 1E63`); what answers is kept on the stick.
 
 ## Open questions
 

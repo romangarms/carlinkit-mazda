@@ -107,7 +107,7 @@ car. The first answer to each is logged
 | Oil pressure | `22 0415` at 7E0 = (A*256+B)/100 bar, shown in psi under the oil temperature | not tried; answers on the CX-5 |
 | Battery | volts `22 402A` at 726 = (A*256+B)/1000, else `01 42`; charge `22 4028` at 726 = A %; current `22 402B` at 726 = (A<<16\|B<<8\|C)/1000 - 2000 A | not tried; 4027-402B answer at the body module on the CX-5 (4028 was asked at 7E0 before). Which sign is charging: see the first log |
 | Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
-| Rear diff | `22 1943` at the AWD module 761 = (A*256+B) - 32768 C | answers on the CX-5, but 761 is silent on this car (logs/car52), so expect `--`. Move it to whichever module answers the rear coupling |
+| Rear diff | searched for: 761 `22 1943` = (A*256+B) - 32768 C (CX-5 sweep; 761 is silent on this car), then 7E0 `22 070D` = signed (A*256+B)/16 C (OBDb CX-30, CX-5, Mazda 6: transfer case fluid) | See *Searched-for values* below |
 | Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
 
 **TESTS > PROBE** looks for oil level and oil life among the identifiers the CX-5 answered that nobody has named:
@@ -132,6 +132,13 @@ identifier a CX-5 2.5T (same generation) answered, which a Havne developer share
 None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
 answer to each, or that it was refused.
 
+**Searched-for values.** The rear coupling and the rear diff temperature sit at different modules on different Mazdas,
+so each has a list of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3
+times (about 30 s) is given up and the next is asked. Until one answers they are asked about once a second in the
+background, whatever screen shows. The one that answers is written to `trips.txt` on the stick as a `found` line
+(`found coupling 7e0 1e63`), so the next start asks it first. If it stops answering, the search goes on from there.
+The gauge log's `first answer, rear coupling` line also names it.
+
 **DRIVETRAIN.** The car from above, nose to the left, so its left side is at the bottom (FL bottom left). The AWD
 Mazda 3 has no transfer case: a take-off on the front diff turns the prop shaft all the time, and an electronic coupling
 ahead of the rear diff decides how much torque goes back. Shafts move as on an energy monitor: engine to
@@ -144,7 +151,7 @@ Green driving, blue and backwards when engine braking. Icons: engine, a gear for
 | Box | Value | Request |
 |---|---|---|
 | Wheels | FR, FL, RR, RL, A km/h each | ABS module 760 `22 2B06`-`2B09` (OBDb CX-30 and CX-5; all four answer 00 parked on this car). 7B0 `21 03` (older Mazdas) is silent here (logs/car52) |
-| Rear coupling | solenoid duty, A x20/51 % | `22 1E7A`, asked at 761, then 7E1, then 7E0: each module that stays silent 6 times or refuses 3 times hands on to the next, and the box says SILENT after the last. 761 answers on the CX-5 but is silent on this car (logs/car52, 2026-12-09); the gauge log's `first answer, rear coupling` line names the module that has it |
+| Rear coupling | solenoid duty, A x20/51 % | searched for: 761 `22 1E7A` (CX-5; silent on this car, logs/car52), 7E0 `22 1E63` (OBDb's general Mazda list: AWD clutch commanded signal), 7E1 `22 1E7A`, 7E0 `22 1E7A`. See *Searched-for values* below. The box says SILENT once all four are given up |
 | Engine | torque (`01 62` x `01 63`, else 7E1 `22 1EE4`), hp from torque x rpm | mode 01 |
 | Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0 |
 | Converter | slip = rpm minus turbine speed 7E1 `22 1E13` = (A*256+B)/4 rpm, both about 5 a second, rpm interpolated to the moment of the turbine reading; LOCKED under 75 rpm (`LOCK_SLIP`). The bottom line shows the slip while locked and the transmission's own slip 7E1 `22 11B8` = (A*256+B)/1.6385 rpm as TCM, to compare. Lock-up 7E1 `22 1E24` is only used without turbine speed (meaning unknown; 00 at every stop so far) | `22 1E14` (slip) does not answer on the CX-5; `11B8` answers at the CX-5's 7E1 (OBDb says 7E0) |

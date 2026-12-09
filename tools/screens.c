@@ -363,7 +363,7 @@ XReq XREQ[X_COUNT]={
   [X_BATT_V]   ={0x726,0x402A,"battery voltage"},    // (A*256+B)/1000 V
   [X_BATT_I]   ={0x726,0x402B,"battery current"},    // (A<<16|B<<8|C)/1000 - 2000 A; which sign is charging is not known yet
   [X_ODO]      ={0x7E0,0xDD01,"odometer"},           // A B C = km
-  [X_RDIFF_T]  ={0x761,0x1943,"rear diff oil temp"}, // AWD module. (A*256+B) - 32768 C (CX-5 sweep)
+  [X_RDIFF_T]  ={0x761,0x1943,"rear diff oil temp"}, // AWD module. (A*256+B) - 32768 C (CX-5 sweep); searched for (WALKS)
   [X_TIRE_FL]  ={0x726,0xD922,"tire pressure FL"},   // body module. A/5 psi; 254 and 255: no reading. The CX-5's body module does not
                                                      // answer D922-D929 (sweep), so these may stay at --
   [X_TIRE_FR]  ={0x726,0xD923,"tire pressure FR"},
@@ -395,8 +395,8 @@ XReq XREQ[X_COUNT]={
   [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // A, meaning not known; 00 at every stop so far (logs/car52)
   [X_TCC_SLIP] ={0x7E1,0x11B8,"converter slip"},     // (A*256+B)/1.6385 rpm (OBDb CX-5 and CX-30 give 7E0; the CX-5 sweep has it at 7E1)
   [X_TQ_ACT]   ={0x7E1,0x1EE4,"torque, actual"},     // signed 16 bit / 50 Nm
-  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // A*20/51 = % solenoid duty. The module is tried in CPL_TX order (dt_coupling_walk):
-                                                     // 761 answers on the CX-5 but is silent on this car (logs/car52, 2026-12-09)
+  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // A*20/51 = % solenoid duty. Where is searched for (WALKS): 761 answers on the
+                                                     // CX-5 but is silent on this car (logs/car52, 2026-12-09)
   // ABS module, A km/h each (OBDb CX-30 and CX-5; on this car all four answer 00 parked, logs/car46).
   // Not it: 7B0 21 03 (older Mazdas; silent on this car, logs/car52)
   [X_WH_FR]    ={0x760,0x2B06,"wheel speed FR"},
@@ -422,6 +422,20 @@ static int xfresh(const Car*c,int i){ const Pid*d=&c->x[i]; return d->n&&c->t-d-
 #define ST_FULL 180
 #define ST_MAXT 1280
 static int f_dirty;                                    // fuel totals changed since the last screen_save
+// Values whose module differs between Mazdas: each request moves down its list whenever the one it is on is given up
+// (Car.xdead: silent 6 times or refused 3 times), and is asked in the background until one answers. The one that
+// answered is kept with the fuel totals ("found" lines), so the next start asks it first.
+static const uint16_t W_CPL[][2]={{0x761,0x1E7A},{0x7E0,0x1E63},{0x7E1,0x1E7A},{0x7E0,0x1E7A}};   // CX-5; OBDb's "Mazda" (AWD clutch command)
+static const uint16_t W_RDT[][2]={{0x761,0x1943},{0x7E0,0x070D}};                               // CX-5 sweep; OBDb CX-30 (transfer case fluid)
+typedef struct { int x; const char*key; const uint16_t(*c)[2]; int n, i, tried, found, gone; } Walk;
+static Walk WALKS[]={{X_COUPLING,"coupling",W_CPL,4},{X_RDIFF_T,"rear-diff",W_RDT,2}};
+#define NWALKS (int)(sizeof WALKS/sizeof*WALKS)
+static void walk_set(Walk*w,int i){ w->i=i; XREQ[w->x].tx=w->c[i][0]; XREQ[w->x].did=w->c[i][1]; }
+static int walk_now(const Car*c,const Walk*w){ return c->xkey[w->x]==((uint32_t)XREQ[w->x].tx<<16|XREQ[w->x].did); }
+static void walk_update(const Car*c){ for(int k=0;k<NWALKS;k++){ Walk*w=&WALKS[k]; if(!walk_now(c,w))continue;
+  if(c->x[w->x].n&&!w->found){ w->found=1; f_dirty=1; }
+  else if(c->xdead>>w->x&1){ w->found=0; if(w->tried<w->n-1){ w->tried++; walk_set(w,(w->i+1)%w->n); } else w->gone=1; } } }
+static void walk_wants(uint8_t*xw){ for(int k=0;k<NWALKS;k++){ const Walk*w=&WALKS[k]; if(!w->found&&!w->gone&&!xw[w->x])xw[w->x]=R_SLOW; } }
 static void go(int a); static int eat_release;          // the shell, further down
 
 // ---------------------------------------------------------------- fuel bookkeeping (runs shown or not)
@@ -558,11 +572,14 @@ int screen_save(char*buf,int max){ if(!f_dirty)return 0; f_dirty=0; if(lvl_n>=10
   int k=snprintf(buf,max,"# fuel totals (tools/screens.c): miles gallons seconds standing-gallons coasting-miles\n");
   put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]);
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
+  for(int i=0;i<NWALKS;i++)if(WALKS[i].found&&k<max)k+=snprintf(buf+k,max-k,"found %s %03x %04x\n",WALKS[i].key,XREQ[WALKS[i].x].tx,XREQ[WALKS[i].x].did);
   return k<max?k:0; }
 void screen_load(const char*s){
   while(s&&*s){ Trip t; char nm[8]; double l; memset(&t,0,sizeof t);
     if(sscanf(s,"%7s %lf %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal,&t.coast_mi)==6){ if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;                 // an old "steer" line (WHEEL FINDER, removed) is ignored
+    else { char key[16]; unsigned tx,did; if(sscanf(s,"found %15s %x %x",key,&tx,&did)==3)for(int i=0;i<NWALKS;i++){ Walk*w=&WALKS[i];
+      if(!strcmp(key,w->key))for(int j=0;j<w->n;j++)if(w->c[j][0]==tx&&w->c[j][1]==did){ walk_set(w,j); w->found=1; } } }
     s=strchr(s,'\n'); if(s)s++; } }
 
 // ---------------------------------------------------------------- screen 6: fuel
@@ -736,7 +753,8 @@ static void car_draw(const Car*c){ char b[64],u[24];
   { double r=range_mi(); if(r>=0)snprintf(u,sizeof u,"RANGE %.0f MI",r); else *u=0;                       // fuel: level, range
     if(lvl>=0){ snprintf(b,sizeof b,"%.0f",lvl); car_val(CV_FUEL,b,"%",u,235); } else car_val(CV_FUEL,"--","",u,110); }
   if(xfresh(c,X_ODO)&&c->x[X_ODO].n>=3){ const uint8_t*o=c->x[X_ODO].b; snprintf(b,sizeof b,"%.0f",mi(o[0]<<16|o[1]<<8|o[2])); car_val(CV_MILEAGE,b,"","",235); } else car_val(CV_MILEAGE,"--","","",110);
-  if(xfresh(c,X_RDIFF_T)&&c->x[X_RDIFF_T].n>=2){ snprintf(b,sizeof b,"%.0f",degf((c->x[X_RDIFF_T].b[0]*256+c->x[X_RDIFF_T].b[1])-32768.0)); car_val(CV_RDIFF,b,"~F","",235); } else car_val(CV_RDIFF,"--","","",110);
+  if(xfresh(c,X_RDIFF_T)&&c->x[X_RDIFF_T].n>=2){ const uint8_t*r=c->x[X_RDIFF_T].b; double dc=XREQ[X_RDIFF_T].did==0x070D?(int16_t)(r[0]<<8|r[1])/16.0:(r[0]*256+r[1])-32768.0;
+    snprintf(b,sizeof b,"%.0f",degf(dc)); car_val(CV_RDIFF,b,"~F","",235); } else car_val(CV_RDIFF,"--","","",110);
   if(fresh(c,0x46)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x46].b[0]-40)); car_val(CV_OUTSIDE,b,"~F","",235); } else car_val(CV_OUTSIDE,"--","","",110);
   { int l=fresh(c,0x01)?c->pid[0x01].b[0]:-1; char cs[48];                                     // check engine light and codes
     if(dtc_busy)strcpy(cs,"READING CODES...");
@@ -922,13 +940,6 @@ static double rpm_at(double t){ if(!rpm_hn)return NAN; int n=rpm_hn<8?rpm_hn:8;
   for(int k=1;k<n;k++){ const double*a=rpm_h[(rpm_hn-1-k)%8],*b=rpm_h[(rpm_hn-k)%8];
     if(a[0]<=t&&t<=b[0])return b[0]>a[0]?a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0]):b[1]; }
   const double*l=rpm_h[(rpm_hn-1)%8]; return fabs(t-l[0])<0.3?l[1]:NAN; }
-// The coupling's module: where the CX-5 has it first, then the transmission and engine computers. A module that stays
-// silent or refuses (Car.xdead) moves the request to the next; the gauge log says which one answered.
-static const uint16_t CPL_TX[]={0x761,0x7E1,0x7E0}; static int cpl_i;
-static int cpl_gone(const Car*c){ return cpl_i==(int)(sizeof CPL_TX/sizeof*CPL_TX)-1&&(c->xdead>>X_COUPLING&1); }
-static void dt_coupling_walk(const Car*c){ const XReq*r=&XREQ[X_COUPLING];
-  if(c->xkey[X_COUPLING]!=((uint32_t)r->tx<<16|r->did)||!(c->xdead>>X_COUPLING&1)||cpl_gone(c))return;
-  XREQ[X_COUPLING].tx=CPL_TX[++cpl_i]; }
 static void dv_read(const Car*c,Dv*d){
   d->rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   d->nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
@@ -1015,7 +1026,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   // the coupling
   if(!isnan(d.cpl))snprintf(b,sizeof b,"%.0f",d.cpl); else strcpy(b,"--");
   Col kc=rear?fc:!isnan(d.cpl)?METAL:OFF;
-  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%",cpl_gone(c)?"SILENT":"",!isnan(d.cpl),kc);
+  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%",WALKS[0].gone?"SILENT":"",!isnan(d.cpl),kc);
   header(c); }
 
 // ---- powertrain: a picture of the intake. Cone filter (right) -> turbo -> along the top to the intercooler (front, left)
@@ -1127,7 +1138,7 @@ static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN");
 static int power_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ pw_page^=1; pw_flip=1; return 1; }
   return code==IN_PRESS||code==IN_RELEASE; }
-static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } dt_coupling_walk(c); if(pw_page)pt_draw(c); else dt_draw(c); }
+static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if(pw_page)pt_draw(c); else dt_draw(c); }
 static int power_wants(uint8_t*want,uint8_t*xw){
   if(!pw_page){ want[0x0C]=want[0x62]=R_MED; want[0x63]=want[0x0D]=want[0xA4]=R_SLOW;
     xw[X_WH_FR]=xw[X_WH_FL]=xw[X_WH_RR]=xw[X_WH_RL]=xw[X_COUPLING]=xw[X_GEAR]=xw[X_TURBINE]=xw[X_TCC_SLIP]=R_MED;
@@ -1393,13 +1404,14 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
   fuel_wants(want);                                                                      // the fuel totals, always
   tips_wants(want,xwant,shown&&cur==A_BOOST);                                            // the mpg tips, always
   pw_stop_wants(want,xwant);                                                             // the stop-light log, always
+  walk_wants(xwant);
   if(sup_cn)for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;                  // an unanswered request costs a timeout
   for(int i=0;i<X_COUNT;i++)if(!XREQ[i].did)xwant[i]=R_OFF;
   return r; }
 void screen_update(const Car*c){ T=c->t; controls_update(c);
   sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
-  tips_update(c); fuel_update(c); pw_stop_update(c); }
+  tips_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car); }
