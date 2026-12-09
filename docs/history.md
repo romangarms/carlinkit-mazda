@@ -55,6 +55,9 @@ Kept because the dead ends save time.
     The first steering setting (linear, 1100 a tic at 90 degrees) spun far too fast for a few degrees of wheel; it is
     now a curve with a 6 degree dead zone. TESTS > AIRPLAY (the mirroring experiment) was removed now that MIRROR
     works, and DATA moved into TESTS.
+21. **Settings (2026-12-08)**: the empty `*_off.txt` switch files became `settings.txt` on the stick, plus a SETTINGS
+    app that switches SSH, AirPlay, fuel-while-CarPlay and the navigation fix. SSH and AirPlay follow at once
+    (`desk.sh apply`), the rest at the next start. Not yet tried in the car.
 
 ## Open questions
 

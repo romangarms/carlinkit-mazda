@@ -4,7 +4,7 @@
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test, and DATA, every value the engine
-// computer offers) and CARPLAY. A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
+// computer offers), CARPLAY and, on the second page, SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home or Back on HOME
 // returns to the last app.
@@ -1101,7 +1101,69 @@ static void pw_stop_wants(uint8_t*want,uint8_t*xw){ if(!pw_moved||pw_stop_at<0||
   if(!want[0x0C])want[0x0C]=R_SLOW; if(!want[0x04])want[0x04]=R_SLOW;
   static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC,X_TQ_ACT}; for(unsigned i=0;i<sizeof X/sizeof*X;i++)if(!xw[X[i]])xw[X[i]]=R_SLOW; }
 
+// ---------------------------------------------------------------- SETTINGS
+// The switches in settings.txt on the stick (docs/stick.md), one "name = on" or "name = off" a line. The platform
+// passes the file's text once at start (screen_settings_load). A change here asks it to store the file and apply what
+// it can at once (ACT_SETTINGS); it gets the new text from screen_settings_save. Lines this code does not know are
+// kept as they are, so notes written into the file on a computer survive.
+typedef struct { const char*key,*label,*desc,*note; int def, shown, live; } Setting;
+static const Setting SET[]={
+  //  name             on the screen                description under it                                                   note written above it in the file                         default shown live
+  { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 1, 1 },
+  { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 1, 1 },
+  { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 1, 1 },
+  { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 1, 0 },
+  // not on the screen: switched off from here, nothing but the file could bring the screens back
+  { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
+};
+#define NSET ((int)(sizeof SET/sizeof*SET))
+static int set_val[NSET], set_boot[NSET], set_ok;              // now; as read at start; values set (defaults until loaded)
+static char set_txt[4096];                                     // the file as read, for the lines this code does not know
+static void set_defaults(void){ if(set_ok)return; for(int i=0;i<NSET;i++)set_val[i]=set_boot[i]=SET[i].def; set_ok=1; }
+// the setting a line is about (-1 none) and its value (-1: neither on nor off)
+static int set_line(const char*s,const char*e,int*val){ char k[32],v[8]; int n=0;
+  while(s<e&&(*s==' '||*s=='\t'))s++;
+  while(s<e&&n<31&&*s!='='&&*s>' ')k[n++]=(char)(*s>='A'&&*s<='Z'?*s+32:*s),s++; k[n]=0;
+  while(s<e&&(*s==' '||*s=='\t'))s++; if(s>=e||*s!='=')return -1; s++;
+  while(s<e&&(*s==' '||*s=='\t'))s++; n=0; while(s<e&&n<7&&*s>' ')v[n++]=(char)(*s>='A'&&*s<='Z'?*s+32:*s),s++; v[n]=0;
+  *val=!strcmp(v,"on")||!strcmp(v,"yes")||!strcmp(v,"1")||!strcmp(v,"true")?1:!strcmp(v,"off")||!strcmp(v,"no")||!strcmp(v,"0")||!strcmp(v,"false")?0:-1;
+  for(int i=0;i<NSET;i++)if(!strcmp(k,SET[i].key))return i; return -1; }
+void screen_settings_load(const char*t){ set_ok=0; set_defaults(); snprintf(set_txt,sizeof set_txt,"%s",t?t:"");
+  for(const char*s=set_txt;*s;){ const char*e=strchr(s,'\n'); if(!e)e=s+strlen(s); int v,i=set_line(s,e,&v); if(i>=0&&v>=0)set_val[i]=set_boot[i]=v; s=*e?e+1:e; } }
+int screen_settings_save(char*b,int max){ int n=0, seen[NSET]={0}; set_defaults();
+#define PUT(...) do{ if(n<max)n+=snprintf(b+n,max-n,__VA_ARGS__); }while(0)
+  if(!set_txt[0]){ PUT("# Settings for the Mazda dongle, one a line: name = on, or name = off.\n");
+    PUT("# Read when the dongle starts. The SETTINGS app in the car rewrites the values; other lines are kept.\n");
+    PUT("# If a setting breaks something, change it here on a computer and put the stick back in.\n"); }
+  for(const char*s=set_txt;*s;){ const char*e=strchr(s,'\n'); if(!e)e=s+strlen(s); int v,i=set_line(s,e,&v);
+    if(i>=0){ seen[i]=1; PUT("%s = %s\n",SET[i].key,set_val[i]?"on":"off"); } else { int l=(int)(e-s); if(l&&s[l-1]=='\r')l--; PUT("%.*s\n",l,s); }
+    s=*e?e+1:e; }
+  for(int i=0;i<NSET;i++)if(!seen[i])PUT("\n# %s\n%s = %s\n",SET[i].note,SET[i].key,set_val[i]?"on":"off");
+#undef PUT
+  if(n>=max)return 0; snprintf(set_txt,sizeof set_txt,"%s",b); return n; }
+int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))return set_val[i]; return -1; }
+// the screen: one row a setting, the knob picks, a press switches. A change that only counts from the next start says so.
+static int st_row[NSET], st_n, st_sel, st_drawn[NSET];
+static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_n=0; for(int i=0;i<NSET;i++)if(SET[i].shown)st_row[st_n++]=i;
+  for(int r=0;r<NSET;r++)st_drawn[r]=-1;
+  text(&FONT_SML,60,470,"PRESS TO SWITCH.   KEPT IN settings.txt ON THE STICK, WHICH A COMPUTER CAN EDIT.",150); }
+static int settings_input(int code){
+  if(code==IN_LEFT||code==IN_TILT_UP){ if(st_sel>0)st_sel--; return 1; }
+  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<st_n-1)st_sel++; return 1; }
+  if(code==IN_PRESS){ int i=st_row[st_sel]; set_val[i]^=1; pending_action=ACT_SETTINGS; return 1; }
+  return code==IN_RELEASE||code==IN_TILT_LEFT||code==IN_TILT_RIGHT; }
+static void settings_draw(const Car*c){
+  for(int r=0;r<st_n;r++){ int i=st_row[r], nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]|(r==st_sel)<<1|nx<<2, y=86+r*88;
+    if(k==st_drawn[r])continue; st_drawn[r]=k;
+    rect(54,y-6,W-108,92,BG); if(r==st_sel)rrect(54,y-6,W-108,92,14,VAC); rrect(60,y,W-120,80,10,PANEL);
+    text(&FONT_MED,90,y+40,SET[i].label,r==st_sel?235:190); text(&FONT_SML,90,y+70,SET[i].desc,140);
+    rrect(1060,y+16,130,48,10,set_val[i]?GRN:OFF); text_c(&FONT_MED,1125,y+57,set_val[i]?"ON":"OFF",set_val[i]?16:200);
+    if(nx)text_r(&FONT_SML,1040,y+48,"AT NEXT START",200); }
+  header(c); }
+
 // ---------------------------------------------------------------- icons
+static void icon_settings(int cx,int cy){ for(int k=0;k<8;k++){ double a=k*M_PI/4; disc(cx+(int)(40*cos(a)),cy+(int)(40*sin(a)),11,WHT); }   // a gear
+  disc(cx,cy,38,WHT); disc(cx,cy,16,PANEL); }
 static void icon_boost(int cx,int cy){ static const int h[5]={22,38,54,70,86}; Col c[5]; c[0]=c[1]=c[2]=GRN; c[3]=AMB; c[4]=RED;
   for(int i=0;i<5;i++)rect(cx-52+i*22,cy+43-h[i],16,h[i],c[i]); }
 static void icon_data(int cx,int cy){ static const int vw[4]={30,44,22,38};          // a table: dim names left, values right
@@ -1132,7 +1194,7 @@ static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -1147,6 +1209,7 @@ static const App APPS[]={
   { "carplay",     "CARPLAY",  "BACK TO THE PHONE.  HOLD CALL DECLINE TO RETURN HERE",            ACTION, A_HOME,   ACT_CARPLAY, icon_carplay },
   { "commander",   "KNOB",     "SHOWS WHAT EVERY KNOB AND BUTTON SENDS",                          APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
+  { "settings",    "SETTINGS", "SSH, AIRPLAY AND OTHER SWITCHES, KEPT IN settings.txt ON THE STICK",  APP,    A_HOME,   0, icon_settings, settings_enter, settings_input, settings_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
 static int cur=A_BOOST, entered, ret=A_BOOST;  // ret: the app Home returns to from HOME

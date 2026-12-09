@@ -157,8 +157,8 @@ width; apps that present content themselves (Photos, full-screen video) fill the
 
 `MIRROR_SIZE` in `desk.sh` changes it. Portrait loses its top and bottom thirds whatever is claimed.
 
-**How it is wired.** `desk.sh car` starts `airmirror -S /tmp/mirror.sock` 25 s after boot (unless `mirror_off.txt` is on
-the stick) and `mitm -M /tmp/mirror.sock`. Mirroring is started and stopped on the phone; holding hang-up also leaves
+**How it is wired.** `desk.sh car` starts `airmirror -S /tmp/mirror.sock` 25 s after boot (unless `airplay = off` in
+`settings.txt`; SETTINGS starts and stops it while running) and `mitm -M /tmp/mirror.sock`. Mirroring is started and stopped on the phone; holding hang-up also leaves
 it. The phone side of CarPlay is no longer stopped. Each time the mirrored stream's SPS/PPS change (start, rotation,
 end) `mitm` holds the hub off for about two seconds and tells `fakeiOSDevice` 0x04, then 0x02 + phase 7, then the saved
 mode message + phase 8, then sends the frames queued since the key frame that carried the SPS/PPS. While mirroring,

@@ -38,6 +38,17 @@ else
   else echo "SSH keys: none found. Put your public key in $S/authorized_keys (one per line), or make one with: ssh-keygen -t ed25519"; fi
 fi
 
+# Settings: never overwrite the file, it may hold the user's own choices. The empty switch files used before
+# settings.txt existed are turned into its settings once, then removed.
+if [ -f "$S/settings.txt" ]; then echo "settings: keeping settings.txt"
+else
+  cp stick/settings.txt "$S/settings.txt"; echo "settings: settings.txt (everything on)"
+  for m in gauge:gauge mirror:airplay nav_fix:nav_fix fuel_bg:fuel_background; do
+    f="$S/${m%%:*}_off.txt"; k=${m#*:}
+    [ -f "$f" ] && { sed "s/^$k = on/$k = off/" "$S/settings.txt" > "$S/settings.new" && mv "$S/settings.new" "$S/settings.txt"; rm -f "$f"; echo "  $k = off (was ${m%%:*}_off.txt)"; }
+  done
+fi
+
 if [ $CAR = 1 ]; then cp stick/car_test.txt "$S/car_test.txt"; rm -f "$S/car_running"; echo 0 > "$S/car_attempts"; echo "in-car start: armed (car_test.txt)"
 else rm -f "$S/car_test.txt"; echo "in-car start: not armed"; fi
 sync 2>/dev/null || true
@@ -48,5 +59,5 @@ Done. Eject the stick properly, then:
                CarPlay comes up as usual. Hold call-decline to switch to our screens; to mirror the phone (parked),
                open MIRROR on our home screen and press the knob first: iOS will not mirror during CarPlay.
   At a desk    power the dongle, join its Wi-Fi, then: ssh root@192.168.50.2
-Switches (empty files on the stick): gauge_off.txt  mirror_off.txt  nav_fix_off.txt   Details: docs/stick.md
+Settings (SSH, AirPlay, ...): settings.txt on the stick, or the SETTINGS app in the car.   Details: docs/stick.md
 TXT

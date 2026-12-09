@@ -5,6 +5,7 @@
 //   gauge [-s socket, default /tmp/gauge.sock] [-f frames per second, default 10]
 //         [-demo  made-up values instead of OBD]  [-o file.h264 -n frames  write a stream to a file and exit]
 //         [-t file  where the fuel totals are kept, default /mnt/UPAN/trips.txt]  [-nobg  ask the car nothing while hidden]
+//         [-c file  settings, default /mnt/UPAN/settings.txt]
 //         [-screen name  start on that screen]  [-parked  demo: the car stands still]
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
@@ -17,6 +18,9 @@
 // CarPlay shows, the screens still want what the fuel totals need (speed, fuel rate, fuel level; -nobg turns
 // that off); with nothing wanted the thread asks the car nothing and only keeps the adapter open.
 // The fuel totals (trip, tank) are written to the stick every 30 s while they change (-t).
+// Settings (-c, docs/stick.md) are read at start; when the SETTINGS screen changes one, the file is rewritten and
+// `desk.sh apply` (next to gauge) starts or stops the SSH server and the AirPlay receiver to match.
+// fuel_background = off there does what -nobg does.
 // DOOM: while the DOOM screen wants it, the main thread runs `doom` (tools/doom.c) as a child process and swaps one
 // DoomIn for one DoomOut with it each frame over two pipes (tools/doom.h). Doom's own text goes to our log.
 //
@@ -340,7 +344,7 @@ static int wr(int s,const void*b,size_t n){ const char*p=b; while(n){ ssize_t r=
 
 // ---------------------------------------------------------------- main thread: screens, encoder, injector
 static Car view;                                      // the main thread's copy of pub (static: 8 KB is a lot for the stack of a small machine)
-static int nobg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt"; static double save_at;
+static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt"; static double save_at;
 // The fuel totals on the stick: written to a new file, synced, then renamed over the old one, so pulling the power
 // mid-write leaves the previous copy.
 static void totals_load(void){ char b[2048]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); return; }
@@ -352,6 +356,21 @@ static void totals_save(void){ char b[2048],tmp[300]; static int logged;
   if(!f){ if(!logged++)LOG("cannot write %s (%s); fuel totals are not kept",tmp,strerror(errno)); return; }
   int ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
   if(ok&&!rename(tmp,trips)){ if(!logged++)LOG("fuel totals saved to %s (every 30 s while they change)",trips); } else if(!logged++)LOG("writing %s failed",trips); }
+// settings.txt on the stick: read once at start, rewritten (the same safe way) when the SETTINGS screen changes one
+static const char*settings="/mnt/UPAN/settings.txt", *desk_sh; static int keep_settings;
+static void settings_load(void){ char b[4096]; size_t n=0; FILE*f=fopen(settings,"r");
+  if(f){ n=fread(b,1,sizeof b-1,f); fclose(f); LOG("settings read from %s",settings); } else LOG("no settings at %s; everything on",settings);
+  b[n]=0; screen_settings_load(b); nobg=nobg_arg||!screen_setting("fuel_background"); if(nobg&&!nobg_arg)LOG("fuel_background = off: nothing read while hidden"); }
+static void settings_save(void){ char b[4096],tmp[300]; int n=screen_settings_save(b,sizeof b);
+  nobg=nobg_arg||!screen_setting("fuel_background");
+  if(!keep_settings)return; if(n<=0){ LOG("settings do not fit; not saved"); return; }
+  snprintf(tmp,sizeof tmp,"%s.new",settings); FILE*f=fopen(tmp,"w");
+  if(!f){ LOG("cannot write %s (%s); settings not saved",tmp,strerror(errno)); return; }
+  int ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
+  if(!ok||rename(tmp,settings)){ LOG("writing %s failed",settings); return; }
+  LOG("settings saved to %s: ssh %d airplay %d fuel_background %d nav_fix %d",settings,screen_setting("ssh"),screen_setting("airplay"),screen_setting("fuel_background"),screen_setting("nav_fix"));
+  // desk.sh apply runs detached (forked twice), so it never becomes a zombie and waitpid for doom stays exact
+  pid_t p=fork(); if(p==0){ if(fork()==0){ execl("/bin/sh","sh",desk_sh,"apply",(char*)0); _exit(127); } _exit(0); } if(p>0)waitpid(p,0,0); }
 // The stop-light question (docs/gauge.md, POWER): does the automatic let go of the drive at a standstill in D, and
 // how would that show? While the car stands with the engine running, screens.c asks for the transmission values in
 // the background (pw_stop_wants), and this logs them raw every 2 s for the first 3 minutes of each stop.
@@ -420,20 +439,23 @@ static int act(int a){
   if(a==ACT_DOOM_START){ LOG("screen asked to start doom again"); doom_status(DOOM_OFF); }
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
+  if(a==ACT_SETTINGS)settings_save();
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
 
 int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; double fps=10; int nframes=100;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atof(argv[++i]); else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
-    else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=1;
+    else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
     else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1;
     else if(!strcmp(argv[i],"-doom")&&i+1<argc)doom_prog=argv[++i]; else if(!strcmp(argv[i],"-wad")&&i+1<argc)doom_wad=argv[++i]; }
-  if(!doom_prog){ static char dp[512]; const char*sl=strrchr(argv[0],'/'); if(sl)snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); else strcpy(dp,"/tmp/doom"); doom_prog=dp; }
+  { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge
+    if(sl){ snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); snprintf(ds,sizeof ds,"%.*s/desk.sh",(int)(sl-argv[0]),argv[0]); } else { strcpy(dp,"/tmp/doom"); strcpy(ds,"/tmp/desk.sh"); }
+    if(!doom_prog)doom_prog=dp; desk_sh=ds; }
   if(fps<1)fps=1; if(fps>30)fps=30;
   for(int k=0;k<T_COUNT;k++)E.tile[k]=NOVAL; strcpy(E.status,demo?"DEMO VALUES":"NO OBD ADAPTER"); pub=E;
   LOG("gauge starting: %g frames/s%s%s",fps,demo?", demo values":"",nobg?", nothing read while hidden":"");
-  if(!demo&&!out){ totals_load(); keep_totals=1; }   // demo and -o runs neither read nor write them
+  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; }   // demo and -o runs neither read nor write them
   { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }

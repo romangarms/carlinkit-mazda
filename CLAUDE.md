@@ -43,8 +43,8 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   (starts dropbear SSH, copies tools to `/tmp`, logs to `/mnt/UPAN/logs`) and then fails so nothing is
   installed. If `car_test.txt` is on the stick it runs `desk.sh car`, which waits for `fakeiOSDevice`'s socket
   and slips `mitm` in front of it before the hub connects. That race is why the stick must be in before power-up.
-  Empty marker files on the stick (`gauge_off.txt`, `mirror_off.txt`, `nav_fix_off.txt`, ...) switch features
-  off; see `docs/stick.md`.
+  `settings.txt` on the stick (`ssh`, `airplay`, `gauge`, `nav_fix`, `fuel_background` = on/off) switches features;
+  the SETTINGS app rewrites it and `desk.sh apply` starts or stops SSH and AirPlay to match. See `docs/stick.md`.
 - **`tools/mitm.c`** is the pass-through and the control centre: forwards all messages, swaps the phone's H.264
   for ours, implements the hold-call-decline CarPlay/our-screens toggle, routes commander input to our screens
   while they show (calls/track skip still reach the phone), holds back the car's turn-by-turn claim (`-N`, the

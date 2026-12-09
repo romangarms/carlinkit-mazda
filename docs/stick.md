@@ -29,16 +29,30 @@ The dongle mounts the stick at `/mnt/UPAN`.
 | `doom1.wad` | you (shareware Doom, never in the repo) | Game data for DOOM (`docs/doom.md`). Read from the stick while playing |
 | `car_test.txt` | `stick/car_test.txt` | If present, `desk.sh car` starts at power-up: pass-through, gauges, mirroring |
 | `airmirror.pem` | made by `airmirror` on first use | The AirPlay receiver's key, kept so the phone sees the same receiver every boot |
+| `settings.txt` | `stick/settings.txt`, then the SETTINGS app | What is switched on (below) |
 
-Switches: create an empty file with this name on the stick.
+## Settings
 
-| File | Effect |
-|---|---|
-| `gauge_off.txt` | No gauge program; the toggle shows the test clip instead |
-| `mirror_off.txt` | No AirPlay receiver ("Mazda Mirror" is not advertised) |
-| `nav_fix_off.txt` | Pass the car's turn-by-turn claim through unchanged (see `docs/protocol.md`) |
-| `fuel_bg_off.txt` | Ask the car nothing while CarPlay shows. FUEL then only counts while our screens show |
-| `bench.txt`, `obd_test.txt` | Run the encoder benchmark / the OBD link test once at start (see the files in `stick/`) |
+`settings.txt` on the stick holds one `name = on` or `name = off` a line. Lines starting with `#` are notes.
+A setting that is missing, or the whole file missing, counts as on. `make_stick.sh` puts the default file there
+and never overwrites it. In the car, the SETTINGS app (second page of Home) switches the first four and rewrites
+the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
+
+| Setting | Off means | Takes effect |
+|---|---|---|
+| `ssh` | No SSH server on port 22 (and no telnet fallback) | At once from SETTINGS; open sessions stay |
+| `airplay` | No AirPlay receiver ("Mazda Mirror" is not advertised) | At once from SETTINGS |
+| `fuel_background` | Ask the car nothing while CarPlay shows. FUEL then only counts while our screens show | At once |
+| `nav_fix` | Pass the car's turn-by-turn claim through unchanged (see `docs/protocol.md`) | Next start |
+| `gauge` | No gauge program; the toggle shows the test clip instead. File only: off, SETTINGS is gone too | Next start |
+
+`stick/once.sh` and `tools/desk.sh` read the file with the same small `setting` function; `gauge` reads it at start
+and, after a change, writes it (to `settings.txt.new`, then renamed) and runs `desk.sh apply`, which starts or stops
+`dropbear` and `airmirror` to match. Before 2026-12-08 these were empty files (`gauge_off.txt`, `mirror_off.txt`,
+`nav_fix_off.txt`, `fuel_bg_off.txt`); `make_stick.sh` turns any it finds into settings once and removes them.
+
+One-time runs: an empty `bench.txt` or `obd_test.txt` runs the encoder benchmark / the OBD link test once at start
+(see the files in `stick/`).
 
 Remove `car_test.txt` to get a stick that only gives SSH and logs.
 
@@ -66,7 +80,7 @@ stick that was used for the one-time backup and unpack.
    start beside it.
 2. A background loop clears the failed-update marker and keeps the CarPlay launcher alive.
 3. The script returns to the updater with a non-zero exit code. Nothing is installed.
-4. In the background: SSH server on port 22 (keys only) and log capture.
+4. In the background: SSH server on port 22 (keys only, unless `ssh = off`) and log capture.
 
 Plugged into a dongle that is already running, the stick gives SSH and logs but not the pass-through.
 

@@ -12,7 +12,7 @@ shows it in place of the phone's video while toggled on.
 
 Stick in the dongle (through the hub, with the Tactrix), then power. `desk.sh car` starts `mitm -T -L` and
 `gauge`. Hold the steering-wheel hang-up button 0.7 s, or press it twice, to switch between CarPlay and
-the gauges. `gauge_off.txt` on the stick disables the gauge (the toggle then shows the test clip).
+the gauges. `gauge = off` in `settings.txt` on the stick disables the gauge (the toggle then shows the test clip).
 
 Logs on the stick: `logs/carN.log` (injector) and `logs/carN.gauge.log` (adapter, engine computer,
 frame rate, readings).
@@ -68,7 +68,7 @@ LAST, TANK and the last fuel level go to `trips.txt` on the stick every 30 s whi
 file, sync, rename). If the dongle restarts mid-drive, TRIP starts over and the part before becomes LAST. Range is the fuel level times 12.7 gal (the AWD tank; front-wheel drive is 13.2, `TANK_GAL`)
 times the tank's mpg, or the trip's, or 26 until one has 20 miles. Speed and fuel rate are read 5 times a second
 and fuel level once a second **also while CarPlay shows**, so the totals cover the whole drive. That is the
-first time the gauge asks the car anything while hidden; `fuel_bg_off.txt` on the stick stops it.
+first time the gauge asks the car anything while hidden; `fuel_background = off` (SETTINGS, or `settings.txt`) stops it.
 
 FUEL has two pages; turning the knob flips between them. The second, TIPS, shows where this drive's fuel went
 (cruising, under boost, idling: they add up to the trip's gallons) and mpg in five speed bands on the left, and one

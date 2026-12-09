@@ -66,8 +66,15 @@ const char *screen_name(void);                         // name of the screen now
 enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay back on screen
        ACT_READ_DTC, ACT_CLEAR_DTC,                    // read trouble codes into Car.dtc*; clear them (mode 04), then read again
        ACT_DOOM_START,                                 // start doom again (after it quit, or after a missing WAD was put back)
-       ACT_MIRROR };                                   // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
+       ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
+       ACT_SETTINGS };                                 // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
 int screen_action(void);
+// settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),
+// and on ACT_SETTINGS stores what screen_settings_save gives (its length; 0 if it did not fit). screen_setting tells
+// the platform one value: 1 on, 0 off, -1 no such setting. Settings are on until the file says otherwise.
+void screen_settings_load(const char *text);
+int screen_settings_save(char *buf, int max);
+int screen_setting(const char *key);
 // What to read from the car. The platform calls this often (also while CarPlay is showing, with shown = 0) and
 // asks only for what is wanted: want[pid] = R_SLOW / R_MED / R_FAST for mode 01 values, xwant[X_..] the same for
 // mode 22 values, and the return value adds whole sets (W_BOOST: the boost screen's pressure and four

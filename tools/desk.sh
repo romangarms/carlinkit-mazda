@@ -4,10 +4,27 @@
 #   desk.sh inject [seconds] [file]   same, but the phone's video is replaced by an H.264 file
 #   desk.sh car [seconds] [file] [show]  in the car (stick in before power-up): test clip on the real screen for [show] s
 #   desk.sh pausetest                desk only: does borrowing the screen pause the phone's video, and what does it buy?
+#   desk.sh apply                     after settings.txt changed: start or stop the SSH server and the AirPlay receiver
 #   desk.sh tidy                      remove duplicate CarPlay launcher loops
 #   desk.sh stop                      stop the test and give the socket back to the real fakeiOSDevice
 #   desk.sh status
 T=/tmp
+# settings.txt on the stick (docs/stick.md): "setting NAME on" succeeds if NAME is on, or missing and the default is on
+setting() { v=`tr -d '\r' < /mnt/UPAN/settings.txt 2>/dev/null | tr 'A-Z' 'a-z' | sed -n "s/^[[:blank:]]*$1[[:blank:]]*=[[:blank:]]*\([a-z0-9]*\).*/\1/p" | tail -n 1`
+  case "$v" in on|yes|1|true) return 0;; off|no|0|false) return 1;; esac; [ "$2" = on ]; }
+# AirPlay screen-mirroring receiver (tools/airmirror.c, docs/airplay.md), after $1 seconds: the phone sees "Mazda Mirror"
+# under Screen Mirroring; picking it puts the phone's screen on the car's display until mirroring is stopped on the phone
+# (or the hang-up button is held). 1040x720 is asked for because the Mazda shows the middle 1280x480 of whatever it gets
+# and a landscape iPhone screen then arrives as 1040x478. The key lives on the stick and the port is fixed, so the phone
+# sees the same receiver every boot; -e logs what the phone asks for until mirrored video flows. The MIRROR screen stops
+# CarPlay first: iOS will not mirror during CarPlay.
+start_mirror() {
+  [ -f /mnt/UPAN/tools/airmirror ] || return 1
+  cp /mnt/UPAN/tools/airmirror $T/airmirror && chmod 755 $T/airmirror
+  CL=`cat $T/car.logpath 2>/dev/null`; ML=$T/airmirror.log; [ -d /mnt/UPAN/logs ] && [ -n "$CL" ] && ML=${CL%.log}.mirror.log
+  MK=$T/airmirror.pem; [ -d /mnt/UPAN/logs ] && MK=/mnt/UPAN/airmirror.pem
+  (sleep $1; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t ${SECS:-3600} >> $ML 2>&1 &) &
+}
 case "$1" in
 record|inject)
   SECS=${2:-300}; VID=${3:-$T/test.h264}
@@ -49,29 +66,18 @@ car)
   fi
   # mitm -W waits for the car-facing program's socket itself and takes its place the instant it appears. (A shell
   # loop polling for it lost the race with the hub about one boot in ten; nothing of ours worked until a replug.)
-  # -N holds back the car's turn-by-turn claim (the "navigation quits" bug); nav_fix_off.txt on the stick turns that off
-  NF="-N"; [ -f /mnt/UPAN/nav_fix_off.txt ] && NF=""
+  # -N holds back the car's turn-by-turn claim (the "navigation quits" bug); nav_fix = off in settings.txt turns that off
+  NF="-N"; setting nav_fix on || NF=""
   (nohup $T/mitm -W 120 -T $NF -L $T/gauge.sock -M $T/mirror.sock -R -l $S -u $S.real -v $VID -a $AFTER -d $SHOW -t $SECS >> $L 2>&1 &)
-  # live gauge screen (tools/gauge.c): shown by the toggle in place of the clip. gauge_off.txt on the stick disables it.
-  if [ -x $T/gauge ] && [ ! -f /mnt/UPAN/gauge_off.txt ]; then
+  # live gauge screen (tools/gauge.c): shown by the toggle in place of the clip. gauge = off in settings.txt disables it.
+  # gauge reads settings.txt itself too (fuel_background) and rewrites it from its SETTINGS screen.
+  if [ -x $T/gauge ] && setting gauge on; then
     GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log
     NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
-    # fuel totals are read while CarPlay shows and kept in trips.txt on the stick; fuel_bg_off.txt stops the reading
-    BG=""; [ -f /mnt/UPAN/fuel_bg_off.txt ] && BG="-nobg"
-    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} $BG >> $GL 2>&1 &)
+    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} >> $GL 2>&1 &)
   fi
-  # AirPlay screen-mirroring receiver (tools/airmirror.c, docs/airplay.md): the phone sees "Mazda Mirror" under Screen
-  # Mirroring; picking it puts the phone's screen on the car's display until mirroring is stopped on the phone (or the
-  # hang-up button is held). 1040x720 is asked for because the Mazda shows the middle 1280x480 of whatever it gets and a
-  # landscape iPhone screen then arrives as 1040x478. mirror_off.txt on the stick disables it.
-  if [ -f /mnt/UPAN/tools/airmirror ] && [ ! -f /mnt/UPAN/mirror_off.txt ]; then
-    cp /mnt/UPAN/tools/airmirror $T/airmirror && chmod 755 $T/airmirror
-    ML=$T/airmirror.log; [ -d /mnt/UPAN/logs ] && ML=${L%.log}.mirror.log
-    # the key lives on the stick and the port is fixed, so the phone sees the same receiver every boot; -e logs what the
-    # phone asks for until mirrored video flows. The MIRROR screen stops CarPlay first: iOS will not mirror during CarPlay.
-    MK=$T/airmirror.pem; [ -d /mnt/UPAN/logs ] && MK=/mnt/UPAN/airmirror.pem
-    (sleep 25; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t $SECS >> $ML 2>&1 &) &
-  fi
+  # AirPlay receiver 25 s later, unless airplay = off in settings.txt
+  setting airplay on && start_mirror 25
   i=0; while [ $i -lt 240 ] && ! grep -q "took the place\|nothing changed" $L; do usleep 500000; i=$((i+1)); done
   sleep 6
   grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
@@ -104,6 +110,15 @@ pausetest)
     echo "-- stand-in log: mode messages"; grep "screen owner\|injected type\|changeModes" $T/hu.log | tail -12
   } 2>&1 | tee -a $O
   $0 stop quiet > /dev/null 2>&1; sync; echo "Done. Result saved to $O" ;;
+apply)
+  # The SETTINGS screen (gauge) runs this after rewriting settings.txt. The SSH server and the AirPlay receiver follow
+  # the file at once; the other settings count from the next start. Stopping SSH leaves open sessions running.
+  if setting ssh on; then
+    if ! netstat -lnt | grep -q ':22 ' && [ -x /tmp/bin/dropbear ]; then
+      /tmp/bin/dropbear -s -p 22 -r /etc/dropbear/dropbear_rsa_host_key -P /tmp/dropbear.pid && echo "apply: SSH server started"; fi
+  elif [ -f /tmp/dropbear.pid ]; then kill `cat /tmp/dropbear.pid` 2>/dev/null; rm -f /tmp/dropbear.pid; echo "apply: SSH server stopped"; fi
+  if setting airplay on; then pidof airmirror > /dev/null || { start_mirror 0 && echo "apply: AirPlay receiver started"; }
+  elif pidof airmirror > /dev/null; then killall airmirror; echo "apply: AirPlay receiver stopped"; fi ;;
 tidy)
   # The hub can leave old CarPlay launcher loops running after the head-unit side reconnects; several
   # at once fight over the phone. Keep the newest, stop the rest together with the helper each started.
@@ -129,5 +144,5 @@ status)
   grep -v 'data\[' $T/hu.log 2>/dev/null | grep -i 'session\|owner\|changeModes\|VideoFrame #[1-3] \|done' | tail -n 6 | cut -c1-110
   [ -f $T/mitm.log ] && tail -n 3 $T/mitm.log | cut -c1-110
   [ -f $T/car.logpath ] && tail -n 8 `cat $T/car.logpath` | cut -c1-120 ;;
-*) sed -n '2,9p' $0 ;;
+*) sed -n '2,10p' $0 ;;
 esac

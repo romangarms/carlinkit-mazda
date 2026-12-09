@@ -4,6 +4,10 @@
 U=/mnt/UPAN
 L=$U/ssh.txt
 echo 1 > /sys/class/gpio/gpio2/value 2>/dev/null   # red LED off = working
+# settings.txt on the stick (docs/stick.md): "setting NAME on" succeeds if NAME is on, or missing and the default is on.
+# The same function is in tools/desk.sh.
+setting() { v=`tr -d '\r' < $U/settings.txt 2>/dev/null | tr 'A-Z' 'a-z' | sed -n "s/^[[:blank:]]*$1[[:blank:]]*=[[:blank:]]*\([a-z0-9]*\).*/\1/p" | tail -n 1`
+  case "$v" in on|yes|1|true) return 0;; off|no|0|false) return 1;; esac; [ "$2" = on ]; }
 
 # ---- A. Copy the test tools into RAM first (the car test below is time-critical at power-up) ----
 for f in hu mitm desk.sh test.h264 encbench gauge doom; do
@@ -38,8 +42,8 @@ fi
 # ---- B3. OBD test: if the stick carries obd_test.txt, talk to a Tactrix OpenPort 2.0 on the same hub ----
 # Starts 40 s after the stick is read, keeps asking for up to 10 minutes until the engine computer
 # answers, then polls for 30 s. Appends to obd_result.txt. Read-only OBD-II requests.
-# Skipped while the live gauge is in use (it owns the adapter); gauge_off.txt on the stick turns the gauge off.
-if [ -f $U/obd_test.txt ] && [ -f $U/tools/optest ] && { [ ! -f $U/tools/gauge ] || [ -f $U/gauge_off.txt ]; }; then
+# Skipped while the live gauge is in use (it owns the adapter); gauge = off in settings.txt turns the gauge off.
+if [ -f $U/obd_test.txt ] && [ -f $U/tools/optest ] && { [ ! -f $U/tools/gauge ] || ! setting gauge on; }; then
   cp $U/tools/optest /tmp/optest && chmod 755 /tmp/optest
   (sleep 40; echo "== `date` uptime `cut -d' ' -f1 /proc/uptime`" >> $U/obd_result.txt
    /tmp/optest -t 30 >> $U/obd_result.txt 2>&1; sync) > /dev/null 2>&1 &
@@ -67,6 +71,7 @@ fi
 # Everything below is slow, so it runs in the background and the updater is released at once.
 (
 # ---- 1. SSH server (key-only, no passwords) ----
+# Always made ready, started only if ssh = on in settings.txt; the SETTINGS screen can start or stop it later.
 {
   echo "== start"; id
   mkdir -p /tmp/bin /tmp/root/.ssh
@@ -82,12 +87,15 @@ fi
     echo "passwd bind rc=$?"
   fi
   mount | grep -q devpts || { mkdir -p /dev/pts; mount -t devpts devpts /dev/pts; }
-  if ! netstat -lnt | grep -q ':22 '; then
+  if ! setting ssh on; then
+    echo "RESULT: ssh is off in settings.txt"
+  elif ! netstat -lnt | grep -q ':22 '; then
     /tmp/bin/dropbear -s -p 22 -r /etc/dropbear/dropbear_rsa_host_key -P /tmp/dropbear.pid
     echo "dropbear rc=$?"
     sleep 2
   fi
-  if netstat -lnt | grep -q ':22 '; then
+  if ! setting ssh on; then :
+  elif netstat -lnt | grep -q ':22 '; then
     echo "RESULT: ssh listening on port 22"
   else
     echo "RESULT: ssh FAILED, starting telnet on port 23 as fallback"

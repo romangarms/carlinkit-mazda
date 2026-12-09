@@ -1,0 +1,18 @@
+# Settings for the Mazda dongle, one a line: name = on, or name = off.
+# Read when the dongle starts. The SETTINGS app in the car rewrites the values; other lines are kept.
+# If a setting breaks something, change it here on a computer and put the stick back in.
+
+# SSH server on port 22 (keys from authorized_keys)
+ssh = on
+
+# AirPlay receiver "Mazda Mirror" for the MIRROR app
+airplay = on
+
+# Read fuel use while CarPlay shows, for FUEL's trip and tank totals
+fuel_background = on
+
+# Hold back the car's turn-by-turn claim (docs/protocol.md)
+nav_fix = on
+
+# Our screens and the gauges (off: call decline shows a test clip instead)
+gauge = on
