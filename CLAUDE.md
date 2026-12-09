@@ -57,7 +57,7 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
 - **`tools/screens.c`** is pure C with no I/O, behind the interface in `tools/screen.h`. The same file is linked
   into `gauge` on the dongle and compiled to WebAssembly by `sim/sim.c` for the browser simulator. An app is
   `enter()` / `input(code)` / `draw(car)` / `icon()` plus one entry in `APPS[]`, which also holds folders (TESTS)
-  and action tiles (CARPLAY); Home opens a tile grid. Screens request platform actions (mirror test, back to
+  and action tiles (CARPLAY); Home opens a tile grid. Screens request platform actions (mirroring, back to
   CarPlay) via `screen_action()` rather than running anything themselves. Drawing is `rect()` and
   `text()` only; text touches luma only, colour comes from the rectangle beneath.
 - **`tools/airmirror.c`** is the AirPlay receiver ("Mazda Mirror") on UxPlay's library; its stream is fed to the
@@ -75,7 +75,7 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
 - Keep screen code cheap: the dongle encodes ~10 fps and full-screen redraws cost far more than small ones. Draw
   static content in `enter()` and only changes in `draw()`. Things that look fine in the simulator can crawl in
   the car.
-- Commander codes live in `screen.h`. Tilt right/up (112, 113) are assumed, not yet observed in a log.
+- Commander codes live in `screen.h`. All four tilts (111-114) are seen in the car; TESTS > KNOB shows what any button sends.
 - Never write to the dongle's flash; everything runs from `/tmp` or the stick.
 - Never kill or restart `fakeiOSDevice` while the dongle is connected to a car: the dongle reboots. `desk.sh
   record|inject|pausetest` do stop it and are desk-only.

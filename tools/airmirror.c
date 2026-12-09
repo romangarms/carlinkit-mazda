@@ -7,6 +7,8 @@
 //
 //   airmirror [-n name] [-s WxH] [-f maxfps] [-o dump.h264] [-S socket] [-k keyfile] [-i iface] [-t seconds] [-d]
 //             [-m aa:bb:cc:dd:ee:ff] device id, for running several at once   [-O] claim an overscanned display
+//             [-p port] fixed port (else a random one each start)   [-e] library detail until mirrored video flows
+// Keep the key file and port the same across boots (desk.sh puts the key on the stick): the phone remembers both.
 //
 // Build: tools/build_airmirror.sh   (docs/airplay.md)
 #include <stdio.h>
@@ -31,6 +33,8 @@ static volatile int stop; static void on_sig(int s){ (void)s; stop=1; }
 static FILE *dump; static int sock=-1; static const char *sockpath;
 static unsigned long frames, bytes, keys; static int cur_w, cur_h; static double last_stat;
 static void send_end(void);
+static int verbose, early; static volatile int early_on; static unsigned long early_lines; static raop_t*the_raop;
+static void early_off(const char*why){ if(!early_on)return; early_on=0; raop_set_log_level(the_raop,LOGGER_INFO); LOG("library detail off: %s",why); }
 
 // Picture size from an SPS (the phone sends a new one whenever it rotates). Enough of the syntax for the streams a phone makes.
 typedef struct { const unsigned char*d; int n, pos; } BR;
@@ -63,6 +67,7 @@ static void video_process(void*cls,raop_ntp_t*ntp,video_decode_struct*v){ (void)
   frames++; bytes+=v->data_len; keys+=key;
   if(ps||frames<=3)LOG("video #%lu: %d bytes, %d NALs%s%s",frames,v->data_len,v->nal_count,ps?", carries SPS/PPS":"",key?", key frame":"");
   if(dump){ fwrite(v->data,1,v->data_len,dump); fflush(dump); }
+  if(early_on&&frames>=60)early_off("mirrored video is flowing");
   if(ps)log_sps(v->data,v->data_len);
   sock_try();
   if(sock>=0){ uint8_t h[9]; uint32_t n=v->data_len; uint16_t w=cur_w,hh=cur_h; memcpy(h,&n,4); h[4]=key|(ps<<1); memcpy(h+5,&w,2); memcpy(h+7,&hh,2); if(writen(sock,h,9)||writen(sock,v->data,n)){ LOG("pass-through went away"); close(sock); sock=-1; } }
@@ -95,15 +100,18 @@ static void on_float(void*c,const float p){ (void)c;(void)p; }
 static void on_info(void*c,playback_info_t*i){ (void)c;(void)i; }
 static float on_remove(void*c){ (void)c; return 0; }
 static void custom_profile(void*c,const char**p){ (void)c; if(p)*p=NULL; }
-static int verbose;
-static void log_cb(void*c,int level,const char*msg){ (void)c; if(level<=(verbose?LOGGER_DEBUG:LOGGER_INFO))LOG("lib[%d] %s",level,msg); }
+// -e: everything the library says, until mirrored video has flowed for a while or 4000 lines have been written. It shows
+// which streams the phone asks for (logs/car46: only audio, no video, while CarPlay ran) without a log line per packet later.
+static void log_cb(void*c,int level,const char*msg){ (void)c; if(level<=LOGGER_INFO||verbose||(early_on&&early_lines++<4000))LOG("lib[%d] %s",level,msg);
+  if(early_on&&early_lines>=4000)early_off("line limit"); }      // safe here: the library calls us without its level lock held
 
 int main(int argc,char**argv){ t0=now(); last_stat=now();
-  const char*name="Mazda", *out=0, *key="/tmp/airmirror.pem", *iface="wlan0", *mac=0; int w=1280,h=480,fps=30,secs=0,over=0;
+  const char*name="Mazda", *out=0, *key="/tmp/airmirror.pem", *iface="wlan0", *mac=0; int w=1280,h=480,fps=30,secs=0,over=0,fixport=0;
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-n")&&i+1<argc)name=argv[++i]; else if(!strcmp(argv[i],"-s")&&i+1<argc)sscanf(argv[++i],"%dx%d",&w,&h); else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-S")&&i+1<argc)sockpath=argv[++i]; else if(!strcmp(argv[i],"-k")&&i+1<argc)key=argv[++i];
     else if(!strcmp(argv[i],"-i")&&i+1<argc)iface=argv[++i]; else if(!strcmp(argv[i],"-t")&&i+1<argc)secs=atoi(argv[++i]); else if(!strcmp(argv[i],"-d"))verbose=1; else if(!strcmp(argv[i],"-O"))over=1; else if(!strcmp(argv[i],"-m")&&i+1<argc)mac=argv[++i];
-    else { fprintf(stderr,"usage: airmirror [-n name] [-s WxH] [-f maxfps] [-o dump.h264] [-S socket] [-k keyfile] [-i iface] [-t seconds] [-d] [-m device-id-mac] [-O (say the display is overscanned)]\n"); return 2; } }
+    else if(!strcmp(argv[i],"-p")&&i+1<argc)fixport=atoi(argv[++i]); else if(!strcmp(argv[i],"-e"))early=1;
+    else { fprintf(stderr,"usage: airmirror [-n name] [-s WxH] [-f maxfps] [-o dump.h264] [-S socket] [-k keyfile] [-i iface] [-t seconds] [-d] [-m device-id-mac] [-O (say the display is overscanned)] [-p port] [-e (library detail until video flows)]\n"); return 2; } }
   signal(SIGINT,on_sig); signal(SIGTERM,on_sig); signal(SIGPIPE,SIG_IGN);
   if(out&&!(dump=fopen(out,"wb"))){ LOG("cannot write %s",out); return 1; }
 
@@ -124,11 +132,15 @@ int main(int argc,char**argv){ t0=now(); last_stat=now();
   cb.mirror_video_running=mirror_running; cb.report_client_request=client_request; cb.display_pin=display_pin; cb.register_client=register_client; cb.check_register=check_register; cb.passwd=passwd; cb.export_dacp=export_dacp;
   cb.on_video_play=on_play; cb.on_video_scrub=on_float; cb.on_video_rate=on_float; cb.on_video_stop=v0; cb.on_video_acquire_playback_info=on_info; cb.on_video_playlist_remove=on_remove; cb.get_custom_profile=custom_profile;
   raop_t*raop=raop_init(&cb); if(!raop){ LOG("raop_init failed"); return 1; }
-  raop_set_log_callback(raop,log_cb,NULL); raop_set_log_level(raop,verbose?LOGGER_DEBUG:LOGGER_INFO);
+  the_raop=raop; early_on=early&&!verbose;
+  raop_set_log_callback(raop,log_cb,NULL); raop_set_log_level(raop,verbose||early_on?LOGGER_DEBUG:LOGGER_INFO);
   if(raop_init2(raop,1,macs,key)){ LOG("raop_init2 failed (key file %s)",key); return 1; }
   raop_set_plist(raop,"width",w); raop_set_plist(raop,"height",h); raop_set_plist(raop,"refreshRate",fps); raop_set_plist(raop,"maxFPS",fps); if(over)raop_set_plist(raop,"overscanned",1);
-  unsigned short tcp[3]={0,0,0}, udp[3]={0,0,0}; raop_set_tcp_ports(raop,tcp); raop_set_udp_ports(raop,udp);
-  unsigned short port=raop_get_port(raop); raop_start_httpd(raop,&port); raop_set_port(raop,port); raop_set_dnssd(raop,dnssd);
+  // tcp[0] = mirrored video, tcp[1] = the AirPlay port the phone connects to
+  unsigned short tcp[3]={fixport?fixport+100:0,fixport,0}, udp[3]={0,0,0}; raop_set_tcp_ports(raop,tcp); raop_set_udp_ports(raop,udp);
+  unsigned short port=raop_get_port(raop);
+  if(raop_start_httpd(raop,&port)<0&&fixport){ LOG("port %d is taken; using a random one",fixport); tcp[0]=tcp[1]=0; raop_set_tcp_ports(raop,tcp); port=0; raop_start_httpd(raop,&port); }
+  raop_set_port(raop,port); raop_set_dnssd(raop,dnssd);
   if((err=dnssd_register_raop(dnssd,port))){ LOG("could not advertise the audio service (error %d)",err); return 1; }
   if((err=dnssd_register_airplay(dnssd,port))){ LOG("could not advertise the AirPlay service (error %d)",err); return 1; }
   LOG("listening on port %u and advertised: it should now appear under Screen Mirroring on a phone on this network",port);

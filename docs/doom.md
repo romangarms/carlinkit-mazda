@@ -4,7 +4,7 @@ Doom on the Mazda's screen, played with the commander. The steering wheel turns 
 requests answer. **Parked only**: when the car moves the game pauses in its menu and the picture is covered.
 
 Status (2026-12-08): runs in the car at 8-9.5 frames/s (x264 72-108 ms a frame). The brake works (second car run).
-The steering wheel is not found yet: run TESTS > WHEEL FINDER once.
+The steering wheel is `730 22 3302`, found with a three-reading test (logs/car46).
 
 ## Setting it up
 
@@ -26,7 +26,7 @@ The steering wheel is not found yet: run TESTS > WHEEL FINDER once.
 | MEDIA | | next weapon |
 | NAV | | automap |
 | Home | leaves DOOM; the game pauses in its menu | the same |
-| Steering wheel | | turns: 90 degrees left is a brisk turn left; 4 degrees either side of centre does nothing |
+| Steering wheel | | turns, + = left. Nothing within 6 degrees of centre, then a curve: 20 degrees turns about 5 degrees a second, 45 about 25, 90 about 80, 180 (half a turn) 250, doom's own running turn (`ST_DEAD`, `ST_FULL`, `ST_MAXT`). The first, linear setting spun far too fast for a few degrees of wheel |
 | Brake | | fire while pressed |
 
 Walking speed goes back to STOP at each level start and respawn. Tilt up (113) was seen in the car on 2026-12-08;
@@ -56,11 +56,11 @@ each tilt is followed by a 105 (release), which DOOM ignores.
 
 All are mode 22 requests in `XREQ[]` (`tools/screens.c`), read while DOOM shows. A request refused 3 times or
 unanswered 6 times in a row is dropped for the run; the side panel then says NOT FOUND. The first answer to each is
-in `logs/carN.gauge.log` (`first answer, steering angle (760 22 3302): ...`).
+in `logs/carN.gauge.log` (`first answer, steering angle (730 22 3302): ...`).
 
 | Control | Request | Status |
 |---|---|---|
-| Steering wheel | whatever TESTS > WHEEL FINDER picked (kept in `trips.txt`) | to find |
+| Steering wheel | `730 22 3302` (power steering), 16 bit: straight `1ED7`, half a turn left `2221`, right `1AF4` | works. Degrees = (value - 1ED7) x 180 / (2221 - 1ED7), + = left (`ST_CENTRE`, `ST_LEFT`) |
 | | `760 22 3302` (OBDb: MX-30 and CX-90, same platform) | answers a constant `1E 78` (780.0 at 0.1 degree): not the angle |
 | | `7B3 22 1004`, signed, 1.5 degrees (OBDb: older Mazda 3s) | no answer from 7B3 (2026-12-08) |
 | Brake | `760 22 2B0D`, pressure, raw count (CX-30, CX-5, CX-90, MX-30) | answers (`00 00` at rest); brake works |
@@ -73,16 +73,9 @@ Which brake request is real is learned from the first presses: a switch counts o
 one it shows most is "off"), the pressure once it has risen 100 counts above its lowest. Until then the panel says
 PRESS IT ONCE. Any learned one that is on fires.
 
-WHEEL FINDER (TESTS > WHEEL): engine running, wheel straight, press. It reads every identifier in `PROBE_RANGES`
-(760 and 730: `2Bxx`, `33xx`, `EExx`; the DSC module's `2Bxx` holds wheel speeds, yaw and the brake pressure on the
-sibling models), about half a minute, and keeps what answers. Then half a turn left and hold, press; half a turn
-right and hold, press: those two read only the kept ones, a second or two each. Listed are the values that moved
-one way for left and the other for right by similar amounts; pick the one and DOOM uses it. Straight is the centre
-and the left reading is +180 degrees, so the scale does not need to be known. All three readings of every answer go
-to the log (`760 2b0a  straight .. left .. right ..`), so a miss can be found by hand.
-
-A first try scanned every identifier of four modules while someone turned the wheel continuously. At about 80 reads
-a second that is 15 minutes a module of turning a parked car's wheel, so it was dropped.
+The steering request was found by WHEEL FINDER (removed 2026-12-08): it read every identifier in `2Bxx`, `33xx` and
+`EExx` on 760 and 730 with the wheel straight, then the ones that answered with the wheel half a turn left and half
+a turn right. `730 22 3302` was the only value that moved one way for left and the other for right.
 
 ## Testing
 

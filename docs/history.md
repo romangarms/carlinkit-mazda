@@ -49,6 +49,12 @@ Kept because the dead ends save time.
     screen for the camera while `mitm` kept sending our frames.
 19. **DOOM, second run (2026-12-08)**: the brake fires (requests from OBDb's sibling Mazdas; `760 22 2B0D` answers).
     `760 22 3302`, the siblings' steering angle, is a constant 780.0 here. Next: WHEEL FINDER (three readings).
+20. **Steering found (2026-12-08)**: WHEEL FINDER's three readings (logs/car46) showed `730 22 3302` moving
+    `1ED7` straight, `2221` half left, `1AF4` half right. It is now fixed in the code; WHEEL FINDER and OIL SCAN
+    (a 10-15 minute scan for the oil level, never run) were removed.
+    The first steering setting (linear, 1100 a tic at 90 degrees) spun far too fast for a few degrees of wheel; it is
+    now a curve with a 6 degree dead zone. TESTS > AIRPLAY (the mirroring experiment) was removed now that MIRROR
+    works, and DATA moved into TESTS.
 
 ## Open questions
 

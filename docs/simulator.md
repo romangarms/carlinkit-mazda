@@ -33,8 +33,8 @@ is committed, so the page works straight after a clone; commit it together with 
 The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob (or tilting) moves the
 highlight, press opens the tile, and the line under the grid describes it. A tile is one of:
 
-- an **app**: a screen of its own (BOOST, KNOB, AIRPLAY);
-- a **folder**: another grid (TESTS holds KNOB and AIRPLAY);
+- an **app**: a screen of its own (BOOST, KNOB, DATA);
+- a **folder**: another grid (TESTS holds KNOB and DATA);
 - an **action**: asks the dongle to do something and stays on the grid (CARPLAY hands the screen back to the phone).
 
 Back leaves an app for the grid it came from, and a folder for its parent. Home or Back on HOME returns to the
@@ -68,16 +68,14 @@ the rectangle under it.
 The apps so far: `boost` (press resets the peak), `fuel` (instant mpg, TRIP / LAST / TANK totals, range, a bar
 for each minute; press twice to reset TANK), `car` (tires, oil, battery, fuel, mileage,
 check engine light; press opens `trouble codes`, which reads codes on entry and clears them after two presses),
-`oil scan` (TESTS > OIL SCAN: reads every identifier of the engine computer
-to find the oil level; the simulator's made-up engine computer plants it at 22 05C3, rising 1 mm a minute),
-`engine data` (tile DATA: every mode 01 value the engine computer offers, 14 a page, decoded in `pid_decode()`),
-`commander` (tile KNOB: shows what the knob sends; the
-smallest example of an app that uses input) and `mirror test` (tile AIRPLAY: asks the dongle to run an
-experiment through `screen_action()`). For actions, the simulator only reports what was asked, except reading and clearing trouble codes, which it
+`engine data` (TESTS > DATA: every mode 01 value the engine computer offers, 14 a page, decoded in `pid_decode()`),
+`commander` (TESTS > KNOB: shows what every knob and button sends; the
+smallest example of an app that uses input). For actions, the simulator only reports what was asked, except reading and clearing trouble codes, which it
 answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
 (code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM, boost, fuel level
 and tire sliders (mode 22 values too), and shows under the status line what the screen is asking the car for.
-FUEL counts real time: at 60 mph a mile takes a minute.
+FUEL counts real time: at 60 mph a mile takes a minute. The A/C box and the Outside slider are for FUEL's tips
+(A/C on below 65 F shows one; Coolant under 158 F and Tires under 33 psi do too).
 
 ## What differs from the car
 
@@ -91,5 +89,5 @@ FUEL counts real time: at 60 mph a mile takes a minute.
 - **Clock.** The page uses the computer's time; the dongle's clock is set by the phone.
 - **DOOM.** There is no game in the simulator. A stand-in draws a striped room that turns, moves and flashes the
   way doom would be told to, so the controls, walking speed and side panels can be tried. The Steering and Brake
-  controls feed the made-up car: its wheel is `760 22 2B0A` (TESTS > WHEEL finds it) and its brake `760 22 2B0D`
+  controls feed the made-up car: its wheel answers `730 22 3302` the way the car does and its brake `760 22 2B0D`
   (tick it once so it is learned).

@@ -50,7 +50,7 @@ use over USB, as documented by pycarplay and node-CarPlay.
 | 100 / 101 | commander rotate left / right |
 | 104 / 105 | commander press / release |
 | 106 | Back |
-| 111, 113, 114 | commander tilt left, up, down (right is presumably 112). Each tilt is followed by a 105 (release) |
+| 111, 112, 113, 114 | commander tilt left, right, up, down (all seen in the car, 2026-12-08). Each tilt is followed by a 105 (release) |
 | 200 | Home |
 | 301 | steering-wheel hang-up / decline, sent on press only |
 | 1000-1012 | status codes, e.g. 1001 SupportAutoConnect, 1007 BluetoothConnected, 1009 WifiConnected, 1010 WifiNotConnected |

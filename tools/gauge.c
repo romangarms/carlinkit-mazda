@@ -53,8 +53,6 @@ static pthread_mutex_t mu=PTHREAD_MUTEX_INITIALIZER;
 static Car pub;                                       // the OBD thread's latest Car
 static uint8_t sh_want[256], sh_xwant[X_COUNT]; static int sh_flags, sh_shown;   // what the screens want (screen_wants), from the main thread; our screen is showing
 static int dtc_req;                                   // 1 read trouble codes, 2 clear then read; the thread takes it
-static int scan_req;                                  // identifier scan: 1 start, 2 stop; the thread takes it
-static int probe_req;                                 // WHEEL FINDER: 1-3 = take reading 0-2; the thread takes it
 static int demo_parked;                               // -parked: the demo car stands still (for DOOM)
 
 // ---------------------------------------------------------------- engine data (OBD thread only)
@@ -175,18 +173,20 @@ static int xmodule(uint16_t tx){ if(tx==0x7E0||tx==0x7E1)return 1;
   if(fmods_n>=8)return 0; int id=op_filter_add(tx,tx+8u); fmods[fmods_n]=tx; fmods_ok[fmods_n]=id>=0||id==-4;
   LOG("filter for module %03x -> %03x: %s",tx,tx+8,id>=0||id==-4?"set":id==-2?"refused by the adapter":"no reply"); return fmods_ok[fmods_n++]; }
 static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[X_COUNT];
-  for(int i=0;i<X_COUNT;i++){ uint32_t k=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; if(k!=key[i]){ key[i]=k; xrefused[i]=xsilent[i]=xlogged[i]=0; E.xdead&=~(1u<<i); E.x[i].n=0; xdue[i]=0; } }   // WHEEL FINDER moved it
+  for(int i=0;i<X_COUNT;i++){ uint32_t k=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; if(k!=key[i]){ key[i]=k; xrefused[i]=xsilent[i]=xlogged[i]=0; E.xdead&=~(1ull<<i); E.x[i].n=0; xdue[i]=0; } }   // a request changed
   for(int k=0;k<4&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
     for(int i=0;i<X_COUNT;i++){ if(!xwant[i]||!XREQ[i].did||(E.xdead>>i&1))continue; double l=(t-xdue[i])/interval(xwant[i]); if(l>=0&&(best<0||l>bl)){ best=i; bl=l; } }
     if(best<0)return;
     const XReq*r=&XREQ[best]; if(!xmodule(r->tx)){ xdue[best]=now()+30; continue; }
-    const uint8_t q[]={0x22,(uint8_t)(r->did>>8),(uint8_t)r->did}; int n=req(r->tx,r->tx+8u,q,3,a,100);
+    int m21=r->mode==0x21, qn=m21?2:3; char rq[12]; uint8_t q[3]; q[0]=m21?0x21:0x22;    // mode 21: one-byte identifier
+    if(m21){ q[1]=(uint8_t)r->did; snprintf(rq,sizeof rq,"21 %02x",r->did&0xFF); } else { q[1]=(uint8_t)(r->did>>8); q[2]=(uint8_t)r->did; snprintf(rq,sizeof rq,"22 %04x",r->did); }
+    int n=req(r->tx,r->tx+8u,q,qn,a,100);
     if(n==-9)return;
-    if(n>=4&&a[2]==q[2]){ Pid*d=&E.x[best]; d->n=n-3>(int)sizeof d->b?(int)sizeof d->b:n-3; memcpy(d->b,a+3,d->n); d->t=now()-t0; xrefused[best]=0; xsilent[best]=0;
-      xdue[best]=now()+interval(xwant[best]); if(!xlogged[best]++){ hexs(hx,a,n); LOG("first answer, %s (%03x 22 %04x): %s",r->what,r->tx,r->did,hx); } publish(); }
-    else if(n==-3){ if(++xrefused[best]>=3){ E.xdead|=1u<<best; publish(); LOG("%s (%03x 22 %04x) refused 3 times (code %02x); not asking again",r->what,r->tx,r->did,a[0]); } xdue[best]=now()+10; }
+    if(n>qn&&a[qn-1]==q[qn-1]){ Pid*d=&E.x[best]; d->n=n-qn>(int)sizeof d->b?(int)sizeof d->b:n-qn; memcpy(d->b,a+qn,d->n); d->t=now()-t0; xrefused[best]=0; xsilent[best]=0;
+      xdue[best]=now()+interval(xwant[best]); if(!xlogged[best]++){ hexs(hx,a,n); LOG("first answer, %s (%03x %s): %s",r->what,r->tx,rq,hx); } publish(); }
+    else if(n==-3){ if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
     else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best]));
-      if(n==-1&&++xsilent[best]>=6){ E.xdead|=1u<<best; publish(); LOG("%s (%03x 22 %04x): no answer 6 times; not asking again",r->what,r->tx,r->did); } } } }
+      if(n==-1&&++xsilent[best]>=6){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s): no answer 6 times; not asking again",r->what,r->tx,rq); } } } }
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
   if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
@@ -282,7 +282,7 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=(uint8_t)(178+i-X_TIRE_FL); else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=(uint8_t)(72+mph/10);
     else if(i==X_OIL_LIFE)d->b[0]=62; else if(i==X_BATT_SOC)d->b[0]=84; else if(i==X_OIL_LEVEL)d->b[0]=71;
     else if(i==X_OIL_TEMP){ w16(d->b,(96+40)*100); d->n=2; }
-    else if(i==X_STEER){ int v=(int)(1800*sin(t*0.5)); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; }   // swinging (WHEEL FINDER finds 760 2B0A in demo)
+    else if(i==X_STEER){ w16(d->b,0x1ED7+(int)(400*sin(t*0.5))); d->n=2; }                      // swinging about 85 degrees either way
     else if(i==X_BRAKE_P){ w16(d->b,fmod(t,6)<1.5?1800:40); d->n=2; }                                       // pressed 1.5 s in every 6
     else if(i==X_BRAKE_SW||i==X_BRAKE_LT||i==X_BOO||i==X_BPA)d->n=0;                            // not on this made-up car
     else if(i==X_ODO){ int k=23456+(int)(t/60); d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } } }
@@ -300,86 +300,21 @@ static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?150000
   if(!demo_cleared){ E.dtc[0]=(Dtc){0x0301,DTC_STORED,0}; E.dtc[1]=(Dtc){0x0420,DTC_PENDING,0}; E.dtc_n=2; }
   LOG("demo trouble codes: %s, %d codes",r==2?"cleared":"read",E.dtc_n); dtc_done(1); }
 
-// ---------------------------------------------------------------- identifier scan (OBD thread)
-// Every 22 identifier of the engine computer in scan_did() order, about 150 ms at a time so the frames keep coming.
-// READ-ONLY: the only request sent is 22. Each answer is logged ("DID 7e0 1310: 62 13 10 .."); refusals (7F 22 31,
-// "not here") are the usual answer and are not. While the scan screen shows (W_SCAN), the kept ones are read again:
-// every 15 s during the scan (more often would slow it), every 5 s after.
-static void scan_cmd(int r){
-  if(r==1){ E.scan_state=SCAN_RUNNING; E.scan_pos=E.scan_answers=E.scan_n=0;
-    LOG("identifier scan of the engine computer (22 on 7e0): 0000-1fff, 4000-40ff, d900-ddff, f400-f4ff first, then the rest"); }
-  else if(E.scan_state==SCAN_RUNNING){ E.scan_state=SCAN_WATCHING; LOG("identifier scan stopped after %d; %d answered, %d kept",E.scan_pos,E.scan_answers,E.scan_n); }
-  else E.scan_state=SCAN_IDLE;
-  publish(); }
-static void scan_watch(double every){ static double next; uint8_t a[64]; if(now()<next)return; next=now()+every;
-  for(int i=0;i<E.scan_n;i++){ ScanHit*h=&E.scan[i]; const uint8_t q[]={0x22,(uint8_t)(h->did>>8),(uint8_t)h->did}; int n=req(0x7E0,0x7E8,q,3,a,100);
-    if(n==-9)return; if(n==h->n+3&&a[2]==q[2]){ if(memcmp(h->b,a+3,h->n))LOG("DID 7e0 %04x now %d (was %d)",h->did,h->n==1?a[3]:a[3]<<8|a[4],h->n==1?h->b0[0]:h->b0[0]<<8|h->b0[1]); memcpy(h->b,a+3,h->n); } }
-  publish(); }
-static void scan_step(void){ uint8_t a[64]; char hx[60]; double end=now()+0.15;
-  if(wflags&W_SCAN)scan_watch(15);
-  while(E.scan_state==SCAN_RUNNING&&ecu_ok&&now()<end){ int did=scan_did(E.scan_pos); const uint8_t q[]={0x22,(uint8_t)(did>>8),(uint8_t)did};
-    int n=req(0x7E0,0x7E8,q,3,a,60); if(n==-9)return;
-    if(n==-1&&!ecu_ok)return;                                         // the engine computer went quiet: try this one again later
-    if(n>=4&&a[2]==q[2]){ E.scan_answers++; hexs(hx,a,n); LOG("DID 7e0 %04x: %s",did,hx);
-      if(scan_match(a+3,n-3)){ if(E.scan_n<SCAN_MAX){ ScanHit*h=&E.scan[E.scan_n++]; h->did=(uint16_t)did; h->n=(uint8_t)(n-3); memcpy(h->b,a+3,n-3); memcpy(h->b0,a+3,n-3); LOG("  kept"); }
-        else LOG("  could be the oil level, but the list is full (%d)",SCAN_MAX); } }
-    if(++E.scan_pos>0xFFFF){ E.scan_state=SCAN_WATCHING; LOG("identifier scan done: %d answered, %d kept",E.scan_answers,E.scan_n); } }
-  publish(); }
-static void demo_scan(void){ if(E.scan_state!=SCAN_RUNNING)return;                       // made up: a few answers
-  for(int k=0;k<400&&E.scan_pos<=0xFFFF;k++,E.scan_pos++){ unsigned h=(unsigned)scan_did(E.scan_pos)*2654435761u; if(h%37)continue; E.scan_answers++;
-    uint8_t v=(uint8_t)(h>>24); if(E.scan_n<SCAN_MAX&&scan_match(&v,1)){ ScanHit*s=&E.scan[E.scan_n++]; s->did=(uint16_t)scan_did(E.scan_pos); s->n=1; s->b[0]=s->b0[0]=v; } }
-  if(E.scan_pos>0xFFFF)E.scan_state=SCAN_WATCHING; }
-
-// ---------------------------------------------------------------- WHEEL FINDER (OBD thread)
-// Reading 0: every identifier in PROBE_RANGES (screens.c), 60 ms each; a module that times out 8 times in a row is
-// skipped. Answers are kept (up to PROBE_MAX). Readings 1 and 2: the kept ones again. Every answer goes to the log;
-// after reading 2 a summary line per identifier gives all three, for when the screen's match misses.
-static int demo_probe(uint16_t tx,int did,uint8_t*b,int k){ if(tx!=0x760)return 0;           // made up: a few answers, 2B0A follows the wheel
-  if(did==0x2B0A){ int v=k==1?1800:k==2?-1790:12; b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; return 2; }
-  if(did%37)return 0; b[0]=(uint8_t)did; b[1]=(uint8_t)(k*7); return 2; }
-static void probe_run(int k){ uint8_t a[64]; char hx[60];
-  E.probe_busy=1; E.probe_pos=0; if(!k){ E.probe_n=0; E.probe_done=0; } publish();
-  if(!op_ok&&!demo){ LOG("wheel finder: no adapter"); E.probe_busy=0; publish(); return; }
-  LOG("wheel finder: reading %d (%s)",k,k==0?"wheel straight, every identifier":k==1?"half a turn left":"half a turn right");
-  if(!k){ for(int r=0;r<PROBE_NR;r++){ const ProbeRange*g=&PROBE_RANGES[r]; int silent=0;
-      if(!demo&&!xmodule(g->tx)){ LOG("  %03x: no filter, skipped",g->tx); continue; }
-      for(int did=g->lo;did<=g->hi;did++){ int n; E.probe_pos++;
-        if(demo){ n=demo_probe(g->tx,did,a+3,0); if(n){ a[0]=0x62; a[1]=(uint8_t)(did>>8); a[2]=(uint8_t)did; n+=3; } else n=-3; }
-        else { const uint8_t q[]={0x22,(uint8_t)(did>>8),(uint8_t)did}; n=req(g->tx,g->tx+8u,q,3,a,60); }
-        if(n==-9){ E.probe_busy=0; publish(); return; }
-        if(n==-1){ if(++silent>=8){ LOG("  %03x: silent, skipping the rest of %04x-%04x",g->tx,g->lo,g->hi); E.probe_pos+=g->hi-did; break; } continue; }
-        silent=0;
-        if(n>=4&&a[1]==(uint8_t)(did>>8)&&a[2]==(uint8_t)did){ hexs(hx,a,n); LOG("  DID %03x %04x: %s",g->tx,did,hx);
-          if(E.probe_n<PROBE_MAX){ ProbeHit*h=&E.probe[E.probe_n++]; memset(h,0,sizeof*h); h->tx=g->tx; h->did=(uint16_t)did; h->n=(uint8_t)(n-3>8?8:n-3); memcpy(h->b[0],a+3,h->n); } }
-        if(!(E.probe_pos&31))publish(); } } }
-  else for(int i=0;i<E.probe_n;i++){ ProbeHit*h=&E.probe[i]; int n; E.probe_pos++;
-    if(demo){ n=demo_probe(h->tx,h->did,a+3,k); n=n?n+3:-3; }
-    else { const uint8_t q[]={0x22,(uint8_t)(h->did>>8),(uint8_t)h->did}; n=req(h->tx,h->tx+8u,q,3,a,100); }
-    if(n==-9){ E.probe_busy=0; publish(); return; }
-    if(n>=4)memcpy(h->b[k],a+3,n-3>8?8:n-3); }
-  E.probe_busy=0; E.probe_done=k+1; publish();
-  LOG("wheel finder: reading %d done, %d identifiers answered",k,E.probe_n);
-  if(k==2)for(int i=0;i<E.probe_n;i++){ ProbeHit*h=&E.probe[i]; char s0[30],s1[30],s2[30]; hexs(s0,h->b[0],h->n); hexs(s1,h->b[1],h->n); hexs(s2,h->b[2],h->n);
-    LOG("  %03x %04x  straight %s left %s right %s",h->tx,h->did,s0,s1,s2); } }
-
 // ---------------------------------------------------------------- the OBD thread
 static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
-  for(;;){ double ps=now(), pass=0.05; int dr, any, sr;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
-    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; sr=scan_req; scan_req=0; int pq=probe_req; probe_req=0; pthread_mutex_unlock(&mu);
-    if(sr)scan_cmd(sr);
+  for(;;){ double ps=now(), pass=0.05; int dr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
+    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; pthread_mutex_unlock(&mu);
     // screens ask only for values the survey says are offered, so until it has run they may want nothing (DATA does):
     // while our screen shows, finding the engine computer and surveying it counts as wanted
-    if(!any)any=wflags!=0||E.scan_state!=SCAN_IDLE; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
-    if(demo){ if(dr)demo_dtc(dr); if(pq)probe_run(pq-1); demo_step(); demo_scan(); publish(); }
+    if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
+    if(demo){ if(dr)demo_dtc(dr); demo_step(); publish(); }
     else { obd_connect();
       if(dr)dtc_run(dr);
-      else if(pq)probe_run(pq-1);                                     // live values wait meanwhile (about 20 s for reading 0)
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: ask the car nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
-      else if(E.scan_state==SCAN_RUNNING)scan_step();                 // live values wait while the scan runs
       else { if(!surveyed&&now()>=survey_at)survey();
         if(ecu_ok&&(wflags&W_BOOST))boost_step();
-        poll_wanted(); poll_xwanted(); if(E.scan_state==SCAN_WATCHING&&(wflags&W_SCAN))scan_watch(5); }
+        poll_wanted(); poll_xwanted(); }
       set_status(); publish(); }
     double left=ps+pass-now(); if(left>0)usleep((useconds_t)(left*1e6)); }
   return 0; }
@@ -417,12 +352,30 @@ static void totals_save(void){ char b[2048],tmp[300]; static int logged;
   if(!f){ if(!logged++)LOG("cannot write %s (%s); fuel totals are not kept",tmp,strerror(errno)); return; }
   int ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
   if(ok&&!rename(tmp,trips)){ if(!logged++)LOG("fuel totals saved to %s (every 30 s while they change)",trips); } else if(!logged++)LOG("writing %s failed",trips); }
+// The stop-light question (docs/gauge.md, POWER): does the automatic let go of the drive at a standstill in D, and
+// how would that show? While the car stands with the engine running, screens.c asks for the transmission values in
+// the background (pw_stop_wants), and this logs them raw every 2 s for the first 3 minutes of each stop.
+static void stop_log(const Car*c){ static double since=-1, next; char b[512]; int n;
+  const Pid*s=&c->pid[0x0D],*r=&c->pid[0x0C];
+  if(!s->n||c->t-s->t>3)return;                                            // speed not being read
+  if(s->b[0]>0){ if(since>=0)LOG("stop: moving again after %.0f s",c->t-since); since=-1; return; }
+  if(r->n<2||c->t-r->t>3||!(r->b[0]<<8|r->b[1]))return;                    // rpm not read yet, or the engine is off
+  if(since<0){ since=next=c->t; LOG("stop: standing with the engine running; the transmission every 2 s for 3 minutes"); }
+  if(c->t<next||c->t-since>180)return; next=c->t+2;
+  const Pid*l=&c->pid[0x04],*f=&c->pid[0x9D];
+  n=snprintf(b,sizeof b,"stop %3.0fs: rpm %d",c->t-since,(r->b[0]<<8|r->b[1])/4);
+  if(l->n&&c->t-l->t<3)n+=snprintf(b+n,sizeof b-n," load %d%%",l->b[0]*100/255);
+  if(f->n>=2&&c->t-f->t<3)n+=snprintf(b+n,sizeof b-n," fuel %.2fg/s",(f->b[0]*256+f->b[1])*0.02);
+  static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC_SLIP,X_TCC,X_TQ_ACT};
+  for(unsigned k=0;k<sizeof X/sizeof*X;k++){ const Pid*d=&c->x[X[k]]; n+=snprintf(b+n,sizeof b-n," %04x=",XREQ[X[k]].did);
+    if(!d->n||c->t-d->t>3)n+=snprintf(b+n,sizeof b-n,"--"); else for(int j=0;j<d->n&&j<4;j++)n+=snprintf(b+n,sizeof b-n,"%02x",d->b[j]); }
+  LOG("%s",b); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
-  screen_update(&view);
+  screen_update(&view); stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
   pthread_mutex_lock(&mu); memcpy(sh_want,w,sizeof w); memcpy(sh_xwant,x,sizeof x); sh_flags=f; sh_shown=shown; pthread_mutex_unlock(&mu);
   totals_save(); }
@@ -460,17 +413,14 @@ static void doom_frame(int shown){ DoomIn in;
   if(wr(din,&in,sizeof in)){ doom_gone("went away"); return; }
   dwait=1; doom_read(dstat==DOOM_RUNNING?60:0); }
 
-// act on what a screen asked for; returns 1 if it wants CarPlay back (the caller tells the injector)
+// act on what a screen asked for; returns what to tell the injector: 'C' CarPlay back, 'M' stop CarPlay for mirroring, 0 nothing
 static int act(int a){
   if(a==ACT_READ_DTC||a==ACT_CLEAR_DTC){ LOG("screen asked to %s trouble codes",a==ACT_CLEAR_DTC?"clear":"read");
     pthread_mutex_lock(&mu); if(a==ACT_CLEAR_DTC||!dtc_req)dtc_req=a==ACT_CLEAR_DTC?2:1; pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }   // busy at once, so the screen never sees the old state
-  if(a==ACT_MIRROR_TEST){ LOG("screen asked for the mirroring experiment: starting /mnt/UPAN/mt2.sh");      // docs/airplay.md
-    if(system("[ -f /mnt/UPAN/mt2.sh ] && (sh /mnt/UPAN/mt2.sh 10 manual > /dev/null 2>&1 &)")){} }
-  if(a==ACT_SCAN||a==ACT_SCAN_STOP){ pthread_mutex_lock(&mu); scan_req=a==ACT_SCAN?1:2; pthread_mutex_unlock(&mu); }
-  if(a>=ACT_PROBE0&&a<=ACT_PROBE2){ pthread_mutex_lock(&mu); probe_req=a-ACT_PROBE0+1; pub.probe_busy=1; pthread_mutex_unlock(&mu); }
   if(a==ACT_DOOM_START){ LOG("screen asked to start doom again"); doom_status(DOOM_OFF); }
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
-  return a==ACT_CARPLAY; }
+  if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
+  return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
 
 int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; double fps=10; int nframes=100;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
@@ -502,14 +452,14 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
         else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code);
-          if(act(screen_action())){ uint8_t h[5]={0,0,0,0,'C'}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } } } }
+          int t=act(screen_action()); if(t){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } } } }
       if(!running){ if(now()>=wants_at){ tick(0); doom_frame(0); wants_at=now()+0.2; } continue; }   // CarPlay showing: only what the fuel totals need is read
     }
     double fs=now();
     tick(1);
     doom_frame(1);
     screen_draw(&view);
-    if(act(screen_action())&&!fo){ uint8_t h[5]={0,0,0,0,'C'}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
+    int t=act(screen_action()); if(t&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
     pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO;
     x264_nal_t*nal; int nn; x264_picture_t po; double e0=now(); int sz=x264_encoder_encode(enc,&nal,&nn,&pic,&po); st_enc+=now()-e0; st_n++;
     if(sz<0){ LOG("encode error"); sleep(1); continue; }

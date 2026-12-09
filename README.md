@@ -16,7 +16,7 @@ its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle
 | Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car, about 10 frames/s |
 | Commander knob, Back, Home, NAV and MEDIA drive our screens while they show; calls and track skip still reach the phone | Working in the car |
 | Desktop simulator for writing screens (`sim/index.html`) | Working |
-| DOOM, parked: commander knob, plus the steering wheel to turn and the brake to fire (`docs/doom.md`) | Runs in the car at about 9 frames/s; brake works; **steering wheel not found yet** (TESTS > WHEEL) |
+| DOOM, parked: commander knob, plus the steering wheel to turn and the brake to fire (`docs/doom.md`) | Runs in the car at about 9 frames/s; steering wheel and brake work |
 | AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Receiver works on the dongle and the car accepts such a stream; **the complete path has not run in the car yet** |
 | Fix for "navigation quits two seconds after it starts" on this dongle | Cause found (the car claims turn-by-turn); fix is on by default, **not yet confirmed** |
 | Root shell over SSH, flash backup, protocol notes | Done |
@@ -79,7 +79,6 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`) |
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
-| `tools/mirror_test.sh` | The parked-car experiment behind TESTS > AIRPLAY |
 | `tools/hu.c`, `tools/optest.c`, `tools/encbench.c` | Stand-in head unit for desk tests, OBD link test, encoder benchmark |
 | `tools/build_all.sh` and the `build*.sh` beside it | Build from source |
 | `clip/` | Make a test clip the car can decode in the middle of a CarPlay session |

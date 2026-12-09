@@ -51,11 +51,14 @@ to check when a tile reads wrong or stays at `--`.
 
 **FUEL** works out mpg from `01 0D` (speed) and `01 9D` (engine fuel rate, grams a second, the engine
 computer's own figure; this car offers it). Where `9D` is missing it falls back to airflow and commanded lambda
-(`01 10`, `01 44`). Gallons are grams / 2820 (gasoline at 0.745 kg/L). Each new sample is integrated against
-the one before, so the totals do not depend on the frame rate. Three columns:
+(`01 10`, `01 44`). Gallons are grams / 2820 (gasoline at 0.745 kg/L), times 1.10 (`FUEL_CAL`): on the first
+drive (2026-12-08) the trip read 25.1 mpg against the car's 22.8, and outside mpg tools run high on these cars. Each
+new sample is integrated against the one before, so the totals do not depend on the frame rate. The screen shows
+two columns, TRIP and TANK, with mpg, miles, gallons and coasting miles. Three sets are kept:
 
 - TRIP: since the car started. The dongle starts with the car, so this restarts by itself.
-- LAST: the trip before (once it had half a mile, so switching on to sit in the car does not replace it).
+- LAST: the trip before (once it had half a mile, so switching on to sit in the car does not replace it). Not
+  shown since 2026-12-08; it still feeds the range when TANK has under 20 miles.
 - TANK: since the last fill-up. A fill-up is the smoothed fuel level (`01 2F`, 20 s smoothing) standing 10
   points (about 1.3 gal) above the lowest it has been since the last fill-up, for 20 s while stopped. That
   catches a fill-up with the car off (against the level stored at switch-off) and one with the ignition on.
@@ -67,6 +70,27 @@ times the tank's mpg, or the trip's, or 26 until one has 20 miles. Speed and fue
 and fuel level once a second **also while CarPlay shows**, so the totals cover the whole drive. That is the
 first time the gauge asks the car anything while hidden; `fuel_bg_off.txt` on the stick stops it.
 
+FUEL has two pages; turning the knob flips between them. The second, TIPS, shows where this drive's fuel went
+(cruising, under boost, idling: they add up to the trip's gallons) and mpg in five speed bands on the left, and one
+tip on the right: a headline and a line or two. Tips change every 10 s; a press shows the next one. While there are
+tips, the first page's bottom line says how many. Simulator only so far (2026-12-08). The tips:
+
+- Engine still warming up (coolant under 70 C / 158 F). While standing over 30 s: driving warms it faster than idling.
+- A low tire: 3 psi or more under the door sticker's 36 (`TIRE_PSI`).
+- A/C on below 65 F outside. The A/C is 7E0 `22 099B` (0 off, 1 on), listed by OBDb for the 2023 Mazda 3 but not
+  yet seen on this car; the gauge log shows its first answer, or that it was refused.
+- Share of the drive's fuel burnt under boost, from 25% on (manifold pressure above the barometer).
+- MPG by speed band on this drive, when a band of 65 mph and up is 2 mpg or more worse than a slower one (2 miles in each).
+- Share of the drive's fuel spent idling, from 15% on.
+- What the A/C costs, in gallons an hour: fuel rate standing still with a warm engine, A/C on against off, 30 s of each.
+
+For the tips the gauge also reads, while CarPlay shows: manifold pressure (`01 0B`) 5 times a second (not while BOOST
+shows, which reads its own), the A/C every 3 s or so, coolant every 10 s, outside air and barometer every minute and the
+tires every 2 minutes. About 6 more readings a second.
+
+Recommended gear: this car does not offer `01 65` (its answer to `01 60` is `67 18 00 01`), so there is none to show.
+It does offer `01 A4`, the gear actually engaged.
+
 **CAR** shows one page of health values and opens CODES on a press. It reads trouble codes once, on the first
 visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's Mazda 3 list
 (github.com/OBDb/Mazda-3). Only oil temperature is verified on this car. The first answer to each is logged
@@ -76,7 +100,7 @@ visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's 
 |---|---|---|
 | Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The gauge adds an adapter filter for 726 the first time |
 | Tire temperature | `22 D926`-`D929` at 726 = A - 50 C | not tried |
-| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. TESTS > OIL SCAN finds it (`docs/testing.md`). CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0 |
+| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. A full scan of 7E0 (TESTS > OIL SCAN, 10-15 minutes) was written and removed unrun (2026-12-08); `git log` has it. CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0 |
 | Oil life | `22 054B` at 7E0 = A % | not tried |
 | Oil temperature | `22 1310` at 7E0 | verified |
 | Battery | `01 42` volts; charge `22 4028` at 7E0 = A % | `42` offered; `4028` not tried |
@@ -87,8 +111,7 @@ visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's 
 
 See `docs/doom.md`. For the gauge it is one more screen asking for mode 22 values (`XREQ[]`): the steering wheel
 fast, five brake candidates about 5 a second (the learned one fast), and speed. A mode 22 request refused 3 times
-or unanswered 6 times in a row is dropped for the run (`Car.xdead`). WHEEL FINDER's readings (`ACT_PROBE0-2`) run
-on the OBD thread like the trouble-code reads; live values wait meanwhile.
+or unanswered 6 times in a row is dropped for the run (`Car.xdead`).
 
 ## Screens and the commander
 
@@ -108,8 +131,6 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   (at most 20/s), plus the boost set (`W_BOOST`: 0B, the wide pressure and one of the five slow values, 10 times
   a second, the same as the frame rate). Every mode 01 answer lands raw in `Car.pid[]` with its time; screens decode what they show. A PID
   that times out is left alone for 2 s. Until the survey has run, a showing screen counts as wanting it.
-- **Identifier scan.** TESTS > OIL SCAN: `ACT_SCAN` makes the thread read `22 0000`-`FFFF` on 7E0 (likely ranges
-  first, 60 ms timeout, 150 ms at a time), logging every answer. Live values wait meanwhile.
 - **Mode 22 values.** `xwant[X_..]` from `screen_wants()`, at most 4 per pass, 100 ms timeout. A timeout leaves
   the value alone for 5 s.
 - **Trouble codes.** A screen asks with `ACT_READ_DTC` / `ACT_CLEAR_DTC`. Reading asks modes 03, 07 and 0A
@@ -134,7 +155,7 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 ## Not yet tested in the car
 
 - The OBD thread (boost still read 10 times a second, as before)
-- DATA (every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
+- DATA (TESTS > DATA: every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
   with the engine running)
 - FUEL (whether `9D` gives sensible numbers; trip mpg against the car's own) and the reading while hidden
 - CAR: every mode 22 request, and whether the Tactrix takes a third filter (726)

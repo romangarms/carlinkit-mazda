@@ -3,7 +3,7 @@
 // converts the result to RGBA for a canvas. No encoder and no OBD here: this shows what a screen draws.
 // It also plays the engine computer: the mode 01 values this Mazda offers, made up from the sliders, the mode 22
 // values in XREQ (tires, odometer, ...), and trouble codes that can be read and cleared.
-// For DOOM it plays the steering wheel (760 22 2B0A, for WHEEL FINDER to find) and a brake (760 22 2B0D) from the
+// For DOOM it plays the steering wheel (730 22 3302, as the car answers) and a brake (760 22 2B0D) from the
 // page's controls, and stands in
 // for the doom process: no game, a striped room that turns, moves and flashes the way the game would be told to.
 #include <stdio.h>
@@ -14,20 +14,20 @@
 #define EXPORT(n) __attribute__((export_name(#n)))
 static uint8_t Y[SW*SH],U[SW*SH/4],V[SW*SH/4],RGBA[SW*SH*4];
 static Car car;
-static double scan_t0, mph, rpm, fuel_pct=62, tire_psi=36, odo_km=23456, odo_t=-1, wheel_deg; static int has_codes, cleared, brake;
+static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=-1, wheel_deg; static int has_codes, cleared, brake, ac;
 // what this car answers to 01 00, 01 20, .. 01 80 (logged on the real car)
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP); screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),
-// 13 tire pressure (psi; the four tires differ a little from it), 14 steering wheel (degrees, + left), 16 brake pedal down
+// 13 tire pressure (psi; the four tires differ a little from it), 14 steering wheel (degrees, + left), 16 brake pedal down,
+// 17 A/C on, 18 outside air (deg F)
 EXPORT(sim_set) void sim_set(int field,double v){ if(field==0)car.have=v!=0; else if(field==1)car.boost_psi=v; else if(field>=2&&field<2+T_COUNT)car.tile[field-2]=(int)v;
   else if(field==6)car.clock_ok=v!=0; else if(field==7)car.hour=(int)v; else if(field==8)car.minute=(int)v;
   else if(field==9)mph=v; else if(field==10)rpm=v; else if(field==11){ if((v!=0)!=has_codes)cleared=0; has_codes=v!=0; }
-  else if(field==12)fuel_pct=v; else if(field==13)tire_psi=v; else if(field==14)wheel_deg=v; else if(field==16)brake=v!=0; }
+  else if(field==12)fuel_pct=v; else if(field==13)tire_psi=v; else if(field==14)wheel_deg=v; else if(field==16)brake=v!=0; else if(field==17)ac=v!=0; else if(field==18)out_f=v; }
 static char status[48]; EXPORT(sim_status_buf) char*sim_status_buf(void){ return status; }       // page writes a C string here, then calls sim_frame
 
-static int sim_probe(int tx,int did,uint8_t*b);            // WHEEL FINDER's made-up module, further down
 // ---- the engine computer
 static int offered(int p){ int k=(p-1)/32,b=(p-1)%32; return p>0&&k<car.sup_n&&(car.sup[k][b/8]>>(7-b%8)&1); }
 static int clampi(double v,int lo,int hi){ return v<lo?lo:v>hi?hi:(int)v; }
@@ -35,6 +35,34 @@ static void set(int p,int n,const int*b,double t){ Pid*d=&car.pid[p]; d->n=(uint
 #define SETB(p,...) do{ static const int n_=sizeof((int[]){__VA_ARGS__})/sizeof(int); int b_[]={__VA_ARGS__}; set(p,n_,b_,t); }while(0)
 #define W16(v) clampi(v,0,65535)>>8, clampi(v,0,65535)&255
 static int codes_now(void){ return has_codes&&!cleared; }
+// POWER's values (X_GEAR..X_FAN), made up from the sliders: a six-speed shifting on road speed, the converter locked
+// from 3rd gear above 25 mph, the rear coupling at 60% pulling away hard (a front wheel spinning then), the fan above 212 F
+static void w16(uint8_t*b,int v){ b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; }
+static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){ static const double R[6]={3.552,2.022,1.452,1.0,0.708,0.599};
+  int g=mph<12?1:mph<22?2:mph<35?3:mph<45?4:mph<55?5:6, lock=g>=3&&mph>25, hard=rpm>0&&mph<20&&load>50;
+  double slip=rpm<=0?0:mph<1?rpm:lock?4:80+load*3, nm=load*0.9/100*420, boost=car.boost_psi, kmh=mph*1.609;
+  double cpl=rpm<=0?0:hard?60:load>30?15:3, comp=(out_f-32)*5/9+10+fmax(0,boost)*4;
+  d->n=2;
+  switch(i){
+  case X_GEAR: d->b[0]=(uint8_t)(rpm>0?g:0); d->n=1; break;
+  case X_LEVER: d->b[0]=rpm>0?40:70; d->n=1; break;
+  case X_RATIO: w16(d->b,(int)(R[g-1]*4096)); break;
+  case X_LINE_P: w16(d->b,(int)((350+load*10)/2)); break;
+  case X_TURBINE: w16(d->b,(int)(fmax(0,rpm-slip)*4)); break;
+  case X_TCC_SLIP: w16(d->b,(int)(slip*4)); break;
+  case X_TCC: d->b[0]=(uint8_t)lock; d->n=1; break;
+  case X_TQ_ACT: w16(d->b,(int)(nm*50)); break;
+  case X_COUPLING: d->b[0]=(uint8_t)clampi(cpl*51/20,0,255); d->n=1; break;
+  case X_WHEELS: { double sp=hard?8:0; d->b[0]=(uint8_t)clampi(kmh/1.28,0,255); d->b[1]=(uint8_t)clampi((kmh+sp)/1.28,0,255);
+    d->b[2]=d->b[3]=(uint8_t)clampi(kmh/1.28,0,255); d->n=4; break; }                         // FR FL RR RL
+  case X_BOOST_DES: w16(d->b,(int)((kpa+8)/100*6400)); break;
+  case X_WGDC: w16(d->b,(int)((boost>2?30+boost*2:5)*32768/100)); break;
+  case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi((comp+39.4)*8/5,0,255); d->n=1; break;
+  case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
+  case X_TIP: w16(d->b,(int)((kpa+3)*0.145038*903.81)); break;
+  case X_MCT: d->b[0]=(uint8_t)clampi(iat+5,0,255); d->n=1; break;
+  case X_FAN: w16(d->b,(int)((cool>100?60:0)*13107/40)); break;
+  default: d->n=0; } }
 // plausible answers for every offered value, from the sliders plus slow wobbles
 static void fill(double t){
   double ckph=mph*1.609, kpa=fmax(20,101.3+car.boost_psi*6.895), load=rpm>0?fmin(100,kpa/2.2):0, w=sin(t*1.3), w2=sin(t*0.37);
@@ -79,7 +107,7 @@ static void fill(double t){
     case 0x43: SETB(p,W16(load*2.55*kpa/101.3)); break;
     case 0x44: SETB(p,W16((car.boost_psi>12?0.82:1.0)*32768)); break;
     case 0x45: SETB(p,clampi(thr*2.4,0,255)); break;
-    case 0x46: SETB(p,62); break;
+    case 0x46: SETB(p,clampi((out_f-32)*5/9+40.5,0,255)); break;
     case 0x47: SETB(p,clampi((thr*0.8+18)*2.55,0,255)); break;
     case 0x49: SETB(p,clampi((thr*0.8+15)*2.55,0,255)); break;
     case 0x4A: SETB(p,clampi((thr*0.4+7)*2.55,0,255)); break;
@@ -105,9 +133,11 @@ static void fill(double t){
   if(odo_t>=0)odo_km+=ckph*(t-odo_t)/3600; odo_t=t;
   static const double tire_off[4]={0.2,-0.4,-1.0,-0.6};
   for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&car.x[i]; d->t=t; d->n=1;
-    if(i==X_STEER){ uint8_t b[8]={0}; int n=sim_probe(XREQ[i].tx,XREQ[i].did,b); memcpy(d->b,b,8); d->n=(uint8_t)n; continue; }
+    if(i==X_STEER){ int v=0x1ED7+(int)(wheel_deg*(0x2221-0x1ED7)/180); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }   // as the car: 180 degrees left = 2221
     if(i==X_BRAKE_P){ int v=brake?1800:40+(int)(3*w); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }
-    if(i>X_STEER){ d->n=0; car.xdead|=1u<<i; continue; }               // the other candidates: refused, as most will be on the car
+    if(i==X_AC){ d->b[0]=(uint8_t)ac; continue; }
+    if(i>=X_GEAR){ if(rpm>0||i==X_LEVER||i==X_WHEELS)power_x(i,d,kpa,load,iat,cool); else d->n=0; continue; }
+    if(i>X_STEER){ d->n=0; car.xdead|=1ull<<i; continue; }               // the other candidates: refused, as most will be on the car
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=clampi((tire_psi+tire_off[i-X_TIRE_FL]+0.05*w2)*5,0,253);
     else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=clampi(21+mph/10+i-X_TTEMP_FL+50,0,253);
     else if(i==X_OIL_LEVEL)d->b[0]=71;
@@ -116,38 +146,11 @@ static void fill(double t){
     else if(i==X_OIL_TEMP){ double o=car.tile[T_OIL]==NOVAL?95:(car.tile[T_OIL]-32)*5/9.0; int v=clampi((o+40)*100,0,65535); d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
     else if(i==X_ODO){ int k=(int)odo_km; d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } }
 }
-// WHEEL FINDER: a module 760 with a few identifiers in the probed ranges; 2B0A is the wheel in tenths of a degree
-static int sim_probe(int tx,int did,uint8_t*b){ if(tx!=0x760)return 0;
-  if(did==0x2B0A){ int v=(int)(wheel_deg*10); b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; b[2]=0; return 3; }
-  if(did==0x2B0D){ int v=brake?1800:40; b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; return 2; }
-  if(did==0x3302){ b[0]=0x1E; b[1]=0x78; return 2; }                                    // the constant the real car gives
-  if(did%23)return 0; b[0]=(uint8_t)did; b[1]=(uint8_t)(did*7); b[2]=(uint8_t)(car.t*5); return 3; }  // the last byte counts up
-static int probe_job; static double probe_at;
-static void probe_step(void){ if(!probe_job||car.t<probe_at)return; int k=probe_job-ACT_PROBE0; uint8_t b[8];
-  if(!k){ car.probe_n=0; car.probe_pos=0; for(int r=0;r<PROBE_NR;r++)for(int did=PROBE_RANGES[r].lo;did<=PROBE_RANGES[r].hi;did++){ car.probe_pos++; memset(b,0,8);
-      int n=sim_probe(PROBE_RANGES[r].tx,did,b); if(n&&car.probe_n<PROBE_MAX){ ProbeHit*h=&car.probe[car.probe_n++]; memset(h,0,sizeof*h); h->tx=PROBE_RANGES[r].tx; h->did=(uint16_t)did; h->n=(uint8_t)n; memcpy(h->b[0],b,n); } } }
-  else for(int i=0;i<car.probe_n;i++){ ProbeHit*h=&car.probe[i]; sim_probe(h->tx,h->did,b); memcpy(h->b[k],b,h->n); }
-  car.probe_busy=0; car.probe_done=k+1; probe_job=0; }
 // trouble codes: a read or clear takes a moment, like on the car
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
-// identifier scan: a made-up engine computer. About one identifier in 37 answers; 22 05C3 is planted as the oil level,
-// 62 mm and creeping up 1 mm a minute from the start of the scan (as after a drive). The real scan takes 10-15
-// minutes; this one 20 s.
-#define SIM_OIL_DID 0x05C3
-static int sim_did(int did,double t,uint8_t*b){ unsigned h=(unsigned)did*2654435761u;
-  if(did==SIM_OIL_DID){ b[0]=(uint8_t)(62+(t-scan_t0)/60); return 1; }
-  if(h%37)return 0; int n=1+(h>>8)%3; for(int i=0;i<n;i++)b[i]=(uint8_t)(h>>(8*i+4)); return n; }
-static void scan_step(void){ uint8_t b[4];
-  if(car.scan_state==SCAN_RUNNING)for(int k=0;k<330&&car.scan_pos<=0xFFFF;k++,car.scan_pos++){ int did=scan_did(car.scan_pos), n=sim_did(did,car.t,b); if(!n)continue; car.scan_answers++;
-      if(car.scan_n<SCAN_MAX&&scan_match(b,n)){ ScanHit*h=&car.scan[car.scan_n++]; h->did=(uint16_t)did; h->n=(uint8_t)n; memcpy(h->b,b,n); memcpy(h->b0,b,n); } }
-  if(car.scan_state==SCAN_RUNNING&&car.scan_pos>0xFFFF)car.scan_state=SCAN_WATCHING;
-  if(car.scan_state!=SCAN_IDLE)for(int i=0;i<car.scan_n;i++){ ScanHit*h=&car.scan[i]; sim_did(h->did,car.t,b); memcpy(h->b,b,h->n); } }
 static void act(int a){
-  if(a==ACT_SCAN){ car.scan_state=SCAN_RUNNING; car.scan_pos=car.scan_answers=car.scan_n=0; scan_t0=car.t; return; }
   if(a==ACT_DOOM_START){ doom_on=0; return; }
-  if(a>=ACT_PROBE0&&a<=ACT_PROBE2){ probe_job=a; probe_at=car.t+(a==ACT_PROBE0?3:0.8); car.probe_busy=1; if(a==ACT_PROBE0)car.probe_done=0; return; }
-  if(a==ACT_SCAN_STOP){ car.scan_state=car.scan_state==SCAN_RUNNING?SCAN_WATCHING:SCAN_IDLE; return; }
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
 static void dtc_step(void){ if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
@@ -194,7 +197,7 @@ static void wants_text(void){ uint8_t w[256],xw[X_COUNT]; int r=screen_wants(w,x
 static uint8_t clamp(int v){ return v<0?0:v>255?255:v; }
 EXPORT(sim_frame) uint8_t*sim_frame(double t){ car.t=t; memcpy(car.status,status,sizeof car.status); car.status[sizeof car.status-1]=0;
   if(car.have)fill(t);                                    // no engine data: the values age and show as --
-  dtc_step(); scan_step(); probe_step(); screen_update(&car); doom_step(); screen_draw(&car); took(screen_action()); wants_text();
+  dtc_step(); screen_update(&car); doom_step(); screen_draw(&car); took(screen_action()); wants_text();
   for(int j=0;j<SH;j++)for(int i=0;i<SW;i++){ int y=Y[j*SW+i]-16,u=U[(j/2)*(SW/2)+i/2]-128,v=V[(j/2)*(SW/2)+i/2]-128; uint8_t*p=RGBA+4*(j*SW+i);
     p[0]=clamp((298*y+409*v+128)>>8); p[1]=clamp((298*y-100*u-208*v+128)>>8); p[2]=clamp((298*y+516*u+128)>>8); p[3]=255; }
   return RGBA; }

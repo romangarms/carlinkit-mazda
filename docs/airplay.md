@@ -101,12 +101,14 @@ and reconnecting CarPlay by tapping the dongle on the phone afterwards is fine.
 
 Test clips: `ffmpeg -f lavfi -i testsrc2=size=1040x480:rate=30:duration=8 ... -c:v libx264 -profile:v high
 -level 3.1 -bf 0 -refs 1 -g 60 -b:v 1500k -x264-params aud=0:repeat-headers=1:threads=1`, then
-`-bsf:v filter_units=remove_types=6`. Test script: `tools/mirror_test.sh` (on the stick as `mt2.sh`).
+`-bsf:v filter_units=remove_types=6`. Test script: `tools/mirror_test.sh` (on the stick as `mt2.sh`; removed 2026-12-08 with its screen, see `git log`).
 
 Still open, parked car only: does the Mazda show a clip with different parameter sets after a fake connect,
 and what does it do with 1040x480.
 
 ## Running the car test
+
+(The MIRROR TEST screen and its script were removed on 2026-12-08, once MIRROR worked. Kept as a record.)
 
 There is no SSH in the car, so the test is started from our own screens: toggle to the gauges, press Home, open
 TESTS, then AIRPLAY (the MIRROR TEST screen), press the knob to arm, press again to start (Back cancels). Parked only. It stops
@@ -169,3 +171,24 @@ faked reconnect, and how visible the two-second switch is.
 
 Also fixed: `mitm -W` waits for `fakeiOSDevice`'s socket with inotify and takes its place at once. The shell loop that
 did this before lost the race with the hub about one boot in ten (nothing of ours worked until a replug).
+
+## In the car: no picture while CarPlay runs (2026-12-08)
+
+First car try (logs/car46): the phone picked "Mazda Mirror" under Screen Mirroring and showed it as connected, but it
+opened only an audio stream, never the video stream, and closed the session after 30 s. No frame reached `mitm`, so the
+car kept showing our screens. At the desk the same phone mirrored with CarPlay up, but there the dongle talked to our
+stand-in head unit, not the car. So iOS apparently will not mirror while it runs CarPlay in a car.
+
+The way round it is the one the parked MIRROR TEST already proved: stop CarPlay on the phone side first.
+
+- **MIRROR tile** (home screen): press the knob and our screen asks `mitm` (`'M'` from `gauge`) to run
+  `/script/phone_link_deamon.sh CarPlay stop`. The car loses CarPlay and our screen goes away. On the phone:
+  Control Center, Screen Mirroring, Mazda Mirror. When the stream arrives, `mitm` fakes a connect as before.
+- **Back to CarPlay:** when mirroring stops on the phone, when call decline is held, or after 240 s with no mirroring,
+  `mitm` tells the car the phone left and starts the phone side again. If CarPlay does not come back, tap the dongle
+  on the phone. The phone may leave the dongle's Wi-Fi meanwhile; parked only, so that is fine.
+- **Receiver:** the key now lives on the stick (`airmirror.pem`) and the port is fixed at 39300 (39400 for the video),
+  so the phone sees the same receiver every boot. `-e` logs everything the library says until 60 mirrored frames have
+  arrived (at most 4000 lines), so the next `carN.mirror.log` shows which streams the phone asked for.
+
+Not yet tried in the car.

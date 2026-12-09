@@ -27,8 +27,8 @@ The dongle mounts the stick at `/mnt/UPAN`.
 | `ssh/dropbear` | ludwig-v repo, `Custom_Firmware/Scripts/Dropbear/dropbear` | SSH server |
 | `tools/mitm`, `gauge`, `airmirror`, `doom`, `desk.sh`, `test.h264`, `hu`, `optest`, `encbench` | `prebuilt/` or `build/` | Copied to `/tmp` on the dongle and run from there |
 | `doom1.wad` | you (shareware Doom, never in the repo) | Game data for DOOM (`docs/doom.md`). Read from the stick while playing |
-| `mt2.sh`, `mirror_*.h264` | `tools/mirror_test.sh`, made by `make_stick.sh` | The MIRROR TEST screen's experiment and its clips |
 | `car_test.txt` | `stick/car_test.txt` | If present, `desk.sh car` starts at power-up: pass-through, gauges, mirroring |
+| `airmirror.pem` | made by `airmirror` on first use | The AirPlay receiver's key, kept so the phone sees the same receiver every boot |
 
 Switches: create an empty file with this name on the stick.
 
@@ -50,9 +50,8 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 | `logs/N/` | One folder per start: `ttyLog_at_insert.txt`, `ttyLog_live.txt` (the dongle's own log, followed while the stick stays in), `dmesg.txt`, `info.txt` |
 | `logs/carN.log` | Pass-through log of each in-car start: every message between the dongle's halves except video, audio (one line per audio stream instead), play-position updates and the car's GPS |
 | `logs/carN.gauge.log` | Adapter, engine computer, which requests were chosen, frame rate |
-| `logs/carN.mirror.log` | AirPlay receiver: connections and stream sizes |
+| `logs/carN.mirror.log` | AirPlay receiver: connections, what the phone asked for, stream sizes |
 | `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level, rewritten every 30 s while they change |
-| `logs/mirrorN.log` | Runs of the MIRROR TEST screen |
 | `linkfix.txt` | A line each time the CarPlay launcher had to be restarted |
 | `car_attempts` | In-car starts begun but not finished; arming stops at 3. Reset by writing `0`, or re-run `make_stick.sh` |
 

@@ -21,7 +21,6 @@ echo "start-up image and tools:"
 put "$(pick U2W_AUTOKIT_Update.img)" "$S/U2W_AUTOKIT_Update.img"
 for f in hu mitm gauge airmirror optest encbench doom test.h264; do put "$(pick $f)" "$S/tools/$f"; done
 put tools/desk.sh "$S/tools/desk.sh"
-put tools/mirror_test.sh "$S/mt2.sh"
 
 # SSH server: a static dropbear from ludwig-v's repository (not ours to redistribute, so it is fetched)
 if [ ! -s "$S/ssh/dropbear" ]; then
@@ -39,16 +38,6 @@ else
   else echo "SSH keys: none found. Put your public key in $S/authorized_keys (one per line), or make one with: ssh-keygen -t ed25519"; fi
 fi
 
-# clips for the MIRROR TEST screen (optional; needs ffmpeg): a test pattern with a white border and a running frame counter
-if command -v ffmpeg >/dev/null 2>&1; then
-  echo "mirror test clips:"
-  clip(){ [ -s "$S/$5" ] && { echo "  $5 (already there)"; return; }
-    ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=$1x$2:rate=30:duration=8" \
-      -vf "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=6" -c:v libx264 -profile:v high -level $4 -pix_fmt yuv420p -bf 0 -refs 1 -g 60 -b:v 1500k \
-      -x264-params "aud=0:repeat-headers=1:threads=1" -bsf:v filter_units=remove_types=6 -f h264 "$S/$5" && echo "  $5" || { rm -f "$S/$5"; echo "  $5 FAILED (the MIRROR TEST screen will skip it)"; }; }
-  clip 1280 480 44 3.1 mirror_1280.h264; clip 1560 720 64 4.0 mirror_1560x720.h264; clip 332 720 40 3.1 mirror_332x720.h264
-else echo "mirror test clips: skipped (no ffmpeg). Only the MIRROR TEST screen needs them."; fi
-
 if [ $CAR = 1 ]; then cp stick/car_test.txt "$S/car_test.txt"; rm -f "$S/car_running"; echo 0 > "$S/car_attempts"; echo "in-car start: armed (car_test.txt)"
 else rm -f "$S/car_test.txt"; echo "in-car start: not armed"; fi
 sync 2>/dev/null || true
@@ -56,8 +45,8 @@ cat <<'TXT'
 
 Done. Eject the stick properly, then:
   In the car   stick into the dongle (through the hub, with the Tactrix if you have one) BEFORE the dongle gets power.
-               CarPlay comes up as usual. Hold call-decline to switch to our screens; "Mazda Mirror" appears under
-               Screen Mirroring on the phone after about half a minute.
+               CarPlay comes up as usual. Hold call-decline to switch to our screens; to mirror the phone (parked),
+               open MIRROR on our home screen and press the knob first: iOS will not mirror during CarPlay.
   At a desk    power the dongle, join its Wi-Fi, then: ssh root@192.168.50.2
 Switches (empty files on the stick): gauge_off.txt  mirror_off.txt  nav_fix_off.txt   Details: docs/stick.md
 TXT

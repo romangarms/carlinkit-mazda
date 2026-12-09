@@ -18,6 +18,7 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <sys/wait.h>
 
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
 static double t0; static volatile int stopflag=0; static void onsig(int x){(void)x;stopflag=1;}
@@ -95,7 +96,6 @@ static void pup_clip(int u,const uint8_t*vh,int have_vh){ if(!pf_on||now()<pf_ne
   uint32_t hd[4]={0x55aa55aa,20+n,6,~6u}; if(writen(u,hd,16)||writen(u,v,20)||writen(u,p,n)){ LOG("puppet: video write failed"); pf_on=0; return; }
   pf_sent++; if(pf_sent<=2||pf_sent%150==0)LOG("puppet: -> clip frame #%lu (%u bytes)",pf_sent,n); pfi=(pfi+1)%pfn; pf_next+=pf_dt; if(pf_next<now()-0.5)pf_next=now(); }
 
-static int live_fd=-1, ours_shown, live_shown, nav_fix, mir_block; static unsigned long nav_dropped, keys_held;
 // ---- audio (type 0x07) passes untouched; we only note what it looks like, to learn its format (GOALS: our own chime) ----
 // A run = messages in one direction with the same first 12 bytes (believed to be {decodeType, volume, audioType}, as in
 // Carlinkit's USB protocol). Logged when it starts, with its first 32 bytes, and when it ends (1 s without a message or a
@@ -125,6 +125,7 @@ static int quiet_28(const uint8_t*p,uint32_t n){ static unsigned long pos, gps; 
   else if(memmem(p,n,"LocationInformation",19)){ c=&gps; what="car GPS messages"; }
   if(!c)return 0; ++*c; if(*c%1000==0)LOG("%lu %s so far (not printed)",*c,what); return *c>1; }
 
+static int live_fd=-1, ours_shown, live_shown, nav_fix, mir_block; static unsigned long nav_dropped, keys_held;
 static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg; static uint32_t hn,need,got,type,cap; static int raw; static unsigned long lines;
   if(raw)return writen(h,b,r);
   for(ssize_t i=0;i<r;i++){
@@ -220,6 +221,20 @@ static int uconnect(const char*path){int s=socket(AF_UNIX,SOCK_STREAM,0);struct 
 enum { MIR_IDLE, MIR_TO_MIRROR, MIR_ON, MIR_TO_PHONE };
 typedef struct { uint8_t*p; uint32_t n; uint16_t w,h; } MF;
 static int mir_ls=-1, mir_fd=-1, mir_state, mir_step, mir_suspend, mir_need_phone_ps, mir_real_gone; static double mir_at;
+// iOS will not start Screen Mirroring while it runs CarPlay in a car (it opens only the audio part, logs/car46). So the
+// MIRROR screen asks us ('M' from the live source) to stop CarPlay on the phone side first (/script/phone_link_deamon.sh
+// CarPlay stop: the phone stays on the dongle's Wi-Fi, hub and car-facing program stay up; tested 2026-12-07). mir_phone_off
+// is then set, and CarPlay is started again when mirroring ends, when call decline is held, or after MIR_WAIT s without it.
+#define MIR_WAIT 240
+static int mir_phone_off; static double mir_off_until;
+static void run_bg(const char*cmd){ pid_t p=fork(); if(p<0){ LOG("could not start: %s",cmd); return; }   // without our sockets, so a daemon it starts cannot hold them open
+  if(p==0){ for(int fd=3;fd<1024;fd++)close(fd); setsid(); if(fork()==0){ execl("/bin/sh","sh","-c",cmd,(char*)0); _exit(127); } _exit(0); }
+  int st; waitpid(p,&st,0); }
+#define CP_ENV "export PATH=/tmp/bin:/sbin:/usr/sbin:/bin:/usr/bin LD_LIBRARY_PATH=/tmp/lib:/lib:/usr/lib; "
+static void phone_carplay_off(void){ mir_phone_off=1; mir_off_until=now()+MIR_WAIT; run_bg(CP_ENV "/script/phone_link_deamon.sh CarPlay stop >/dev/null 2>&1");
+  LOG("mirror: stopping CarPlay on the phone so it can start Screen Mirroring; CarPlay comes back when mirroring ends, on call decline held, or after %d s",MIR_WAIT); }
+static void phone_carplay_on(const char*why){ mir_phone_off=0; run_bg(CP_ENV "ps | grep -q '[p]hone_link_deamon.sh CarPlay' || /script/phone_link_deamon.sh CarPlay start >/dev/null 2>&1");
+  LOG("mirror: starting CarPlay on the phone again (%s); if it does not reconnect, tap the dongle on the phone",why); }
 static MF *mq; static int mqn, mqcap; static unsigned long mir_sent; static uint16_t mir_w, mir_h; static uint8_t mir_ps[256]; static uint32_t mir_psn;
 static void mq_clear(void){ for(int i=0;i<mqn;i++)free(mq[i].p); mqn=0; }
 static void mq_push(uint8_t*p,uint32_t n,uint16_t w,uint16_t h){ if(mqn==mqcap){ mqcap=mqcap?mqcap*2:64; mq=realloc(mq,mqcap*sizeof*mq); } mq[mqn].p=p; mq[mqn].n=n; mq[mqn].w=w; mq[mqn].h=h; mqn++; }
@@ -227,8 +242,9 @@ static int mir_video(int u,const uint8_t*vh,int have_vh,const uint8_t*p,uint32_t
   uint32_t hd[4]={0x55aa55aa,20+n,6,~6u}; mir_sent++; return writen(u,hd,16)||writen(u,v,20)||writen(u,p,n); }
 static uint32_t ps_len(const uint8_t*p,uint32_t n){ for(uint32_t i=0;i+4<n;i++) if(p[i]==0&&p[i+1]==0&&p[i+2]==1){ int t=p[i+3]&0x1f; if(t==1||t==5)return i>0&&p[i-1]==0?i-1:i; } return n; }
 static int has_nal(const uint8_t*p,uint32_t n,int want){ for(uint32_t i=0;i+4<n;i++) if(p[i]==0&&p[i+1]==0&&p[i+2]==1){ if((p[i+3]&0x1f)==want)return 1; i+=3; } return 0; }
-static void mir_begin(int to,int u){ if(to==MIR_TO_PHONE&&mir_real_gone){ // the real phone left while we were mirroring: just end it
-    pup_hold=0; mir_block=0; mir_real_gone=0; pup_send(u,4,0,0); mir_state=MIR_IDLE; LOG("mirror: ended; the phone's CarPlay had already gone, so the car side is told the phone left"); return; }
+static void mir_begin(int to,int u){ if(to==MIR_TO_PHONE&&(mir_real_gone||mir_phone_off)){ // CarPlay is not running behind us: just end it
+    pup_hold=0; mir_block=0; mir_real_gone=0; pup_send(u,4,0,0); mir_state=MIR_IDLE; LOG("mirror: ended; the phone's CarPlay was not running, so the car side is told the phone left");
+    if(mir_phone_off)phone_carplay_on("mirroring ended"); return; }
   mir_state=to; mir_step=0; mir_at=now(); }
 static void mir_tick(int u,int h,const uint8_t*vh,int have_vh){ if((mir_state!=MIR_TO_MIRROR&&mir_state!=MIR_TO_PHONE)||now()<mir_at)return;
   if(mir_step==0){ pup_hold=1; mir_block=1; pup_send(u,4,0,0); LOG("mirror: switching to %s: told the car side the phone left",mir_state==MIR_TO_MIRROR?"the mirrored screen":"CarPlay"); mir_at=now()+0.6; }
@@ -330,10 +346,13 @@ int main(int argc,char**argv){
       } else if(p[0].revents&(POLLHUP|POLLERR)){LOG("hub hung up");break;}
       ours_shown=injecting&&manual; live_shown=src_live;
       if(live_ls>=0&&(p[2].revents&POLLIN)){ int nf=accept(live_ls,0,0); if(nf>=0){ if(live_fd>=0)close(live_fd); live_fd=nf; LOG("live source connected"); } }
-      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&lh[4]=='C')ctl=1; else if(!ll||ll>(4u<<20))bad=1; }
+      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&(lh[4]=='C'||lh[4]=='M'))ctl=lh[4]; else if(!ll||ll>(4u<<20))bad=1; }
         uint8_t*au=bad||ctl?0:malloc(ll); if(!bad&&!ctl&&readn(live_fd,au,ll))bad=1;
         int stop=0;
         if(bad){ close(live_fd); live_fd=-1; LOG("live source went away"); stop=injecting&&src_live; }
+        else if(ctl=='M'){ stop=injecting&&src_live;                                  // length 0 + 'M': the MIRROR screen
+          if(mir_ls<0)LOG("live source asked for mirroring, but there is no mirror receiver (-M)"); else if(mir_phone_off||mir_state!=MIR_IDLE)LOG("live source asked for mirroring: already on");
+          else phone_carplay_off(); }
         else if(ctl){ LOG("live source asked for CarPlay"); stop=injecting&&src_live; }   // length 0 + 'C': the CARPLAY tile
         else if(injecting&&src_live&&have_vh){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);
           if(lp.n&&!force&&!ps_same(&lp,&phone_pps)){ char a[210],b[210]; ps_hex(&lp,a); ps_hex(&phone_pps,b); LOG("live source PPS %s differs from the phone's %s: not showing it",a,b); stop=1; }
@@ -343,12 +362,14 @@ int main(int argc,char**argv){
           free(o); }
         free(au); if(fail)break;
         if(stop){ if(live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } injecting=0; manual=0; src_live=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("back to the phone's video (asked it for a key frame)"); } }
+      if(mir_phone_off&&mir_state==MIR_IDLE&&now()>mir_off_until)phone_carplay_on("no mirroring started");
       if(car_took){ car_took=0;
         if(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR){ mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("the car took the screen: mirroring put away"); }
         if(injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } src_live=0;
           injecting=0; manual=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("the car took the screen: back to the phone's video, toggle again to return"); } }
       if(toggle_on){ follow_ttylog();
         if(toggle_req&&car_screen){ toggle_req=0; LOG("toggle ignored: the car has the screen"); }
+        if(toggle_req&&mir_phone_off&&mir_state==MIR_IDLE){ toggle_req=0; phone_carplay_on("call decline held while waiting for mirroring"); }
         if(toggle_req&&(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR)){ toggle_req=0; mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("toggle during mirroring: back to CarPlay until mirroring is started again on the phone"); }
         if(toggle_req){ toggle_req=0;
           if(injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } src_live=0;

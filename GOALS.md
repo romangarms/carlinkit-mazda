@@ -50,11 +50,16 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] CODES: read stored / pending / permanent trouble codes, clear with a confirm (simulator; car test pending)
 - [x] FUEL: instant mpg, TRIP (this drive) / LAST / TANK totals, range, a bar per minute; read while CarPlay shows, totals in `trips.txt` on the stick (2026-12-08, simulator; car test pending)
 - [ ] FUEL: check that a fill-up resets TANK (fuel level up 10 points while stopped)
-- [ ] FUEL: compare trip mpg with the car's own figure; tune `G_PER_GAL` if it is off
+- [x] FUEL: compare trip mpg with the car's own figure: 25.1 against 22.8, gallons now times 1.10 (`FUEL_CAL`, 2026-12-08)
+- [ ] FUEL: check the corrected trip mpg against the car over a few more drives
+- [x] FUEL: fewer numbers: LAST column, engine time, average mph and idle gallons dropped (2026-12-08)
+- [x] FUEL: TIPS page (turn the knob): where the fuel went, mpg by speed, and tips: cold engine, low tire, A/C in cool weather and its cost, boost share, mpg by speed, idling (2026-12-08, simulator; car test pending)
+- [ ] FUEL: check on the car that 7E0 `22 099B` reads the A/C (gauge log: first answer), and the 36 psi door sticker
+- [ ] Torque converter lockup (7E1 `22 1E24`), for a later app
 - [ ] TIMER: 0-60, 1/8 and 1/4 mile. Fast speed-only polling with timestamps, distance from speed; check whether the car's `PASCD` speed samples beat OBD
 - [ ] LAPS: GPS lap timer. `mitm` passes the car's NMEA (1/s) to `gauge`; interpolate line crossings. Tracks from TrackAddict QR codes: the text is `TRACKADDICT:` + base32 (`+` as padding) of `TTE1`, a byte (1 = segment, probably), name length, name, then 21-byte points (lat f64, lon f64, heading f32 with -1 = none, a byte, 1 so far). A circuit's QR would confirm the rest
 - [x] CAR: tires (726 `22 D922`-`D929`), oil life, oil temp, coolant, battery volts and charge, fuel and range, mileage, outside, check engine light; CODES opens from it (2026-12-08, simulator; car test pending, requests from OBDb)
-- [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. TESTS > OIL SCAN reads every identifier on 7E0 and lists values that could be mm, rising ones first (`docs/testing.md`); run it after a drive
+- [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. A full scan of 7E0 takes 10-15 minutes; shelved, and the OIL SCAN test was removed (2026-12-08)
 - [ ] Oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet
 
 ## Later
@@ -70,7 +75,7 @@ moment instead. Fixing it would make this dongle usable full time.
 ## Goofy
 
 - [x] Doom on the dash (`docs/doom.md`): doomgeneric in its own process, 320x200 shown at 640x400. Knob turns, press fires, tilt up/down sets the walking speed. Runs in the car at 8-9.5 frames/s (2026-12-08)
-- [ ] Steering wheel turns in DOOM: run TESTS > WHEEL (three readings). `760 22 3302` is a constant, `7B3 22 1004` does not answer
+- [x] Steering wheel turns in DOOM: `730 22 3302` (`docs/doom.md`)
 - [x] Brake fires (2026-12-08): learned from the first press; `760 22 2B0D` and `2B00` answer, `7E0 22 280A` is refused
 - [ ] Reverse with our screen up rebooted the dongle; `mitm` now hands the screen back when the car borrows it. Confirm in the car
 

@@ -67,7 +67,10 @@ car)
   if [ -f /mnt/UPAN/tools/airmirror ] && [ ! -f /mnt/UPAN/mirror_off.txt ]; then
     cp /mnt/UPAN/tools/airmirror $T/airmirror && chmod 755 $T/airmirror
     ML=$T/airmirror.log; [ -d /mnt/UPAN/logs ] && ML=${L%.log}.mirror.log
-    (sleep 25; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -t $SECS >> $ML 2>&1 &) &
+    # the key lives on the stick and the port is fixed, so the phone sees the same receiver every boot; -e logs what the
+    # phone asks for until mirrored video flows. The MIRROR screen stops CarPlay first: iOS will not mirror during CarPlay.
+    MK=$T/airmirror.pem; [ -d /mnt/UPAN/logs ] && MK=/mnt/UPAN/airmirror.pem
+    (sleep 25; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t $SECS >> $ML 2>&1 &) &
   fi
   i=0; while [ $i -lt 240 ] && ! grep -q "took the place\|nothing changed" $L; do usleep 500000; i=$((i+1)); done
   sleep 6
