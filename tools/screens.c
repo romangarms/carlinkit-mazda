@@ -814,8 +814,8 @@ static void dm_box(const char*a,const char*b,Col c){ rect(DM_X,DM_Y,640,400,BG);
 static void doom_draw(const Car*c){ char b[48];
   const char*msg=cv_moving?"PARKED ONLY":dm_status==DOOM_NO_WAD?"NO DOOM1.WAD ON THE STICK":dm_status==DOOM_NO_PROGRAM?"NO DOOM PROGRAM ON THE STICK":
                  dm_status==DOOM_EXITED?"DOOM QUIT":dm_status!=DOOM_RUNNING||!dm_seq?"STARTING DOOM...":0;
-  if(msg){ const char*sub=cv_moving?"THE GAME WAITS IN ITS MENU UNTIL THE CAR STOPS":dm_status==DOOM_NO_WAD?"PUT DOOM1.WAD ON THE STICK, THEN PRESS":
-                 dm_status==DOOM_NO_PROGRAM?"MAKE THE STICK AGAIN (STICK/MAKE_STICK.SH)":dm_status==DOOM_EXITED?"PRESS TO START AGAIN":"LOADING THE WAD";
+  if(msg){ const char*sub=cv_moving?"THE GAME WAITS UNTIL THE CAR STOPS":dm_status==DOOM_NO_WAD?"PUT DOOM1.WAD ON THE STICK, PRESS":
+                 dm_status==DOOM_NO_PROGRAM?"RUN STICK/MAKE_STICK.SH AGAIN":dm_status==DOOM_EXITED?"PRESS TO START AGAIN":"LOADING THE WAD";
     if(dm_changed(0,msg)){ dm_box(msg,sub,cv_moving?RED:PANEL); dm_shown_seq=-1; } }
   else { dm_k[0][0]=1; if(dm_seq!=dm_shown_seq){ doom_blit(); dm_shown_seq=dm_seq; } }
   static const char*G[4]={"BACK","STOP","WALK","RUN"}; snprintf(b,sizeof b,"%d|%d",dm_gear,!!(dm_state&DS_LEVEL));      // top to bottom: RUN .. BACK
