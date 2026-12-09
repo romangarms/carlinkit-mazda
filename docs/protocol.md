@@ -69,6 +69,10 @@ Reverse gear: the car borrows the screen for the camera, `{3, 500, 0, 1000, ...}
 when reverse is left. If our frames are still being sent meanwhile the dongle reboots (2026-12-08); `mitm` now stops
 injecting when it sees screen type 1 or 3 from the car.
 
+Home button held (2026-12-09, logs/car54): the car takes the screen, `{1, 500, 500, 100, ...}`, and the hub answers
+with mode state screen 2. Going back to CarPlay brings no untake: the car sends CarPlayControl 3, the hub sends mode
+state screen 1 and the phone sends a key frame. So the hub's mode state, not an untake, says the screen is back.
+
 The "navigation quits" bug is one of these. About 3 seconds after the phone becomes the turn-by-turn
 controller, the car side sends `00 x8, ffffffff, ffffffff, 01000000`: nothing asked for screen or audio, and
 the last field (turn-by-turn) set to 1 = the accessory takes it. The phone gives way and its guidance ends.

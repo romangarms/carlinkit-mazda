@@ -71,6 +71,12 @@ Kept because the dead ends save time.
     now read five times a second, lined up in time, with a 75 rpm threshold for LOCKED. The coupling and rear diff
     requests became searches over several modules (OBDb's general Mazda list has the AWD clutch at the engine
     computer, 7E0 `22 1E63`); what answers is kept on the stick.
+24. **Home button hold (2026-12-09, logs/car54)**: holding the car's Home button to go to the Mazda screens sends a
+    screen take (`{1, 500, 500, 100, ...}`). `mitm` stopped our picture, as it should, but then waited for an untake
+    that never comes: going back to CarPlay shows only as a 0x08 value 3 from the car and the hub's mode state
+    turning from 2 (car owns the screen) to 1. Every later toggle was "ignored: the car has the screen" until the
+    dongle was replugged. `gauge` was alive the whole time. `mitm` now also treats that mode state change as the
+    screen coming back.
 
 ## Open questions
 

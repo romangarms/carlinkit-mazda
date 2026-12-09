@@ -37,7 +37,9 @@ static int toggle_on, toggle_req; static double last301, last_toggle;
 // The car taking or borrowing the screen (AirPlayModeChanges, screen type 1 or 3: the reverse camera borrows it) while
 // our picture shows rebooted the dongle (2026-12-08, logs/car42). So our picture goes away the moment the car asks,
 // and the toggle is ignored until the car gives the screen back (type 2 or 4). It does not come back by itself.
-static int car_screen, car_took;
+// Holding the car's Home button takes the screen (type 1) and the car never sends the untake: going back to CarPlay
+// shows only as the hub's mode state turning from "car owns the screen" to "phone owns it" (2026-12-09, logs/car54).
+static int car_screen, car_took, hub_car_owns;
 static void ask_toggle(const char*why){ if(now()-last_toggle<1.0)return; last_toggle=now(); toggle_req=1; LOG("toggle gesture: %s",why); }
 static void follow_ttylog(void){ static int fd=-1; static off_t pos; static char ln[400]; static int n; static double down; static int fired; static double lastopen;
   if(fd<0){ if(now()-lastopen<2)return; lastopen=now(); fd=open("/tmp/ttyLog",O_RDONLY); if(fd<0)return; pos=lseek(fd,0,SEEK_END); n=0; }
@@ -141,7 +143,7 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
     if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
     if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
-      if(s0==1||s0==3){ if(!car_screen)LOG("the car %s the screen (reverse camera?)",s0==3?"borrows":"takes"); car_screen=1; car_took=1; }
+      if(s0==1||s0==3){ if(!car_screen)LOG("the car %s the screen (reverse camera?)",s0==3?"borrows":"takes"); car_screen=1; car_took=1; hub_car_owns=0; }
       else if(s0==2||s0==4){ if(car_screen)LOG("the car gives the screen back"); car_screen=0; } }
     if(nav_fix&&type==0x10&&need==44){ uint32_t f[11]; memcpy(f,pl,44); if(f[10]==1&&f[0]==0&&f[4]==0){ drop=1; nav_dropped++; LOG("held back the car's turn-by-turn claim (#%lu) so the phone's navigation keeps running",nav_dropped); } }
     if((ours_shown||mir_block)&&type==8){
@@ -323,7 +325,9 @@ int main(int argc,char**argv){
         int drop=0;
         if(type==7&&len)audio_note(0,data,len);
         if(type!=6&&type!=7&&!(type==0x28&&quiet_28(data,len))){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
-        if(type==0x10&&len==24){ memcpy(last10,data,24); have_last10=1; }
+        if(type==0x10&&len==24){ memcpy(last10,data,24); have_last10=1; uint32_t sc; memcpy(&sc,data,4);
+          if(sc==2&&car_screen)hub_car_owns=1;
+          else if(sc==1&&car_screen&&hub_car_owns){ car_screen=0; hub_car_owns=0; LOG("the phone has the screen again"); } }
         if(type==6&&len>=20&&!phonevid&&have_last10){ memcpy(snap10,last10,24); have_snap10=1; }
         if(pup_hold&&type!=0xAA)drop=1;
         if(type==6&&len>=20){ memcpy(vh,data,20); have_vh=1; phonevid++; scan_phone_ps(data+20,len-20);
