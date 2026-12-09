@@ -366,7 +366,7 @@ static void stop_log(const Car*c){ static double since=-1, next; char b[512]; in
   n=snprintf(b,sizeof b,"stop %3.0fs: rpm %d",c->t-since,(r->b[0]<<8|r->b[1])/4);
   if(l->n&&c->t-l->t<3)n+=snprintf(b+n,sizeof b-n," load %d%%",l->b[0]*100/255);
   if(f->n>=2&&c->t-f->t<3)n+=snprintf(b+n,sizeof b-n," fuel %.2fg/s",(f->b[0]*256+f->b[1])*0.02);
-  static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC_SLIP,X_TCC,X_TQ_ACT};
+  static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC,X_TQ_ACT};
   for(unsigned k=0;k<sizeof X/sizeof*X;k++){ const Pid*d=&c->x[X[k]]; n+=snprintf(b+n,sizeof b-n," %04x=",XREQ[X[k]].did);
     if(!d->n||c->t-d->t>3)n+=snprintf(b+n,sizeof b-n,"--"); else for(int j=0;j<d->n&&j<4;j++)n+=snprintf(b+n,sizeof b-n,"%02x",d->b[j]); }
   LOG("%s",b); }

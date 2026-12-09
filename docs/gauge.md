@@ -113,6 +113,63 @@ See `docs/doom.md`. For the gauge it is one more screen asking for mode 22 value
 fast, five brake candidates about 5 a second (the learned one fast), and speed. A mode 22 request refused 3 times
 or unanswered 6 times in a row is dropped for the run (`Car.xdead`).
 
+## POWER
+
+Two pages in the manner of the Prius energy monitor, both with the front of the car at the left; turning the knob flips
+between them. Requests are from OBDb's Mazda 3 list (github.com/OBDb/Mazda-3), checked against a sweep of every
+identifier a CX-5 2.5T (same generation) answered, which a Havne developer shared (`ref/`, gitignored, kept locally).
+None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
+answer to each, or that it was refused.
+
+**DRIVETRAIN.** The car from above, nose to the left, so its left side is at the bottom (FL bottom left). The AWD
+Mazda 3 has no transfer case: a take-off on the front diff turns the prop shaft all the time, and an electronic coupling
+ahead of the rear diff decides how much torque goes back. Shafts move as on an energy monitor: engine to
+transmission whenever the engine runs; down to the prop shaft, forward to the front wheels and back to the coupling
+whenever the car moves; past the coupling to the rear wheels only while it is at 10% or more (`COUPLING_ON`; below that
+the rear counts as not driven, since i-ACTIV may keep a small preload: check the real duty while cruising in a log).
+Green driving, blue and backwards when engine braking. Icons: engine, a gear for the transmission, the converter
+(a cross through it when locked), the coupling's clutch plates (pressed together from 10%), both diffs.
+
+| Box | Value | Request |
+|---|---|---|
+| Wheels | four wheel speeds, A FR, B FL, C RR, D RL, each x1.28 km/h | ABS module 7B0 `21 03` (mode 21: one-byte identifier) |
+| Rear coupling | solenoid duty, A x20/51 % | AWD module 761 `22 1E7A` (answers on the CX-5) |
+| Engine | torque (`01 62` x `01 63`, else 7E1 `22 1EE4`), hp from torque x rpm | mode 01 |
+| Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0 |
+| Converter | slip = rpm minus turbine speed 7E1 `22 1E13`; lock-up 7E1 `22 1E24` (meaning unknown; 0 taken as open) | `22 1E14` (slip) does not answer on the CX-5 |
+| Split | rear share = coupling duty x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | a guess until measured |
+
+A wheel 2.5 mph or more faster than the slowest turns amber (spinning). Wheel speed resolution is only 0.8 mph.
+Dropped on 2026-12-08 to make room: rpm, gear ratio, line pressure (still logged at stops).
+
+**POWERTRAIN.** A picture of the intake: cone filter (right) -> turbo -> along the top to the intercooler at the front ->
+back to the throttle -> engine; exhaust through the turbine to the catalyst; the radiator with its fan. Temperatures sit
+on coloured badges and the pipes take the same colours:
+
+- Intake (`01 0F`) against the outside air (`01 46`): green within 10 F, amber to 25 F above, red beyond.
+- Charge air: green under 105 F (where the engine starts pulling timing), amber, red above 130 F (where the
+  air-to-water intercooler's pump runs at its maximum). Turbo outlet `22 1723` (taken as the compressor outlet),
+  intercooler out IAT2 `01 68`, else `22 0461`; manifold `22 03CA`. The CX-5's intercooler is air to air, so its sweep
+  says nothing about these.
+- The turbo's wheel turns green while there is boost (`01 87` minus `01 33`); in vacuum it stands still. The boost badge is green to 18 psi,
+  amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), red above.
+- Throttle: opening `01 11` (the plate turns with it), inlet pressure `22 033E`.
+- Engine torque and hp, catalyst `01 3C`, coolant `01 05`, fan duty `22 03B9` (answers on the CX-5).
+
+Dropped on 2026-12-08: airflow, boost target, wastegate duty.
+
+**The stop-light question.** Whether the automatic lets go of the drive at a standstill in D, and how that would show
+(probably not as a gear change). For the first 3 minutes of each stop (once the car has moved), the gauge asks for
+rpm, load and the transmission values about once a second, also while CarPlay shows, and logs them raw every 2 s
+(the values below are made up):
+
+    stop: standing with the engine running; the transmission every 2 s for 3 minutes
+    stop  12s: rpm 652 load 18% fuel 0.21g/s 1e12=01 1e23=28 1e1a=00c8 1e13=0000 1e24=00 1ee4=0154
+    stop: moving again after 41 s
+
+Signs of letting go: line pressure (`1e1a`) and torque (`1ee4`) dropping some seconds into the stop, load and fuel rate
+dropping, and turbine speed rising toward engine rpm (slip falling) with the car still.
+
 ## Screens and the commander
 
 What is drawn lives in `tools/screens.c`, shared with the desktop simulator (`docs/simulator.md`). While our

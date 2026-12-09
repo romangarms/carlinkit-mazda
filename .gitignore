@@ -17,3 +17,5 @@ __pycache__/
 # Doom game data: never in the repo (docs/doom.md)
 *.wad
 *.WAD
+# reference data shared privately (a Havne CX-5 2.5T identifier sweep): kept locally, not published
+ref/

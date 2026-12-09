@@ -38,25 +38,22 @@ static int codes_now(void){ return has_codes&&!cleared; }
 // POWER's values (X_GEAR..X_FAN), made up from the sliders: a six-speed shifting on road speed, the converter locked
 // from 3rd gear above 25 mph, the rear coupling at 60% pulling away hard (a front wheel spinning then), the fan above 212 F
 static void w16(uint8_t*b,int v){ b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; }
-static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){ static const double R[6]={3.552,2.022,1.452,1.0,0.708,0.599};
+static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   int g=mph<12?1:mph<22?2:mph<35?3:mph<45?4:mph<55?5:6, lock=g>=3&&mph>25, hard=rpm>0&&mph<20&&load>50;
   double slip=rpm<=0?0:mph<1?rpm:lock?4:80+load*3, nm=load*0.9/100*420, boost=car.boost_psi, kmh=mph*1.609;
-  double cpl=rpm<=0?0:hard?60:load>30?15:3, comp=(out_f-32)*5/9+10+fmax(0,boost)*4;
+  double cpl=rpm<=0?0:hard?60:load>60?15:0,                          // on demand: nothing while cruising
+         comp=(out_f-32)*5/9+10+fmax(0,boost)*4;
   d->n=2;
   switch(i){
   case X_GEAR: d->b[0]=(uint8_t)(rpm>0?g:0); d->n=1; break;
   case X_LEVER: d->b[0]=rpm>0?40:70; d->n=1; break;
-  case X_RATIO: w16(d->b,(int)(R[g-1]*4096)); break;
   case X_LINE_P: w16(d->b,(int)((350+load*10)/2)); break;
   case X_TURBINE: w16(d->b,(int)(fmax(0,rpm-slip)*4)); break;
-  case X_TCC_SLIP: w16(d->b,(int)(slip*4)); break;
   case X_TCC: d->b[0]=(uint8_t)lock; d->n=1; break;
   case X_TQ_ACT: w16(d->b,(int)(nm*50)); break;
   case X_COUPLING: d->b[0]=(uint8_t)clampi(cpl*51/20,0,255); d->n=1; break;
   case X_WHEELS: { double sp=hard?8:0; d->b[0]=(uint8_t)clampi(kmh/1.28,0,255); d->b[1]=(uint8_t)clampi((kmh+sp)/1.28,0,255);
     d->b[2]=d->b[3]=(uint8_t)clampi(kmh/1.28,0,255); d->n=4; break; }                         // FR FL RR RL
-  case X_BOOST_DES: w16(d->b,(int)((kpa+8)/100*6400)); break;
-  case X_WGDC: w16(d->b,(int)((boost>2?30+boost*2:5)*32768/100)); break;
   case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi((comp+39.4)*8/5,0,255); d->n=1; break;
   case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
   case X_TIP: w16(d->b,(int)((kpa+3)*0.145038*903.81)); break;

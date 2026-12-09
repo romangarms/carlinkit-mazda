@@ -31,9 +31,9 @@ enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_BATT_SOC, X_ODO,
        X_STEER,                                                      // steering wheel angle (DOOM)
        X_BRAKE_P, X_BRAKE_SW, X_BRAKE_LT, X_BOO, X_BPA,              // brake pedal candidates (DOOM); see XREQ
        X_AC,                                                         // A/C compressor on (FUEL's tips)
-       X_GEAR, X_LEVER, X_RATIO, X_LINE_P, X_TURBINE, X_TCC_SLIP,    // POWER, drivetrain: transmission and torque converter
-       X_TCC, X_TQ_ACT, X_COUPLING, X_WHEELS,                        //   lock-up, torque, rear coupling, the four wheel speeds (mode 21)
-       X_BOOST_DES, X_WGDC, X_BOOST_AIR_T, X_CAC_T, X_TIP, X_MCT, X_FAN,   // POWER, powertrain: the air path and the radiator fan
+       X_GEAR, X_LEVER, X_LINE_P, X_TURBINE, X_TCC, X_TQ_ACT,        // POWER, drivetrain: transmission and torque converter,
+       X_COUPLING, X_WHEELS,                                         //   rear coupling, the four wheel speeds (mode 21)
+       X_BOOST_AIR_T, X_CAC_T, X_TIP, X_MCT, X_FAN,                 // POWER, powertrain: the air path and the radiator fan
        X_COUNT };
 // module (it answers on tx + 8), identifier (0: not known yet), name for logs, mode: 0 is 22 (two-byte identifier),
 // 0x21 is Mazda's older "read data by local identifier" (one byte: the low byte of did)

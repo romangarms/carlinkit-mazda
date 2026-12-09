@@ -379,22 +379,20 @@ XReq XREQ[X_COUNT]={
   [X_BPA]      ={0x7E0,0xA211,"brake pressure switch"},// bit 6 from the top
   // mpg tips. OBDb lists it for the 2023 Mazda 3; not seen on this car yet.
   [X_AC]       ={0x7E0,0x099B,"A/C compressor"},     // A = 0 off, 1 on
-  // POWER. All listed by OBDb for the 2023 Mazda 3 except turbine speed and converter slip (asked anyway: they would
-  // show whether the transmission lets go at a standstill). None verified on this car yet.
-  [X_GEAR]     ={0x7E0,0x1E12,"gear"},               // A = 1..6
-  [X_LEVER]    ={0x7E0,0x1E23,"shift lever"},        // A, decimal: 10 M, 20 L, 40/46/103 D, 50/102 N, 60/101 R, 70/100 P
-  [X_RATIO]    ={0x7E0,0x1E16,"gear ratio"},         // (A*256+B)/4096
-  [X_LINE_P]   ={0x7E0,0x1E1A,"line pressure"},      // signed 16 bit * 2 kPa, commanded
-  [X_TURBINE]  ={0x7E0,0x1E13,"turbine speed"},      // (A*256+B)/4 rpm (not listed for 2023)
-  [X_TCC_SLIP] ={0x7E0,0x1E14,"converter slip"},     // signed 16 bit / 4 rpm (not listed for 2023)
-  [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // transmission module. A, meaning not known: 0 is taken as open
+  // POWER. Requests from OBDb's Mazda 3 list, checked against a sweep of a CX-5 2.5T (same generation; ref/, not in
+  // the repo): there the transmission values answer at the transmission module 7E1, not the engine computer, and
+  // 7E0 22 1E14 (converter slip) does not answer at all. None verified on this car yet.
+  [X_GEAR]     ={0x7E1,0x1E12,"gear"},               // A = 1..6
+  [X_LEVER]    ={0x7E0,0x1E23,"shift lever"},        // A, decimal: 10 M, 20 L, 40/46/103 D, 50/102 N, 60/101 R, 70/100 P. Not in the CX-5 sweep
+  [X_LINE_P]   ={0x7E1,0x1E1A,"line pressure"},      // signed 16 bit * 2 kPa, commanded (the stop-light log only)
+  [X_TURBINE]  ={0x7E1,0x1E13,"turbine speed"},      // (A*256+B)/4 rpm; converter slip is engine rpm minus this
+  [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // A, meaning not known: 0 is taken as open
   [X_TQ_ACT]   ={0x7E1,0x1EE4,"torque, actual"},     // signed 16 bit / 50 Nm
-  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // AWD module. A*20/51 = % solenoid duty
+  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // AWD module. A*20/51 = % solenoid duty (answers on the CX-5)
   [X_WHEELS]   ={0x7B0,0x0003,"wheel speeds",0x21},  // ABS module, mode 21 03: A FR, B FL, C RR, D RL, each *1.28 km/h
-  [X_BOOST_DES]={0x7E0,0x1305,"boost, desired"},     // (A*256+B)/6400 bar, taken as absolute
-  [X_WGDC]     ={0x7E0,0x0462,"wastegate duty"},     // (A*256+B)*100/32768 %
-  [X_BOOST_AIR_T]={0x7E0,0x1723,"boosted air temp"}, // A*5/8 - 39.4 C; taken as the compressor outlet (intercooler in)
-  [X_CAC_T]    ={0x7E0,0x0461,"charge air temp"},    // signed 16 bit / 64 - 40 C
+  [X_BOOST_AIR_T]={0x7E0,0x1723,"boosted air temp"}, // A*5/8 - 39.4 C; taken as the compressor outlet (intercooler in). Not in the CX-5 sweep
+  [X_CAC_T]    ={0x7E0,0x0461,"charge air temp"},    // signed 16 bit / 64 - 40 C; IAT2 (01 68) is used first. The CX-5's intercooler is
+                                                     // air to air, this car's air to water, so the sweep says nothing about these
   [X_TIP]      ={0x7E0,0x033E,"throttle inlet pressure"}, // (A*256+B)/903.81 psi absolute
   [X_MCT]      ={0x7E0,0x03CA,"manifold charge temp"},    // A C
   [X_FAN]      ={0x7E0,0x03B9,"cooling fan"},        // (A*256+B)*40/13107 % duty
@@ -825,51 +823,79 @@ static void doom_draw(const Car*c){ char b[48];
   header(c); }
 
 // ---------------------------------------------------------------- screen 10: power (drivetrain and powertrain)
-// Two pages in the manner of an energy monitor; turning the knob flips between them.
-// DRIVETRAIN: the car from above, front at the right. Engine torque and power, the gear, the torque converter (locked
-// or slipping), the rear coupling (i-ACTIV AWD's clutch ahead of the rear diff: there is no transfer case), the four
-// wheel speeds and the split front/rear. Shafts carrying torque move: green driving, blue engine braking.
-// POWERTRAIN: the air path (air in, turbo, intercooler, throttle, engine, exhaust) and the radiator with its fan.
-// Requests: X_GEAR..X_FAN in XREQ (OBDb, none verified yet) and mode 01. Whatever the car does not give shows --.
+// Two pages in the manner of an energy monitor, both with the front of the car at the left; turning the knob flips
+// between them.
+// DRIVETRAIN: the car from above. Engine torque and power, the gear, the torque converter (locked or slipping), the
+// rear coupling (i-ACTIV AWD's clutch ahead of the rear diff: there is no transfer case), the four wheel speeds and
+// the split front/rear. Shafts carrying torque move: green driving, blue engine braking.
+// POWERTRAIN: the intake as pipes (air box, turbo, intercooler, throttle, engine), the exhaust, and the radiator with
+// its fan. Pipes and temperatures are coloured: intake against the outside air (green within 10 F, amber to 25 F,
+// red above), charge air green under 105 F (where the engine starts pulling timing), amber, red above 130 F (where
+// the air-to-water intercooler's pump is at its maximum).
+// Requests: X_GEAR..X_FAN in XREQ, and mode 01. Whatever the car does not give shows --.
 // The rear share is a guess until it is measured: coupling duty times COUPLING_SHARE (i-ACTIV sends at most about half).
 #define COUPLING_SHARE 0.5
+#define COUPLING_ON 10.0       /* duty % from which the rear counts as driven; i-ACTIV may keep a small preload. Check against logs */
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 static int pw_page, pw_flip; static char pw_k[24][128];
 static int pw_changed(int i,const char*s){ if(!strcmp(pw_k[i],s))return 0; snprintf(pw_k[i],sizeof pw_k[i],"%s",s); return 1; }
 static int pok(const Car*c,int p,int n){ return fresh(c,p)&&c->pid[p].n>=n; }
 static int xok(const Car*c,int i,int n){ return !(c->xdead>>i&1)&&xfresh(c,i)&&c->x[i].n>=n; }
 static int xu16(const Car*c,int i){ return c->x[i].b[0]<<8|c->x[i].b[1]; }
 static int xs16(const Car*c,int i){ return (int16_t)(c->x[i].b[0]<<8|c->x[i].b[1]); }
-static Col TYRE, BODY;
-// a box: title (small) with a note at its right, a medium value, a small line under it; or a bar (0..1) in place of
-// that line when bar >= 0. Redrawn only when something in it changed.
-#define PB_H 110
-static void pbox(int i,int x,int y,int w,const char*title,const char*right,const char*big,const char*sub,int ok,Col acc,double bar,Col barc){
-  char k[128]; snprintf(k,sizeof k,"%s|%s|%s|%s|%d|%d|%d|%d",title,right,big,sub,ok,acc.y*65536+acc.u*256+acc.v,(int)(bar*200),barc.y);
-  if(!pw_changed(i,k))return;
-  rect(x,y,w,PB_H,PANEL); rect(x,y,8,PB_H,acc);
-  int room=w-36;                                                                       // a note that does not fit beside the title is left out
-  text(&FONT_SML,x+22,y+30,title,150); if(*right&&text_w(&FONT_SML,title)+20+text_w(&FONT_SML,right)<=room)text_r(&FONT_SML,x+w-14,y+30,right,ok?220:110);
-  if(text_w(&FONT_MED,big)<=room)text(&FONT_MED,x+22,y+76,big,ok?235:110); else text(&FONT_SML,x+22,y+68,big,ok?235:110);
-  if(bar>=0){ rect(x+22,y+88,w-36,12,OFF); rect(x+22,y+88,(int)((w-36)*fmin(1,bar)),12,barc); }
-  else text(&FONT_SML,x+22,y+101,sub,170); }
+static Col TYRE, BODY, METAL, DARK, FIN;
+static double kmh_mph(double k){ return k*0.621371; }
+static int ckey(Col c){ return c.y<<16|c.u<<8|c.v; }
+
+// ---- drawing helpers for the diagrams
+static void line(int x0,int y0,int x1,int y1,int t,Col c){ int dx=x1-x0,dy=y1-y0,n=abs(dx)>abs(dy)?abs(dx):abs(dy); if(!n)n=1;
+  for(int i=0;i<=n;i++)rect(x0+dx*i/n-t/2,y0+dy*i/n-t/2,t,t,c); }
+// a value on a coloured badge (text only touches luma, so the colour is the badge's); dark text on it
+static int badge(const Font*f,int x,int yb,const char*s,Col c,int right){ int med=f==&FONT_MED, w=text_w(f,s)+(med?24:16), h=med?44:28, x0=right?x-w:x;
+  rrect(x0,yb-(med?36:21),w,h,8,c); text(f,x0+(med?12:8),yb,s,ckey(c)==ckey(OFF)?200:16); return x0; }
 // a shaft w x h (vertical when h > w) with dashes moving along it: dir +1 right/down, -1 left/up; on 0 still and dim
 static void shaft(int x,int y,int w,int h,int dir,int on,Col c){ int len=w>h?w:h, ph=(int)fmod(T*80,24); if(dir<0)ph=23-ph;
   rect(x,y,w,h,on?PANEL:OFF); if(!on)return;
   for(int k=ph-24;k<len;k+=24){ int a=k<0?0:k, b=k+12>len?len:k+12; if(b<=a)continue; if(w>h)rect(x+a,y,b-a,h,c); else rect(x,y+a,w,b-a,c); } }
-static double kmh_mph(double k){ return k*0.621371; }
+// icons, about 64 px across, centred on cx,cy
+static void ic_engine(int cx,int cy,Col c){ rect(cx-30,cy-26,52,9,c); for(int k=0;k<4;k++)rect(cx-27+k*12,cy-15,8,6,c);   // valve cover, coils
+  rect(cx-28,cy-9,48,28,c); rect(cx-22,cy+19,36,9,c); disc(cx+27,cy+6,10,c); disc(cx+27,cy+6,4,PANEL); }       // block, oil pan, pulley
+static void ic_gear(int cx,int cy,Col c){ for(int k=0;k<10;k++){ double a=k*M_PI/5; rect(cx+(int)(25*cos(a))-5,cy+(int)(25*sin(a))-5,10,10,c); }
+  disc(cx,cy,23,c); disc(cx,cy,8,PANEL); }
+static void ic_converter(int cx,int cy,Col c,int locked){ disc(cx,cy,28,c); disc(cx,cy,19,PANEL); disc(cx,cy,9,c);
+  if(locked){ rect(cx-30,cy-4,60,8,c); rect(cx-4,cy-30,8,60,c); } }                        // locked: the lock-up clutch joins the two halves
+static void ic_clutch(int cx,int cy,Col c,int engaged){ int gap=engaged?1:6, w=6*6+5*gap; rect(cx-36,cy-3,72,6,METAL);   // plates on a shaft
+  for(int k=0;k<6;k++)rect(cx-w/2+k*(6+gap),cy-(k&1?20:26),6,k&1?40:52,k&1?METAL:c); }
+static void ic_diff(int cx,int cy){ disc(cx,cy,27,METAL); disc(cx,cy,19,DARK); disc(cx,cy,12,METAL); disc(cx,cy,5,DARK);
+  for(int k=0;k<8;k++){ double a=k*M_PI/4; rect(cx+(int)(23*cos(a))-2,cy+(int)(23*sin(a))-2,4,4,DARK); } }
+// an icon box: title across the top, the icon at the left, a medium value (and a small unit after it) and a small line
+// to the right of the icon. Redrawn only when something in it changed.
+enum { IC_NONE, IC_ENGINE, IC_GEAR, IC_CONV, IC_CONV_LOCKED, IC_CLUTCH, IC_CLUTCH_ON };
+static void ibox(int i,int x,int y,int w,int h,int icon,Col ic,const char*title,const char*right,const char*big,const char*unit,const char*sub,int ok,Col acc){
+  char k[128]; snprintf(k,sizeof k,"%d%d%s|%s|%s|%s|%s|%d|%d",icon,ckey(ic),title,right,big,unit,sub,ok,ckey(acc)); if(!pw_changed(i,k))return;
+  rect(x,y,w,h,PANEL); rect(x,y,8,h,acc);
+  text(&FONT_SML,x+22,y+30,title,150);
+  if(*right&&text_w(&FONT_SML,title)+20+text_w(&FONT_SML,right)<=w-36)text_r(&FONT_SML,x+w-14,y+30,right,ok?220:110);
+  int cx=x+54, cy=y+(h+36)/2, tx=icon?x+96:x+22, room=x+w-14-tx;
+  switch(icon){ case IC_ENGINE: ic_engine(cx,cy,ic); break; case IC_GEAR: ic_gear(cx,cy,ic); break;
+    case IC_CONV: case IC_CONV_LOCKED: ic_converter(cx,cy,ic,icon==IC_CONV_LOCKED); break;
+    case IC_CLUTCH: case IC_CLUTCH_ON: ic_clutch(cx,cy,ic,icon==IC_CLUTCH_ON); break; }
+  int bw=text_w(&FONT_MED,big), uw=*unit?8+text_w(&FONT_SML,unit):0, by=y+h-(*sub?42:22);
+  if(bw+uw<=room){ text(&FONT_MED,tx,by,big,ok?235:110); if(*unit)text(&FONT_SML,tx+bw+8,by,unit,150); }
+  else { char t[64]; snprintf(t,sizeof t,"%s %s",big,unit); text(&FONT_SML,tx,by-8,t,ok?235:110); }
+  if(*sub)text(&FONT_SML,tx,y+h-14,sub,170); }
 
 // ---- what the drivetrain page shows, decoded once a frame (NAN: not known)
-typedef struct { double rpm, nm, hp, load, ratio, slip, line_kpa, cpl, mph, wh[4]; int gear, lever, tcc; } Dv;
+typedef struct { double rpm, nm, hp, slip, cpl, mph, wh[4]; int gear, lever, tcc; } Dv;
 static char lever_ch(int v){ switch(v){ case 10:return 'M'; case 20:return 'L'; case 40: case 46: case 103:return 'D';
   case 50: case 102:return 'N'; case 60: case 101:return 'R'; case 70: case 100:return 'P'; } return 0; }
 static void dv_read(const Car*c,Dv*d){
   d->rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   d->nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
   d->hp=!isnan(d->nm)&&!isnan(d->rpm)?d->nm*d->rpm/7121:NAN;
-  d->load=pok(c,0x04,1)?c->pid[0x04].b[0]*100/255.0:NAN;
-  d->ratio=xok(c,X_RATIO,2)?xu16(c,X_RATIO)/4096.0:NAN;
-  d->slip=xok(c,X_TCC_SLIP,2)?xs16(c,X_TCC_SLIP)/4.0:xok(c,X_TURBINE,2)&&!isnan(d->rpm)?d->rpm-xu16(c,X_TURBINE)/4.0:NAN;
-  d->line_kpa=xok(c,X_LINE_P,2)?xs16(c,X_LINE_P)*2.0:NAN;
+  d->slip=xok(c,X_TURBINE,2)&&!isnan(d->rpm)?d->rpm-xu16(c,X_TURBINE)/4.0:NAN;
   d->cpl=xok(c,X_COUPLING,1)?c->x[X_COUPLING].b[0]*20/51.0:NAN;
   if(xok(c,X_WHEELS,4)){ const uint8_t*b=c->x[X_WHEELS].b; d->wh[0]=kmh_mph(b[1]*1.28); d->wh[1]=kmh_mph(b[0]*1.28); d->wh[2]=kmh_mph(b[3]*1.28); d->wh[3]=kmh_mph(b[2]*1.28);
     d->mph=(d->wh[0]+d->wh[1]+d->wh[2]+d->wh[3])/4; }
@@ -878,148 +904,193 @@ static void dv_read(const Car*c,Dv*d){
   d->lever=xok(c,X_LEVER,1)?c->x[X_LEVER].b[0]:-1;
   d->tcc=xok(c,X_TCC,1)?c->x[X_TCC].b[0]:-1; }
 
-// ---- drivetrain layout: wheels at the corners, axles at x 180 (rear) and 1100 (front), the prop shaft along y 255
-#define DT_RX 140
-#define DT_FX 1140
+// ---- drivetrain layout: front axle at x 140, rear at 1140, the prop shaft along y 255. Seen from above with the nose
+// to the left, the car's left side is at the bottom: FL bottom left, FR top left.
+#define DT_FX 140
+#define DT_RX 1140
 #define DT_CY 255
-static const int WH_X[4]={DT_FX-60,DT_FX-60,DT_RX-60,DT_RX-60}, WH_Y[4]={70,396,70,396};   // FL FR RL RR: left side on top (front at the right)
+#define DT_TX 695                                                                      /* where the transmission's output meets the prop shaft */
+static const int WH_X[4]={DT_FX-60,DT_FX-60,DT_RX-60,DT_RX-60}, WH_Y[4]={396,70,396,70};   // FL FR RL RR
 static const char*WH_N[4]={"FL","FR","RL","RR"};
 static void dt_enter(void){
   rrect(70,122,1140,266,40,BODY);                                                      // the body; wheels and their speeds outside it
-  rrect(DT_RX-30,DT_CY-26,60,52,8,OFF); rrect(DT_FX-30,DT_CY-26,60,52,8,OFF);          // rear diff, front diff and the take-off for the prop shaft
+  ic_diff(DT_FX,DT_CY); ic_diff(DT_RX,DT_CY);                                           // front diff (with the take-off for the prop shaft), rear diff
   text(&FONT_SML,60,472,"TURN: POWERTRAIN",110); text_r(&FONT_SML,1220,472,"REAR SHARE IS AN ESTIMATE FROM THE COUPLING",110); }
-static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],s[64];
+static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[64];
   int run=!isnan(d.rpm)&&d.rpm>300, roll=!isnan(d.mph)&&d.mph>=1;                          // standing in D the engine makes torque, but none reaches the road
-  int drive=run&&roll&&!isnan(d.nm)&&d.nm>8, brake=run&&!isnan(d.nm)&&d.nm<-8&&!isnan(d.mph)&&d.mph>2;
-  int fl=drive||brake, dir=drive?1:-1;                                                  // torque flowing, and which way (+: engine to wheels)
-  double share=isnan(d.cpl)?NAN:fmin(1,d.cpl/100.0)*COUPLING_SHARE; int rear=fl&&!isnan(share)&&d.cpl>2;
-  Col fc=drive?GRN:VAC;
-  // shafts: front axle out from the front diff, prop shaft to the coupling and on to the rear diff, rear axle out
-  shaft(DT_FX-4,114,8,DT_CY-26-114,-dir,fl,fc); shaft(DT_FX-4,DT_CY+26,8,396-DT_CY-26,dir,fl,fc);
-  shaft(415,DT_CY-4,DT_FX-30-415,8,-dir,rear,fc); shaft(DT_RX+30,DT_CY-4,185-DT_RX-30,8,-dir,rear,fc);
-  shaft(DT_RX-4,114,8,DT_CY-26-114,-dir,rear,fc); shaft(DT_RX-4,DT_CY+26,8,396-DT_CY-26,dir,rear,fc);
+  int drive=run&&roll&&!isnan(d.nm)&&d.nm>8, brake=run&&roll&&!isnan(d.nm)&&d.nm<-8;
+  // what turns, as on an energy monitor: engine to transmission whenever the engine runs; on to the front wheels and
+  // along the prop shaft to the coupling whenever the car moves (the fronts are always driven, the prop shaft always
+  // turns with them); past the coupling to the rear wheels only while it is engaged. Blue, and backwards, engine braking.
+  int fl=run&&roll, dir=brake?-1:1;
+  double share=isnan(d.cpl)?NAN:d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE; int rear=fl&&!isnan(share)&&share>0;
+  Col fc=brake?VAC:GRN;
+  shaft(478,176,DT_TX-155-478,8,dir,run,fc);                                            // engine -> transmission
+  shaft(DT_TX-4,236,8,DT_CY-4-236,dir,fl,fc);                                         // transmission down onto the shaft
+  shaft(DT_FX+28,DT_CY-4,DT_TX-4-DT_FX-28,8,-dir,fl,fc);                              // .. forward to the front diff
+  shaft(DT_FX-4,114,8,DT_CY-28-114,-dir,fl,fc); shaft(DT_FX-4,DT_CY+28,8,396-DT_CY-28,dir,fl,fc);   // front axle
+  shaft(DT_TX+4,DT_CY-4,865-DT_TX-4,8,dir,fl,fc);                                     // .. back to the coupling
+  shaft(1090,DT_CY-4,DT_RX-28-1090,8,dir,rear,fc);                                     // coupling -> rear diff
+  shaft(DT_RX-4,114,8,DT_CY-28-114,-dir,rear,fc); shaft(DT_RX-4,DT_CY+28,8,396-DT_CY-28,dir,rear,fc);   // rear axle
   // wheels: amber when one turns 2.5 mph or more faster than the slowest (spinning)
   double lo=1e9; for(int i=0;i<4;i++)if(!isnan(d.wh[i])&&d.wh[i]<lo)lo=d.wh[i];
   for(int i=0;i<4;i++){ int ok=!isnan(d.wh[i]), spin=ok&&d.wh[i]-lo>=2.5; if(ok)snprintf(b,sizeof b,"%.1f",d.wh[i]); else strcpy(b,"--");
     snprintf(s,sizeof s,"%s|%d",b,spin);
-    if(pw_changed(i,s)){ int x=WH_X[i],y=WH_Y[i],front=i<2, lx=front?x-14:x+134, by=y+38;
+    if(pw_changed(i,s)){ int x=WH_X[i],y=WH_Y[i],front=i<2, by=y+38, vw=text_w(&FONT_MED,b), uw=text_w(&FONT_SML,"MPH");
       rrect(x,y,120,44,8,spin?AMB:TYRE); text_c(&FONT_SML,x+60,y+30,WH_N[i],spin?16:200);
-      rect(front?lx-250:lx,y,250,44,BG);
-      int vw=text_w(&FONT_MED,b), uw=text_w(&FONT_SML,"MPH");
-      if(front){ text(&FONT_MED,lx-vw-uw-8,by,b,ok?235:110); text(&FONT_SML,lx-uw,by,"MPH",150); }
-      else { text(&FONT_MED,lx,by,b,ok?235:110); text(&FONT_SML,lx+vw+8,by,"MPH",150); } } }
+      if(front){ int lx=x+134; rect(lx,y,250,44,BG); text(&FONT_MED,lx,by,b,ok?235:110); text(&FONT_SML,lx+vw+8,by,"MPH",150); }
+      else { int lx=x-14; rect(lx-250,y,250,44,BG); text(&FONT_MED,lx-vw-uw-8,by,b,ok?235:110); text(&FONT_SML,lx-uw,by,"MPH",150); } } }
   // engine
-  if(!isnan(d.rpm))snprintf(r,sizeof r,"%.0f RPM",d.rpm); else strcpy(r,"-- RPM");
-  if(!isnan(d.nm))snprintf(b,sizeof b,"%.0f LB-FT",d.nm*0.737562); else strcpy(b,"-- LB-FT");
+  if(!isnan(d.nm))snprintf(b,sizeof b,"%.0f",d.nm*0.737562); else strcpy(b,"--");
   if(!isnan(d.hp))snprintf(s,sizeof s,"%.0f HP",fmax(0,d.hp)); else strcpy(s,"-- HP");
-  if(!isnan(d.load)){ int n=(int)strlen(s); snprintf(s+n,sizeof s-n,"   LOAD %.0f%%",d.load); }
-  pbox(4,775,132,330,"ENGINE",r,b,s,!isnan(d.nm),drive?GRN:brake?VAC:OFF,-1,OFF);
-  // transmission
-  char lv=d.lever>=0?lever_ch(d.lever):0; r[0]=0; if(lv){ r[0]=lv; r[1]=0; } else if(d.lever>=0)snprintf(r,sizeof r,"LEVER %d",d.lever);
-  if(lv=='P')strcpy(b,"PARK"); else if(lv=='R')strcpy(b,"REVERSE"); else if(lv=='N')strcpy(b,"NEUTRAL");
-  else if(d.gear>0&&d.gear<=10)snprintf(b,sizeof b,"GEAR %d",d.gear); else if(d.gear>=0)snprintf(b,sizeof b,"GEAR %02X",d.gear); else strcpy(b,"GEAR --");
-  if(!isnan(d.ratio))snprintf(s,sizeof s,"%.2f:1",d.ratio); else strcpy(s,"--:1");
-  if(!isnan(d.line_kpa)){ int n=(int)strlen(s); snprintf(s+n,sizeof s-n,"   LINE %.0f PSI",psi(d.line_kpa)); }
-  pbox(5,775,268,330,"TRANSMISSION",r,b,s,d.gear>=0||lv,fl?fc:OFF,-1,OFF);
+  Col ec=run?fc:OFF;
+  ibox(4,178,124,300,112,IC_ENGINE,ec,"ENGINE","",b,"LB-FT",s,!isnan(d.nm),ec);
+  // transmission: P, R, N as a letter; otherwise the gear
+  char lv=d.lever>=0?lever_ch(d.lever):0; r[0]=0; if(lv){ r[0]=lv; r[1]=0; }
+  *u=0; if(lv=='P'){ strcpy(b,"P"); strcpy(u,"PARK"); } else if(lv=='R'){ strcpy(b,"R"); strcpy(u,"REVERSE"); } else if(lv=='N'){ strcpy(b,"N"); strcpy(u,"NEUTRAL"); }
+  else if(d.gear>0&&d.gear<=10){ snprintf(b,sizeof b,"%d",d.gear); strcpy(u,"GEAR"); } else if(d.gear>=0)snprintf(b,sizeof b,"%02X",d.gear); else { strcpy(b,"--"); strcpy(u,"GEAR"); }
+  ibox(5,DT_TX-155,124,310,112,IC_GEAR,run?fc:OFF,"TRANSMISSION",r,b,u,"",d.gear>=0||lv,run?fc:OFF);
   // torque converter: locked when slip is under 40 rpm; else what the lock-up value says
   int lk=-1; if(!isnan(d.slip)&&run)lk=fabs(d.slip)<40; else if(d.tcc>=0)lk=d.tcc!=0;
-  if(d.tcc>=0)snprintf(r,sizeof r,"LOCK-UP %d",d.tcc); else strcpy(r,"");
-  if(lk<0)strcpy(b,"--"); else if(lk)strcpy(b,"LOCKED"); else if(!isnan(d.slip)&&run)snprintf(b,sizeof b,"SLIP %.0f",fabs(d.slip)); else strcpy(b,"OPEN");
-  if(!isnan(d.slip)&&!isnan(d.rpm))snprintf(s,sizeof s,"TURBINE %.0f RPM",fmax(0,d.rpm-d.slip)); else strcpy(s,"TURBINE --");
-  pbox(6,430,268,330,"CONVERTER",r,b,s,lk>=0,lk<0?OFF:lk?GRN:AMB,-1,OFF);
-  // the split, and the road speed
+  *u=0; if(lk<0)strcpy(b,"--"); else if(lk)strcpy(b,"LOCKED"); else if(!isnan(d.slip)&&run){ snprintf(b,sizeof b,"%.0f",fabs(d.slip)); strcpy(u,"RPM SLIP"); } else strcpy(b,"OPEN");
+  if(!isnan(d.slip)&&!isnan(d.rpm))snprintf(s,sizeof s,"TURBINE %.0f",fmax(0,d.rpm-d.slip)); else if(d.tcc>=0)snprintf(s,sizeof s,"LOCK-UP VALUE %d",d.tcc); else strcpy(s,"");
+  Col cc=lk<0?OFF:lk?GRN:AMB;
+  ibox(6,502,274,348,112,lk>0?IC_CONV_LOCKED:IC_CONV,cc,"TORQUE CONVERTER","",b,u,s,lk>=0,cc);
+  // the split, front at the left as on the car, and the road speed
   if(!isnan(d.mph))snprintf(r,sizeof r,"%.0f MPH",d.mph); else strcpy(r,"-- MPH");
-  if(isnan(share)){ strcpy(b,"REAR --"); strcpy(s,"NEEDS THE COUPLING"); }
-  else { snprintf(b,sizeof b,"REAR %.0f%%",fl?share*100:0);
-    if(!isnan(d.hp)&&drive)snprintf(s,sizeof s,"FRONT %.0f   REAR %.0f HP",d.hp*(1-share),d.hp*share); else strcpy(s,fl?"":"NO DRIVE"); }
-  pbox(7,430,132,330,"SPLIT",r,b,s,!isnan(share),rear?fc:OFF,-1,OFF);
+  { double rs=isnan(share)||!fl?-1:share; char sl[32],sr[32];
+    if(!isnan(d.hp)&&drive&&rs>=0){ snprintf(sl,sizeof sl,"%.0f HP",d.hp*(1-rs)); snprintf(sr,sizeof sr,"%.0f HP",d.hp*rs); }
+    else { strcpy(sl,isnan(share)?"NEEDS THE COUPLING":fl?"":"NO DRIVE"); *sr=0; }
+    char k[128]; snprintf(k,sizeof k,"%s|%d|%s|%s|%d",r,rs<0?-1:(int)(rs*100),sl,sr,ckey(fc));
+    if(pw_changed(7,k)){ int x=178,y=274,w=300,bx=x+22,bw=w-44; rect(x,y,w,112,PANEL); rect(x,y,8,112,rear?fc:OFF);
+      text(&FONT_SML,x+22,y+30,"SPLIT",150); text_r(&FONT_SML,x+w-14,y+30,r,isnan(d.mph)?110:220);
+      if(rs<0)rect(bx,y+44,bw,34,OFF);
+      else { int fw=(int)(bw*(1-rs)); char p[16]; rect(bx,y+44,fw,34,fc); rect(bx+fw,y+44,bw-fw,34,rs>0.005?AMB:OFF);
+        snprintf(p,sizeof p,"FRONT %.0f%%",(1-rs)*100); text(&FONT_SML,bx+10,y+69,p,16);
+        snprintf(p,sizeof p,bw-fw>130?"REAR %.0f%%":"%.0f%%",rs*100); text_r(&FONT_SML,bx+bw-10,y+69,p,rs>0.005?16:200); }
+      text(&FONT_SML,bx,y+106,sl,170); text_r(&FONT_SML,bx+bw,y+106,sr,170); } }
   // the coupling
-  if(!isnan(d.cpl))snprintf(b,sizeof b,"%.0f%%",d.cpl); else strcpy(b,"--");
-  pbox(8,185,DT_CY-55,230,"REAR COUPLING","",b,"",!isnan(d.cpl),rear?fc:OFF,isnan(d.cpl)?0:d.cpl/100,rear?fc:OFF);
+  if(!isnan(d.cpl))snprintf(b,sizeof b,"%.0f",d.cpl); else strcpy(b,"--");
+  Col kc=rear?fc:!isnan(d.cpl)?METAL:OFF;
+  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%","",!isnan(d.cpl),kc);
   header(c); }
 
-// ---- powertrain: two rows of boxes joined by pipes, the radiator at the right
-#define PT_W 295
-static const int PT_X[3]={60,390,720};                                                 /* columns; the pipes cross the 35 px gaps */
-#define PT_RX 1040                                                                     /* the radiator, 180 wide */
-#define PT_T 96
-#define PT_B 300
-static Col air_col(double f){ return isnan(f)?OFF:f<110?VAC:f<170?AMB:RED; }       // pipe colour by the air temperature in it
-static double c2f(double c){ return isnan(c)?NAN:degf(c); }
+// ---- powertrain: a picture of the intake. Cone filter (right) -> turbo -> along the top to the intercooler (front, left)
+// -> back to the throttle -> engine; exhaust from the engine through the turbine to the catalyst; radiator bottom left.
+#define TB_X 910                                                                       /* turbo centre */
+#define TB_Y 165
+static Col intake_col(double t,double amb){ if(isnan(t))return OFF; double d=isnan(amb)?t-90:t-amb; return d<=10?GRN:d<=25?AMB:RED; }
+static Col charge_col(double t){ return isnan(t)?OFF:t<105?GRN:t<=130?AMB:RED; }
+static void ic_turbo(double ang,int spin,Col blade){ disc(TB_X,TB_Y,62,METAL); disc(TB_X,TB_Y,46,DARK);   // housing, then the compressor wheel
+  for(int k=0;k<7;k++){ double a=ang+k*2*M_PI/7, a2=a+0.45;                                   // swept blades
+    int x1=TB_X+(int)(10*cos(a)),y1=TB_Y+(int)(10*sin(a)),x2=TB_X+(int)(26*cos(a+0.2)),y2=TB_Y+(int)(26*sin(a+0.2)),x3=TB_X+(int)(41*cos(a2)),y3=TB_Y+(int)(41*sin(a2));
+    line(x1,y1,x2,y2,6,blade); line(x2,y2,x3,y3,5,blade); }
+  disc(TB_X,TB_Y,9,spin?WHT:METAL); }
 static void pt_enter(void){
+  rect(1094,TB_Y-20,14,40,DARK); rrect(1106,TB_Y-49,10,98,4,rgb(150,158,172));         // cone filter: coupler onto the pipe, the wide base,
+  for(int x=1116;x<1222;x++){ int h=45-(x-1116)*25/106; rect(x,TB_Y-h,1,2*h,(x-1116)%9<5?METAL:FIN); }   // pleats tapering
+  rrect(1218,TB_Y-22,12,44,4,rgb(150,158,172));                                         // to the end cap
+  tri(1236,165,1262,148,1262,182,METAL);                                                // air comes in
   text(&FONT_SML,60,472,"TURN: DRIVETRAIN",110); }
-static void pt_draw(const Car*c){ char r[48],b[48],s[64];
+static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   double baro=pok(c,0x33,1)?c->pid[0x33].b[0]:101;
   double map=pok(c,0x87,3)&&(c->pid[0x87].b[0]&1)?(c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0:pok(c,0x0B,1)?c->pid[0x0B].b[0]:NAN;
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):NAN;
-  double t_in=pok(c,0x0F,1)?degf(c->pid[0x0F].b[0]-40):NAN, t_out=pok(c,0x46,1)?degf(c->pid[0x46].b[0]-40):NAN;
+  double t_in=pok(c,0x0F,1)?degf(c->pid[0x0F].b[0]-40):NAN, t_amb=pok(c,0x46,1)?degf(c->pid[0x46].b[0]-40):NAN;
   double t_comp=xok(c,X_BOOST_AIR_T,1)?degf(c->x[X_BOOST_AIR_T].b[0]*5/8.0-39.4):NAN;
   double t_ic=pok(c,0x68,3)&&(c->pid[0x68].b[0]&2)?degf(c->pid[0x68].b[2]-40):xok(c,X_CAC_T,2)?degf(xs16(c,X_CAC_T)/64.0-40):NAN;
   double t_man=xok(c,X_MCT,1)?degf(c->x[X_MCT].b[0]):NAN;
   double cool=pok(c,0x05,1)?degf(c->pid[0x05].b[0]-40):NAN, cat=pok(c,0x3C,2)?degf((c->pid[0x3C].b[0]*256+c->pid[0x3C].b[1])/10.0-40):NAN;
-  double fan=xok(c,X_FAN,2)?xu16(c,X_FAN)*40.0/13107:NAN, maf=pok(c,0x10,2)?(c->pid[0x10].b[0]*256+c->pid[0x10].b[1])/100.0:NAN;
-  int run=!isnan(rpm)&&rpm>300;
-  // pipes: the colour is the temperature of the air in them; exhaust red while the engine runs
-  Col ex=run?RED:OFF;
-  rect(PT_X[0]+PT_W,146,35,10,air_col(t_in));                                         // air in -> turbo
-  rect(PT_X[1]+PT_W,146,35,10,air_col(isnan(t_comp)?t_ic:t_comp));                    // turbo -> intercooler
-  rect(PT_X[2]+140,206,10,94,air_col(t_ic)); rect(PT_X[1]+PT_W,350,35,10,air_col(isnan(t_man)?t_ic:t_man));   // intercooler -> throttle -> engine
-  rect(PT_X[1]+220,206,10,94,ex);                                                      // engine -> turbine
-  rect(PT_X[1]+40,206,10,42,ex); rect(200,238,PT_X[1]+50-200,10,ex); rect(200,238,10,62,ex);   // turbine -> exhaust
-  Col cc=isnan(cool)?OFF:cool<150?VAC:cool<230?GRN:RED;                                // coolant: engine <-> radiator
-  rect(PT_X[1]+140,410,10,20,cc); rect(PT_X[1]+140,422,PT_RX+90-PT_X[1]-140,10,cc); rect(PT_RX+90,410,10,20,cc);
-  // boxes
-  if(!isnan(t_out))snprintf(s,sizeof s,"OUTSIDE %.0f~F",t_out); else strcpy(s,"OUTSIDE --");
-  if(!isnan(t_in))snprintf(b,sizeof b,"%.0f~F",t_in); else strcpy(b,"--");
-  pbox(0,PT_X[0],PT_T,PT_W,"AIR IN","",b,s,!isnan(t_in),air_col(t_in),-1,OFF);
-  double bp=isnan(map)?NAN:psi(map-baro); Col tc=isnan(bp)?OFF:bp>18?RED:bp>0?GRN:VAC;
-  if(xok(c,X_WGDC,2))snprintf(r,sizeof r,"GATE %.0f%%",xu16(c,X_WGDC)*100/32768.0); else strcpy(r,"");
+  double fan=xok(c,X_FAN,2)?xu16(c,X_FAN)*40.0/13107:NAN, thr=pok(c,0x11,1)?c->pid[0x11].b[0]*100/255.0:NAN;
+  double bp=isnan(map)?NAN:psi(map-baro);
+  int run=!isnan(rpm)&&rpm>300, boosting=!isnan(bp)&&bp>0.3;
+  Col cin=intake_col(t_in,t_amb), chot=charge_col(t_comp), ccool=charge_col(t_ic), ex=run?RED:OFF;
+  Col cc=isnan(cool)?OFF:cool<150?VAC:cool<230?GRN:RED;
+  // pipes, 12 px, each ending where a part begins (parts are redrawn only when they change)
+  rect(972,159,122,12,cin);                                                            // filter -> turbo
+  rect(230,112,634,12,isnan(t_comp)?ccool:chot);                                       // turbo -> intercooler, along the top
+  rect(230,226,196,12,ccool); rect(414,238,12,36,ccool);                               // intercooler -> throttle
+  rect(446,294,74,12,isnan(t_man)?ccool:charge_col(t_man));                           // throttle -> engine
+  rect(TB_X-6,228,12,164,ex); rect(840,380,190,12,ex);                                // engine -> turbine -> catalyst
+  rect(250,428,270,10,cc);                                                             // engine <-> radiator
+  // turbo: the wheel turns while there is boost
+  double ang=boosting?fmod(T*(2.5+bp*0.25),2*M_PI):0.3;
+  snprintf(k,sizeof k,"%d|%d",(int)(ang*100),boosting);
+  if(pw_changed(0,k))ic_turbo(ang,boosting,boosting?GRN:rgb(96,104,118));
   if(!isnan(bp))snprintf(b,sizeof b,"%.1f PSI",bp); else strcpy(b,"-- PSI");
-  if(xok(c,X_BOOST_DES,2))snprintf(s,sizeof s,"TARGET %.1f PSI",psi(xu16(c,X_BOOST_DES)/64.0-baro)); else strcpy(s,"TARGET --");
-  pbox(1,PT_X[1],PT_T,PT_W,"TURBO",r,b,s,!isnan(bp),tc,-1,OFF);
-  if(!isnan(t_ic))snprintf(b,sizeof b,"OUT %.0f~F",t_ic); else strcpy(b,"OUT --");
-  if(!isnan(t_comp))snprintf(s,sizeof s,"IN %.0f~F",t_comp); else strcpy(s,"IN --");
-  if(!isnan(t_comp)&&!isnan(t_ic)&&!isnan(t_in)&&t_comp-t_in>15){ char e[24];         // how much of the heat the turbo added it takes out
-    snprintf(e,sizeof e,"  COOLS %.0f%%",fmax(0,fmin(100,(t_comp-t_ic)/(t_comp-t_in)*100))); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,e)<=PT_W-36)strcat(s,e); }
-  pbox(2,PT_X[2],PT_T,PT_W,"INTERCOOLER","",b,s,!isnan(t_ic),air_col(t_ic),-1,OFF);
-  if(pok(c,0x11,1))snprintf(r,sizeof r,"%.0f%%",c->pid[0x11].b[0]*100/255.0); else strcpy(r,"");
-  if(xok(c,X_TIP,2))snprintf(b,sizeof b,"%.1f PSI",xu16(c,X_TIP)/903.81-psi(baro)); else strcpy(b,"-- PSI");
-  if(!isnan(t_man))snprintf(s,sizeof s,"MANIFOLD %.0f~F",t_man); else strcpy(s,"MANIFOLD --");
-  pbox(3,PT_X[2],PT_B,PT_W,"THROTTLE",r,b,s,xok(c,X_TIP,2),air_col(isnan(t_man)?t_ic:t_man),-1,OFF);
-  if(!isnan(rpm))snprintf(r,sizeof r,"%.0f RPM",rpm); else strcpy(r,"");
-  if(!isnan(nm))snprintf(b,sizeof b,"%.0f LB-FT",nm*0.737562); else strcpy(b,"-- LB-FT");
+  Col bc=isnan(bp)?OFF:bp>21?RED:bp>18?AMB:boosting?GRN:VAC;                          // stock peaks about 17 psi, this tune 21
+  snprintf(k,sizeof k,"%s|%d",b,ckey(bc));
+  if(pw_changed(1,k)){ rect(460,220,426,48,BG);           // wide enough for the label beside the widest badge
+    int x0=badge(&FONT_MED,880,258,b,bc,1); text_r(&FONT_SML,x0-10,252,boosting?"BOOST":"VACUUM",150); }
+  // charge air on its way to the intercooler (the compressor outlet)
+  if(!isnan(t_comp))snprintf(b,sizeof b,"%.0f~F",t_comp); else strcpy(b,"--");
+  snprintf(k,sizeof k,"%s|%d",b,ckey(chot));
+  if(pw_changed(2,k)){ rect(330,72,440,38,BG); text_r(&FONT_SML,540,100,"FROM THE TURBO",150); badge(&FONT_SML,552,100,b,chot,0); }
+  // intercooler: the end tank turns from the hot side's colour to the cool side's
+  snprintf(k,sizeof k,"%d|%d",ckey(chot),ckey(ccool));
+  if(pw_changed(3,k)){ rrect(60,80,170,170,8,METAL); rect(76,88,138,154,DARK); for(int y=90;y<240;y+=6)rect(76,y,138,3,FIN);
+    rect(214,88,16,77,isnan(t_comp)?METAL:chot); rect(214,165,16,77,ccool); }
+  if(!isnan(t_ic))snprintf(b,sizeof b,"%.0f~F",t_ic); else strcpy(b,"--");
+  snprintf(k,sizeof k,"%s|%d",b,ckey(ccool));
+  if(pw_changed(4,k)){ rect(246,134,400,88,BG); text(&FONT_SML,250,162,"INTERCOOLER OUT",150); badge(&FONT_MED,250,212,b,ccool,0); }
+  // intake air, against the outside air
+  if(!isnan(t_in))snprintf(b,sizeof b,"%.0f~F",t_in); else strcpy(b,"--");
+  if(!isnan(t_amb))snprintf(s,sizeof s,"OUTSIDE %.0f~F",t_amb); else strcpy(s,"OUTSIDE --");
+  snprintf(k,sizeof k,"%s|%s|%d",b,s,ckey(cin));
+  if(pw_changed(5,k)){ rect(940,82,292,34,BG); text_r(&FONT_SML,1230,108,s,150);
+    rect(930,218,305,56,BG); int x0=badge(&FONT_MED,1230,262,b,cin,1); text_r(&FONT_SML,x0-10,256,"INTAKE",150); }
+  // throttle: the plate turns with the opening; inlet pressure, manifold temperature
+  { int deg=isnan(thr)?0:(int)(thr*0.9);
+    snprintf(k,sizeof k,"%d|%d",deg/5,ckey(ccool));
+    if(pw_changed(6,k)){ disc(420,300,27,METAL); disc(420,300,20,DARK); double a=deg*M_PI/180;   // closed: across the flow (vertical)
+      line(420-(int)(17*sin(a)),300-(int)(17*cos(a)),420+(int)(17*sin(a)),300+(int)(17*cos(a)),6,WHT); }
+    char t[48],m[48]; if(!isnan(thr))snprintf(t,sizeof t,"THROTTLE %.0f%%",thr); else strcpy(t,"THROTTLE");
+    if(xok(c,X_TIP,2))snprintf(b,sizeof b,"%.1f PSI",xu16(c,X_TIP)/903.81-psi(baro)); else strcpy(b,"-- PSI");
+    if(!isnan(t_man))snprintf(m,sizeof m,"MANIFOLD %.0f~F",t_man); else strcpy(m,"MANIFOLD --");
+    snprintf(k,sizeof k,"%s|%s|%s",t,b,m);
+    if(pw_changed(7,k)){ rect(256,330,262,94,BG); text(&FONT_SML,272,352,t,150); text(&FONT_MED,272,394,b,xok(c,X_TIP,2)?235:110); text(&FONT_SML,272,420,m,170); } }
+  // engine
+  if(!isnan(nm))snprintf(b,sizeof b,"%.0f",nm*0.737562); else strcpy(b,"--");
   if(!isnan(nm)&&!isnan(rpm))snprintf(s,sizeof s,"%.0f HP",fmax(0,nm*rpm/7121)); else strcpy(s,"-- HP");
-  if(!isnan(maf)){ int n=(int)strlen(s); snprintf(s+n,sizeof s-n,"   AIR %.0f G/S",maf); }
-  pbox(4,PT_X[1],PT_B,PT_W,"ENGINE",r,b,s,!isnan(nm),run?GRN:OFF,-1,OFF);
+  snprintf(k,sizeof k,"%s|%s|%d",b,s,run);
+  if(pw_changed(8,k)){ int x=520,y=270,w=320,h=175,tx=x+112; Col ec=run?GRN:OFF; rect(x,y,w,h,PANEL); rect(x,y,8,h,ec); text(&FONT_SML,x+22,y+30,"ENGINE",150);
+    ic_engine(x+62,y+100,run?METAL:OFF); int bw=text_w(&FONT_MED,b);
+    text(&FONT_MED,tx,y+98,b,isnan(nm)?110:235);
+    if(tx+bw+8+text_w(&FONT_SML,"LB-FT")<=x+w-14){ text(&FONT_SML,tx+bw+8,y+98,"LB-FT",150); text(&FONT_SML,tx,y+132,s,170); }
+    else { char t[64]; snprintf(t,sizeof t,"LB-FT  %s",s); text(&FONT_SML,tx,y+132,t,170); } }   // no room beside the number: the unit goes below
+  // exhaust
   if(!isnan(cat))snprintf(b,sizeof b,"%.0f~F",cat); else strcpy(b,"--");
-  pbox(5,PT_X[0],PT_B,PT_W,"EXHAUST","",b,"CATALYST",!isnan(cat),ex,-1,OFF);
+  snprintf(k,sizeof k,"%s|%d",b,run);
+  if(pw_changed(9,k)){ int x=1030,y=300,w=210,h=145; rect(x,y,w,h,PANEL); rect(x,y,8,h,ex); text(&FONT_SML,x+22,y+30,"EXHAUST",150);
+    text(&FONT_MED,x+22,y+90,b,isnan(cat)?110:235); text(&FONT_SML,x+22,y+124,"CATALYST",170); }
   // radiator: coolant, and the fan (turning while on)
   int fon=!isnan(fan)&&fan>1, fph=fon?(int)(T*4)&1:0;
   if(!isnan(cool))snprintf(b,sizeof b,"%.0f~F",cool); else strcpy(b,"--");
-  if(isnan(fan))strcpy(s,"FAN --"); else if(fon)snprintf(s,sizeof s,"FAN %.0f%%",fan); else strcpy(s,"FAN OFF");
-  char k[96]; snprintf(k,sizeof k,"%s|%s|%d",b,s,fph);
-  if(pw_changed(6,k)){ int x=PT_RX,y=PT_T,w=180,h=PT_B+PB_H-PT_T;
+  if(isnan(fan))strcpy(s,"--"); else if(fon)snprintf(s,sizeof s,"%.0f%%",fan); else strcpy(s,"OFF");
+  snprintf(k,sizeof k,"%s|%s|%d|%d",b,s,fph,ckey(cc));
+  if(pw_changed(10,k)){ int x=60,y=270,w=190,h=175, cx=x+142, cy=y+128; Col fb=fon?GRN:OFF;
     rect(x,y,w,h,PANEL); rect(x,y,8,h,cc); text(&FONT_SML,x+22,y+30,"RADIATOR",150); text(&FONT_MED,x+22,y+76,b,isnan(cool)?110:235);
-    int cx=x+w/2+4, cy=y+190; Col fb=fon?GRN:OFF; disc(cx,cy,60,rgb(30,35,44));
-    if(!fph){ rect(cx-52,cy-7,104,14,fb); rect(cx-7,cy-52,14,104,fb); }
-    else for(int j=-37;j<=37;j++){ rect(cx+j-7,cy+j,14,1,fb); rect(cx+j-7,cy-j,14,1,fb); }
-    disc(cx,cy,12,WHT); text_c(&FONT_SML,cx,y+h-18,s,fon?235:170); }
+    text(&FONT_SML,x+22,y+128,"FAN",150); text(&FONT_SML,x+22,y+156,s,fon?235:170);
+    disc(cx,cy,38,DARK);
+    if(!fph){ rect(cx-32,cy-6,64,12,fb); rect(cx-6,cy-32,12,64,fb); }
+    else for(int j=-22;j<=22;j++){ rect(cx+j-6,cy+j,12,1,fb); rect(cx+j-6,cy-j,12,1,fb); }
+    disc(cx,cy,8,WHT); }
   header(c); }
 
 static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");
-  TYRE=rgb(70,74,84); BODY=rgb(16,19,25); if(pw_page)pt_enter(); else dt_enter(); }
+  TYRE=rgb(70,74,84); BODY=rgb(16,19,25); METAL=rgb(120,128,142); DARK=rgb(26,30,38); FIN=rgb(70,76,88);
+  if(pw_page)pt_enter(); else dt_enter(); }
 static int power_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ pw_page^=1; pw_flip=1; return 1; }
   return code==IN_PRESS||code==IN_RELEASE; }
 static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if(pw_page)pt_draw(c); else dt_draw(c); }
 static int power_wants(uint8_t*want,uint8_t*xw){
-  if(!pw_page){ want[0x0C]=want[0x62]=R_MED; want[0x63]=want[0x04]=want[0x0D]=want[0xA4]=R_SLOW;
-    xw[X_WHEELS]=xw[X_COUPLING]=xw[X_GEAR]=R_MED;
-    xw[X_TCC]=xw[X_TCC_SLIP]=xw[X_TURBINE]=xw[X_RATIO]=xw[X_LINE_P]=xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
+  if(!pw_page){ want[0x0C]=want[0x62]=R_MED; want[0x63]=want[0x0D]=want[0xA4]=R_SLOW;
+    xw[X_WHEELS]=xw[X_COUPLING]=xw[X_GEAR]=R_MED; xw[X_TCC]=xw[X_TURBINE]=xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
   else { want[offered(0x87)?0x87:0x0B]=R_MED; want[0x0C]=R_MED;
-    static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x10,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
-    xw[X_BOOST_DES]=xw[X_WGDC]=xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_TIP]=xw[X_MCT]=xw[X_FAN]=R_SLOW; }
+    static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
+    xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_TIP]=xw[X_MCT]=xw[X_FAN]=R_SLOW; }
   return 0; }
 // The stop-light question, in the background: for the first 3 minutes of each standstill (after the car has moved
 // this run), the transmission values at about 1 a second, which tools/gauge.c logs (stop_log).
@@ -1028,7 +1099,7 @@ static void pw_stop_update(const Car*c){ const Pid*s=&c->pid[0x0D]; if(!s->n||c-
   if(s->b[0]>0){ pw_moved=1; pw_stop_at=-1; } else if(pw_stop_at<0)pw_stop_at=c->t; }
 static void pw_stop_wants(uint8_t*want,uint8_t*xw){ if(!pw_moved||pw_stop_at<0||T-pw_stop_at>180)return;
   if(!want[0x0C])want[0x0C]=R_SLOW; if(!want[0x04])want[0x04]=R_SLOW;
-  static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC_SLIP,X_TCC,X_TQ_ACT}; for(unsigned i=0;i<sizeof X/sizeof*X;i++)if(!xw[X[i]])xw[X[i]]=R_SLOW; }
+  static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC,X_TQ_ACT}; for(unsigned i=0;i<sizeof X/sizeof*X;i++)if(!xw[X[i]])xw[X[i]]=R_SLOW; }
 
 // ---------------------------------------------------------------- icons
 static void icon_boost(int cx,int cy){ static const int h[5]={22,38,54,70,86}; Col c[5]; c[0]=c[1]=c[2]=GRN; c[3]=AMB; c[4]=RED;
