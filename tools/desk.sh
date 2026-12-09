@@ -23,7 +23,9 @@ start_mirror() {
   cp /mnt/UPAN/tools/airmirror $T/airmirror && chmod 755 $T/airmirror
   CL=`cat $T/car.logpath 2>/dev/null`; ML=$T/airmirror.log; [ -d /mnt/UPAN/logs ] && [ -n "$CL" ] && ML=${CL%.log}.mirror.log
   MK=$T/airmirror.pem; [ -d /mnt/UPAN/logs ] && MK=/mnt/UPAN/airmirror.pem
-  (sleep $1; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t ${SECS:-3600} >> $ML 2>&1 &) &
+  # A stale binary that does not know a flag prints its usage and exits (logs/car54, car55): say so in the car log too
+  (sleep $1; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t ${SECS:-3600} >> $ML 2>&1 &
+   sleep 5; pidof airmirror > /dev/null || { M="desk.sh: airmirror exited within 5 s of starting, so there is no AirPlay receiver; see $ML"; echo "$M" >> $ML; [ -n "$CL" ] && echo "$M" >> $CL; }) &
 }
 case "$1" in
 record|inject)

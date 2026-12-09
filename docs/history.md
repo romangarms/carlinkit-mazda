@@ -77,6 +77,13 @@ Kept because the dead ends save time.
     turning from 2 (car owns the screen) to 1. Every later toggle was "ignored: the car has the screen" until the
     dongle was replugged. `gauge` was alive the whole time. `mitm` now also treats that mode state change as the
     screen coming back.
+25. **MIRROR did nothing (2026-12-09, logs/car54, car55)**: both halves ran stale programs. `prebuilt/mitm` dated
+    from before the MIRROR screen, read its "stop CarPlay" request as a broken connection and dropped `gauge`, so
+    CarPlay was never stopped. `prebuilt/airmirror` (2026-12-07) did not know `-p` or `-e`, printed its usage and
+    exited, so the phone had no "Mazda Mirror" to pick. `build/` had neither program, so `make_stick.sh` took the
+    stale copies. Both rebuilt. `airmirror` now connects to `mitm` at start-up; `mitm` stops CarPlay only while a
+    receiver is connected and otherwise tells the MIRROR screen, which says so in red. `desk.sh` logs it when
+    `airmirror` exits within 5 s.
 
 ## Open questions
 

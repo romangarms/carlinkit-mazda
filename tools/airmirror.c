@@ -19,6 +19,8 @@
 #include <signal.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "raop.h"
@@ -30,7 +32,7 @@ static double t0; static double now(void){ struct timespec t; clock_gettime(CLOC
 #define LOG(...) do{ printf("[%8.3f] ",now()-t0); printf(__VA_ARGS__); printf("\n"); fflush(stdout); }while(0)
 static volatile int stop; static void on_sig(int s){ (void)s; stop=1; }
 
-static FILE *dump; static int sock=-1; static const char *sockpath;
+static FILE *dump; static int sock=-1; static const char *sockpath; static pthread_mutex_t sock_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned long frames, bytes, keys; static int cur_w, cur_h; static double last_stat;
 static void send_end(void);
 static int verbose, early; static volatile int early_on; static unsigned long early_lines; static raop_t*the_raop;
@@ -56,11 +58,18 @@ static void log_sps(const unsigned char*d,int n){ for(int i=0;i+5<n;i++) if(d[i]
 static int nal_type_at(const unsigned char*d,int n,int*key,int*ps){ *key=0; *ps=0; int first=-1;
   for(int i=0;i+4<n;i++) if(d[i]==0&&d[i+1]==0&&d[i+2]==1){ int t=d[i+3]&0x1f; if(first<0)first=t; if(t==5)*key=1; if(t==7)*ps=1; i+=3; }
   return first; }
-static void sock_try(void){ if(sock>=0||!sockpath)return; int s=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un a; memset(&a,0,sizeof a); a.sun_family=AF_UNIX; strncpy(a.sun_path,sockpath,sizeof a.sun_path-1);
-  if(connect(s,(struct sockaddr*)&a,sizeof a)){ close(s); return; } sock=s; LOG("connected to the pass-through at %s",sockpath); }
+// Connected from start-up on, not only once video flows: the pass-through takes a live connection as "a receiver is up"
+// and only then stops CarPlay for the MIRROR screen.
+static void sock_try(void){ if(sock>=0||!sockpath)return; pthread_mutex_lock(&sock_mu);
+  if(sock<0){ int s=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un a; memset(&a,0,sizeof a); a.sun_family=AF_UNIX; strncpy(a.sun_path,sockpath,sizeof a.sun_path-1);
+    if(connect(s,(struct sockaddr*)&a,sizeof a))close(s); else { sock=s; LOG("connected to the pass-through at %s",sockpath); } }
+  pthread_mutex_unlock(&sock_mu); }
+static void sock_check(void){ pthread_mutex_lock(&sock_mu);     // the pass-through never writes to us: readable means it closed
+  if(sock>=0){ struct pollfd p={sock,POLLIN,0}; if(poll(&p,1,0)>0){ LOG("pass-through went away"); close(sock); sock=-1; } }
+  pthread_mutex_unlock(&sock_mu); }
 static int writen(int fd,const void*b,size_t n){ size_t g=0; while(g<n){ ssize_t r=write(fd,(const char*)b+g,n-g); if(r<=0)return -1; g+=r; } return 0; }
 
-static void send_end(void){ if(sock>=0){ uint8_t h[9]={0,0,0,0,0x80,0,0,0,0}; if(write(sock,h,9)<0){} } }     // tell the pass-through the phone stopped mirroring
+static void send_end(void){ pthread_mutex_lock(&sock_mu); if(sock>=0){ uint8_t h[9]={0,0,0,0,0x80,0,0,0,0}; if(write(sock,h,9)<0){} } pthread_mutex_unlock(&sock_mu); }     // tell the pass-through the phone stopped mirroring
 static void video_process(void*cls,raop_ntp_t*ntp,video_decode_struct*v){ (void)cls;(void)ntp;
   if(v->is_h265||v->data_len<=0)return;
   int key,ps; nal_type_at(v->data,v->data_len,&key,&ps);
@@ -70,7 +79,9 @@ static void video_process(void*cls,raop_ntp_t*ntp,video_decode_struct*v){ (void)
   if(early_on&&frames>=60)early_off("mirrored video is flowing");
   if(ps)log_sps(v->data,v->data_len);
   sock_try();
+  pthread_mutex_lock(&sock_mu);
   if(sock>=0){ uint8_t h[9]; uint32_t n=v->data_len; uint16_t w=cur_w,hh=cur_h; memcpy(h,&n,4); h[4]=key|(ps<<1); memcpy(h+5,&w,2); memcpy(h+7,&hh,2); if(writen(sock,h,9)||writen(sock,v->data,n)){ LOG("pass-through went away"); close(sock); sock=-1; } }
+  pthread_mutex_unlock(&sock_mu);
   if(now()-last_stat>=10){ LOG("%lu frames, %lu key, %.2f Mbit/s over the last stretch",frames,keys,bytes*8/1e6/(now()-last_stat)); bytes=0; last_stat=now(); } }
 static int video_size(void*cls,video_codec_t codec,unsigned short ws,unsigned short hs,unsigned short xo,unsigned short yo,unsigned short w,unsigned short h){ (void)cls;
   LOG("phone says: codec %s, source %ux%u, picture %ux%u at offset %u,%u",codec==VIDEO_CODEC_H264?"H.264":codec==VIDEO_CODEC_H265?"H.265":"?",ws,hs,w,h,xo,yo); cur_w=w; cur_h=h; return 0; }
@@ -146,7 +157,9 @@ int main(int argc,char**argv){ t0=now(); last_stat=now();
   LOG("listening on port %u and advertised: it should now appear under Screen Mirroring on a phone on this network",port);
 
   double end=secs?now()+secs:0;
-  while(!stop&&raop_is_running(raop)&&(!end||now()<end))usleep(200000);
+  if(sockpath){ sock_try(); if(sock<0)LOG("pass-through %s not there yet; trying every 2 s",sockpath); }
+  double next_try=now()+2;
+  while(!stop&&raop_is_running(raop)&&(!end||now()<end)){ usleep(200000); if(now()>=next_try){ next_try=now()+2; sock_check(); sock_try(); } }
   LOG("stopping after %lu frames",frames);
   dnssd_unregister_raop(dnssd); dnssd_unregister_airplay(dnssd); raop_destroy(raop);
   if(dump)fclose(dump);

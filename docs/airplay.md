@@ -192,3 +192,25 @@ The way round it is the one the parked MIRROR TEST already proved: stop CarPlay 
   arrived (at most 4000 lines), so the next `carN.mirror.log` shows which streams the phone asked for.
 
 Not yet tried in the car.
+
+## First MIRROR try in the car: stale programs (2026-12-09, logs/car55)
+
+Pressing MIRROR did not stop CarPlay, and the phone never listed "Mazda Mirror". Nothing was wrong with the plan:
+
+- `carN.mirror.log` held only `airmirror`'s usage line. The copy on the stick predated `-p` and `-e`, so it exited
+  at start. The key file, port and interface were fine: car52 and car53 ran the newer build with the same flags
+  (port 39300, key on the stick, `wlan0`, the dongle's own access point that the phone joins for wireless CarPlay).
+- `gauge` logged the request at 371.2 s; `mitm` logged "live source went away" 0.2 s later. Its copy predated the
+  `'M'` message and took the zero-length frame as a broken connection.
+
+Now `airmirror` connects to `mitm`'s mirror socket at start-up and keeps it open (retrying every 2 s), so "mirror
+source connected" in `carN.log` means a receiver is up. On MIRROR, `mitm` stops CarPlay only if one is connected;
+otherwise it logs why, leaves CarPlay running and answers `'N'`, and the screen shows NO AIRPLAY RECEIVER RUNNING.
+The screen also says AIRPLAY RECEIVER IS OFF when `airplay = off`. `desk.sh` notes in both logs when `airmirror`
+exits within 5 s of starting.
+
+Next car run, parked: `carN.mirror.log` should end with "listening on port 39300" and "connected to the
+pass-through"; `carN.log` should show "mirror source connected" about 25 s after boot. Then MIRROR: `carN.log`
+"mirror: stopping CarPlay on the phone", the car drops CarPlay, and "Mazda Mirror" should appear under Screen
+Mirroring. If the phone lists it but no video comes, the `lib[...]` lines in `carN.mirror.log` show which streams
+it asked for.

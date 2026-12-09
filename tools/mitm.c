@@ -354,9 +354,12 @@ int main(int argc,char**argv){
         uint8_t*au=bad||ctl?0:malloc(ll); if(!bad&&!ctl&&readn(live_fd,au,ll))bad=1;
         int stop=0;
         if(bad){ close(live_fd); live_fd=-1; LOG("live source went away"); stop=injecting&&src_live; }
-        else if(ctl=='M'){ stop=injecting&&src_live;                                  // length 0 + 'M': the MIRROR screen
-          if(mir_ls<0)LOG("live source asked for mirroring, but there is no mirror receiver (-M)"); else if(mir_phone_off||mir_state!=MIR_IDLE)LOG("live source asked for mirroring: already on");
-          else phone_carplay_off(); }
+        else if(ctl=='M'){                                                                // length 0 + 'M': the MIRROR screen
+          // the receiver keeps its connection open from start-up, so none means it is off or failed to start; CarPlay stays then
+          if(mir_ls<0||mir_fd<0){ LOG("live source asked for mirroring, but %s: CarPlay left running",mir_ls<0?"there is no mirror socket (-M)":"no AirPlay receiver is connected (airplay = off in settings.txt, or airmirror failed: see carN.mirror.log)");
+            uint8_t c='N'; if(write(live_fd,&c,1)<0){} }
+          else if(mir_phone_off||mir_state!=MIR_IDLE){ stop=injecting&&src_live; LOG("live source asked for mirroring: already on"); }
+          else { stop=injecting&&src_live; phone_carplay_off(); } }
         else if(ctl){ LOG("live source asked for CarPlay"); stop=injecting&&src_live; }   // length 0 + 'C': the CARPLAY tile
         else if(injecting&&src_live&&have_vh){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);
           if(lp.n&&!force&&!ps_same(&lp,&phone_pps)){ char a[210],b[210]; ps_hex(&lp,a); ps_hex(&phone_pps,b); LOG("live source PPS %s differs from the phone's %s: not showing it",a,b); stop=1; }

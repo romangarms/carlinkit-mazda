@@ -72,6 +72,7 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
        ACT_SETTINGS };                                 // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
 int screen_action(void);
+void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),
 // and on ACT_SETTINGS stores what screen_settings_save gives (its length; 0 if it did not fit). screen_setting tells
 // the platform one value: 1 on, 0 off, -1 no such setting. Settings are on until the file says otherwise.

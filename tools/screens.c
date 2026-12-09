@@ -133,17 +133,20 @@ static int pending_action;                // a platform action asked for by a sc
 // So a press asks the platform to stop CarPlay on the phone (ACT_MIRROR); the phone stays on the dongle's Wi-Fi and
 // can then pick "Mazda Mirror" under Screen Mirroring. Stopping mirroring on the phone, holding call decline, or no
 // mirroring within four minutes brings CarPlay back. Our screen goes away as soon as CarPlay stops.
-static int mm_state;                      // 0 idle, 1 started
-static void mm_enter(void){ header_static("SCREEN MIRRORING"); mm_state=0;
+static int mm_state, mm_drawn;            // 0 idle, 1 started, 2 refused (no receiver); 3 (drawn only) receiver off in SETTINGS
+static void mm_enter(void){ header_static("SCREEN MIRRORING"); mm_state=0; mm_drawn=-1;
   text(&FONT_SML,60,120,"PUTS THE PHONE'S OWN SCREEN ON THE DISPLAY.  PARKED ONLY.",200);
   text(&FONT_SML,60,165,"1.  PRESS THE KNOB: CARPLAY STOPS AND THIS SCREEN GOES AWAY.",150);
   text(&FONT_SML,60,200,"2.  ON THE PHONE: CONTROL CENTER, SCREEN MIRRORING, MAZDA MIRROR.",150);
   text(&FONT_SML,60,235,"3.  TO END: STOP MIRRORING ON THE PHONE, OR HOLD CALL DECLINE.",150);
   text(&FONT_SML,60,270,"CARPLAY COMES BACK BY ITSELF; IF NOT, TAP THE DONGLE ON THE PHONE.",150); }
-static int mm_input(int code){ if(code==IN_PRESS){ if(!mm_state){ mm_state=1; pending_action=ACT_MIRROR; } return 1; }
+static int mm_input(int code){ if(code==IN_PRESS){ if(mm_state!=1){ mm_state=1; pending_action=ACT_MIRROR; } return 1; }
   return code==IN_RELEASE; }
-static void mm_draw(const Car*c){ rect(60,320,1160,110,mm_state?GRN:PANEL);
-  text_c(&FONT_MED,640,392,mm_state?"STOPPING CARPLAY...":"PRESS THE KNOB TO START",mm_state?16:200);
+void screen_mirror_refused(void){ mm_state=2; }
+static void mm_draw(const Car*c){ int st=mm_state==0&&!screen_setting("airplay")?3:mm_state;
+  if(st!=mm_drawn){ mm_drawn=st; rect(60,320,1160,110,st==1?GRN:st>=2?RED:PANEL);
+    text_c(&FONT_MED,640,st>=2?372:392,st==1?"STOPPING CARPLAY...":st==3?"AIRPLAY RECEIVER IS OFF":st==2?"NO AIRPLAY RECEIVER RUNNING":"PRESS THE KNOB TO START",st==1?16:235);
+    if(st>=2)text_c(&FONT_SML,640,410,st==3?"TURN IT ON IN SETTINGS FIRST.":"CARPLAY LEFT ON.  SEE LOGS/CARN.MIRROR.LOG ON THE STICK.",235); }
   header(c); }
 int screen_action(void){ int a=pending_action; pending_action=0; return a; }
 

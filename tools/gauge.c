@@ -28,10 +28,12 @@
 //   'R' <frame_num bits> <poc bits>   run, starting with a key frame, with slice headers laid out for the phone's SPS
 //   'P'                               pause (nothing is encoded while CarPlay is on screen)
 //   'K'                               next frame must be a key frame
+//   'N'                               mirroring refused: no AirPlay receiver is connected, CarPlay was left running
 //   'I' <uint32 code>                 a commander input that was kept from the phone while we are shown (100/101 turn
 //                                     left/right, 104/105 press/release, 106 back, 111-114 tilt). Passed to the current screen (tools/screens.c).
 // gauge -> mitm: <uint32 length> <uint8 1 if key frame> <Annex-B access unit>
 //                <uint32 0> 'C'      no frame: the screen asked to put CarPlay back (the CARPLAY tile on Home)
+//                <uint32 0> 'M'      no frame: the MIRROR screen asked to stop CarPlay for screen mirroring
 //
 // The car decodes what we send with the PHONE's SPS/PPS (docs/video-injection.md). The x264 settings below
 // reproduce the phone's PPS exactly, and the patched x264 (tools/x264-phone-headers.patch.py) takes the two
@@ -481,6 +483,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
           running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; LOG("shown"); }
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
+        else if(c=='N'){ LOG("injector: no AirPlay receiver is running, so CarPlay was not stopped"); screen_mirror_refused(); }
         else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code);
           int t=act(screen_action()); if(t){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } } } }
       if(!running){ if(now()>=wants_at){ tick(0); doom_frame(0); wants_at=now()+0.2; } continue; }   // CarPlay showing: only what the fuel totals need is read
