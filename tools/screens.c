@@ -395,23 +395,24 @@ XReq XREQ[X_COUNT]={
   [X_LEVER]    ={0x7E0,0x1E23,"shift lever"},        // A, decimal: 10 M, 20 L, 40/46/103 D, 50/102 N, 60/101 R, 70/100 P. Not in the CX-5 sweep
   [X_LINE_P]   ={0x7E1,0x1E1A,"line pressure"},      // signed 16 bit * 2 kPa, commanded (the stop-light log only)
   [X_TURBINE]  ={0x7E1,0x1E13,"turbine speed"},      // (A*256+B)/4 rpm; converter slip is engine rpm minus this
-  [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // A, meaning not known; 00 at every stop so far (logs/car52-55), never logged moving
+  [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // A: 1 locked, 0 open. 1 whenever rpm and turbine speed agree on the move (logs/car57)
   [X_TCC_SLIP] ={0x7E1,0x11B8,"converter slip"},     // (A*256+B)/1.6385 rpm (OBDb CX-5 and CX-30 give 7E0; the CX-5 sweep has it at 7E1)
   [X_TQ_ACT]   ={0x7E1,0x1EE4,"torque, actual"},     // signed 16 bit / 50 Nm
-  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // A*20/51 = % solenoid duty. Where is searched for (WALKS): 761 answers on the
-                                                     // CX-5 but is silent on this car (logs/car52, 2026-12-09)
+  [X_COUPLING] ={0x7E0,0x070C,"rear coupling"},      // A*256+B, unit unknown: about 4 at idle, 46-52 cruising, 150-550 pulling away,
+                                                     // 1000-1480 on hard pulls (logs/car57). Shown as % of 1500. Found by a scan of
+                                                     // 7E0/7E1 after 761 (the CX-5's AWD module), 703 and 795 stayed silent
   // ABS module, A km/h each (OBDb CX-30 and CX-5; on this car all four answer 00 parked, logs/car46).
   // Not it: 7B0 21 03 (older Mazdas; silent on this car, logs/car52)
   [X_WH_FR]    ={0x760,0x2B06,"wheel speed FR"},
   [X_WH_FL]    ={0x760,0x2B07,"wheel speed FL"},
   [X_WH_RR]    ={0x760,0x2B08,"wheel speed RR"},
   [X_WH_RL]    ={0x760,0x2B09,"wheel speed RL"},
-  [X_BOOST_AIR_T]={0x7E0,0x0341,"boost air temp"},   // A*5/8 - 40 C (1723: - 39.4). The boost air temperature sensor sits with the boost sensor
-                                                     // before the throttle, so it reads the compressor outlet; searched for (WALKS)
+  [X_BOOST_AIR_T]={0x7E0,0x0520,"compressor outlet temp"}, // A - 40 C. Climbs after each boost and cools over 10-20 s; 58-64 C
+                                                     // cruising in a warm bay, 87 C after 13 psi (logs/car57). OBDb's 0341 and 1723 are refused
   [X_CAC_T]    ={0x7E0,0x0461,"charge air temp"},    // signed 16 bit / 64 - 40 C; IAT2 (01 68) is used first. The CX-5's intercooler is
                                                      // air to air, this car's air to water, so the sweep says nothing about these
-  [X_TIP]      ={0x7E0,0x033F,"throttle inlet pressure"}, // absolute, searched for (WALKS): 033F (A*256+B)/20.48 kPa (a guess: 0846 parked
-                                                     // = 103.4 kPa against a barometer of 103), 033E /131 kPa, 09DB A kPa
+  [X_TIP]      ={0x7E0,0x0496,"pressure before the throttle"}, // A kPa absolute: the barometer in vacuum, 201 with 169 in the
+                                                     // manifold (logs/car57). 033F, once taken for it, is the barometer (/20.48 kPa)
   [X_MCT]      ={0x7E0,0x03CA,"manifold charge temp"},    // A C. Refused by this car (logs/car55); no longer asked
   [X_FAN]      ={0x7E0,0x03B9,"cooling fan"},        // (A*256+B)*40/13107 % duty
   [X_PROBE]    ={0x7E0,0x0000,"probe"},              // set by TESTS > PROBE
@@ -430,14 +431,10 @@ static int f_dirty;                                    // fuel totals changed si
 // Values whose module differs between Mazdas: each request moves down its list whenever the one it is on is given up
 // (Car.xdead: silent 6 times or refused 3 times), and is asked in the background until one answers. The one that
 // answered is kept with the fuel totals ("found" lines), so the next start asks it first.
-// logs/car54-55 (2026-12-09): 761 silent; 7E0 1E63, 7E1 1E7A, 7E0 1E7A, 7E0 070D, 7E0 1723, 7E0 033E all refused.
-// The wider hunt in tools/gauge.c logs everything near them; add what it finds here.
-static const uint16_t W_CPL[][2]={{0x761,0x1E7A},{0x7E0,0x1E63},{0x7E1,0x1E7A},{0x7E0,0x1E7A},{0x7E0,0x1E62}};   // CX-5; OBDb's "Mazda" (AWD clutch command, diagnostic signal)
+// logs/car54-55 (2026-12-09): 761 silent; 7E0 070D refused.
 static const uint16_t W_RDT[][2]={{0x761,0x1943},{0x7E0,0x070D}};                               // CX-5 sweep; OBDb CX-30 (transfer case fluid)
-static const uint16_t W_BAT[][2]={{0x7E0,0x0341},{0x7E0,0x1723}};                               // OBDb's "Mazda": boost air temperature, boosted air temperature
-static const uint16_t W_TIP[][2]={{0x7E0,0x033F},{0x7E0,0x033E},{0x7E0,0x09DB}};                // CX-5 sweep (unnamed); OBDb boost pressure after turbo, turbo boost
 typedef struct { int x; const char*key; const uint16_t(*c)[2]; int n, i, tried, found, gone; } Walk;
-static Walk WALKS[]={{X_COUPLING,"coupling",W_CPL,5},{X_RDIFF_T,"rear-diff",W_RDT,2},{X_BOOST_AIR_T,"boost-air",W_BAT,2},{X_TIP,"throttle-in",W_TIP,3}};
+static Walk WALKS[]={{X_RDIFF_T,"rear-diff",W_RDT,2}};
 #define NWALKS (int)(sizeof WALKS/sizeof*WALKS)
 static void walk_set(Walk*w,int i){ w->i=i; XREQ[w->x].tx=w->c[i][0]; XREQ[w->x].did=w->c[i][1]; }
 static int walk_now(const Car*c,const Walk*w){ return c->xkey[w->x]==((uint32_t)XREQ[w->x].tx<<16|XREQ[w->x].did); }
@@ -873,7 +870,7 @@ static void doom_draw(const Car*c){ char b[48];
 // Two pages in the manner of an energy monitor, both with the front of the car at the left; turning the knob flips
 // between them.
 // DRIVETRAIN: the car from above. Engine torque and power, the gear, the torque converter (locked or slipping), the
-// rear coupling (i-ACTIV AWD's clutch ahead of the rear diff: there is no transfer case), the four wheel speeds and
+// rear coupling (i-ACTIV AWD's clutch ahead of the rear diff: there is no transfer case), the four wheels rolling and
 // the split front/rear. Shafts carrying torque move: green driving, blue engine braking.
 // POWERTRAIN: the intake as pipes (air box, turbo, intercooler, throttle, engine), the exhaust, and the radiator with
 // its fan. Pipes and temperatures are coloured: intake against the outside air (green within 10 F, amber to 25 F,
@@ -883,7 +880,7 @@ static void doom_draw(const Car*c){ char b[48];
 // The rear share is a guess until it is measured: coupling duty times COUPLING_SHARE (i-ACTIV sends at most about half).
 #define COUPLING_SHARE 0.5
 #define COUPLING_ON 10.0       /* duty % from which the rear counts as driven; i-ACTIV may keep a small preload. Check against logs */
-// Locked below this much slip. On the road the lock-up holds hard (2026-12-09: it feels locked while 200 rpm showed
+// Without the lock-up flag (X_TCC): locked below this much slip. On the road the lock-up holds hard (2026-12-09: it feels locked while 200 rpm showed
 // accelerating), so what remains is reading skew: engine rpm (7E0) and turbine speed (7E1) are sampled inside two
 // modules at moments up to a few tenths of a second apart, worth ~200 rpm at normal acceleration. The threshold is
 // LOCK_SLIP, or LOCK_FRAC of rpm, plus LOCK_LAG seconds of the rpm's rate of change. The slip is smoothed (LOCK_TAU)
@@ -964,7 +961,7 @@ static void dv_read(const Car*c,Dv*d){
   rpm_note(c);
   d->slip=xok(c,X_TURBINE,2)?rpm_at(c->x[X_TURBINE].t)-xu16(c,X_TURBINE)/4.0:NAN;
   d->tslip=xok(c,X_TCC_SLIP,2)?xu16(c,X_TCC_SLIP)/1.6385:NAN;
-  d->cpl=xok(c,X_COUPLING,1)?c->x[X_COUPLING].b[0]*20/51.0:NAN;
+  d->cpl=xok(c,X_COUPLING,2)?fmin(100,xu16(c,X_COUPLING)/15.0):NAN;
   static const int WX[4]={X_WH_FL,X_WH_FR,X_WH_RL,X_WH_RR}; int nw=0; double sum=0;
   for(int i=0;i<4;i++){ d->wh[i]=xok(c,WX[i],1)?kmh_mph(c->x[WX[i]].b[0]):NAN; if(!isnan(d->wh[i])){ sum+=d->wh[i]; nw++; } }
   d->mph=nw==4?sum/4:pok(c,0x0D,1)?mi(c->pid[0x0D].b[0]):NAN;
@@ -979,9 +976,10 @@ static void dv_read(const Car*c,Dv*d){
 #define DT_CY 255
 #define DT_TX 695                                                                      /* where the transmission's output meets the prop shaft */
 static const int WH_X[4]={DT_FX-60,DT_FX-60,DT_RX-60,DT_RX-60}, WH_Y[4]={396,70,396,70};   // FL FR RL RR
-static const char*WH_N[4]={"FL","FR","RL","RR"};
+#define WH_PITCH 20
+#define WH_PXS 90.0                                                                    /* tread px/s at speed */
 static void dt_enter(void){
-  rrect(70,122,1140,266,40,BODY);                                                      // the body; wheels and their speeds outside it
+  rrect(70,122,1140,266,40,BODY);                                                      // the body; the wheels outside it
   ic_diff(DT_FX,DT_CY); ic_diff(DT_RX,DT_CY);                                           // front diff (with the take-off for the prop shaft), rear diff
   text(&FONT_SML,60,472,"TURN: POWERTRAIN",110); text_r(&FONT_SML,1220,472,"REAR SHARE IS AN ESTIMATE FROM THE COUPLING",110); }
 static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[64];
@@ -1000,14 +998,17 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   shaft(DT_TX+4,DT_CY-4,865-DT_TX-4,8,dir,fl,fc);                                     // .. back to the coupling
   shaft(1090,DT_CY-4,DT_RX-28-1090,8,dir,rear,fc);                                     // coupling -> rear diff
   shaft(DT_RX-4,114,8,DT_CY-28-114,-dir,rear,fc); shaft(DT_RX-4,DT_CY+28,8,396-DT_CY-28,dir,rear,fc);   // rear axle
-  // wheels: amber when one turns 2.5 mph or more faster than the slowest (spinning)
-  double lo=1e9; for(int i=0;i<4;i++)if(!isnan(d.wh[i])&&d.wh[i]<lo)lo=d.wh[i];
-  for(int i=0;i<4;i++){ int ok=!isnan(d.wh[i]), spin=ok&&d.wh[i]-lo>=2.5; if(ok)snprintf(b,sizeof b,"%.1f",d.wh[i]); else strcpy(b,"--");
-    snprintf(s,sizeof s,"%s|%d",b,spin);
-    if(pw_changed(i,s)){ int x=WH_X[i],y=WH_Y[i],front=i<2, by=y+38, vw=text_w(&FONT_MED,b), uw=text_w(&FONT_SML,"MPH");
-      rrect(x,y,120,44,8,spin?AMB:TYRE); text_c(&FONT_SML,x+60,y+30,WH_N[i],spin?16:200);
-      if(front){ int lx=x+134; rect(lx,y,250,44,BG); text(&FONT_MED,lx,by,b,ok?235:110); text(&FONT_SML,lx+vw+8,by,"MPH",150); }
-      else { int lx=x-14; rect(lx-250,y,250,44,BG); text(&FONT_MED,lx-vw-uw-8,by,b,ok?235:110); text(&FONT_SML,lx-uw,by,"MPH",150); } } }
+  // wheels, seen from above: the tread runs forward (left) as they roll, faster with speed, and the tyre turns amber
+  // when it turns 2.5 mph or more faster than the slowest (spinning). The step per frame stays under half the tread
+  // pitch at the dongle's 10 frames/s (WH_PXS), or the tread would seem to run backwards; past ~40 mph they look alike.
+  { static double ph[4], wt=-1; double dt=wt<0?0:fmin(0.5,T-wt); wt=T;
+    double lo=1e9; for(int i=0;i<4;i++)if(!isnan(d.wh[i])&&d.wh[i]<lo)lo=d.wh[i];
+    int back=d.lever>=0&&lever_ch(d.lever)=='R';
+    for(int i=0;i<4;i++){ int ok=!isnan(d.wh[i]), spin=ok&&d.wh[i]-lo>=2.5; double v=ok?fmax(0,d.wh[i]):0;
+      ph[i]=fmod(ph[i]+(back?-1:1)*WH_PXS*(1-exp(-v/15))*dt+WH_PITCH,WH_PITCH);
+      snprintf(s,sizeof s,"%d|%d|%d",ok,spin,(int)ph[i]);
+      if(pw_changed(i,s)){ int x=WH_X[i],y=WH_Y[i],p=(int)ph[i]; rrect(x,y,120,44,10,!ok?OFF:spin?AMB:TYRE);
+        if(ok)for(int k=-p;k<120;k+=WH_PITCH){ int a=k<8?8:k, e=k+7>112?112:k+7; if(e>a)rect(x+a,y+5,e-a,34,spin?BG:DARK); } } } }
   // engine
   if(!isnan(d.nm))snprintf(b,sizeof b,"%.0f",d.nm*0.737562); else strcpy(b,"--");
   if(!isnan(d.hp))snprintf(s,sizeof s,"%.0f HP",fmax(0,d.hp)); else strcpy(s,"-- HP");
@@ -1018,8 +1019,8 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   *u=0; if(lv=='P'){ strcpy(b,"P"); strcpy(u,"PARK"); } else if(lv=='R'){ strcpy(b,"R"); strcpy(u,"REVERSE"); } else if(lv=='N'){ strcpy(b,"N"); strcpy(u,"NEUTRAL"); }
   else if(d.gear>0&&d.gear<=10){ snprintf(b,sizeof b,"%d",d.gear); strcpy(u,"GEAR"); } else if(d.gear>=0)snprintf(b,sizeof b,"%02X",d.gear); else { strcpy(b,"--"); strcpy(u,"GEAR"); }
   ibox(5,DT_TX-155,124,310,112,IC_GEAR,run?fc:OFF,"TRANSMISSION",r,b,u,"",d.gear>=0||lv,run?fc:OFF);
-  // torque converter: locked by the smoothed slip (LOCK_*); else what the lock-up value says. The bottom line keeps the
-  // slip while locked, and the transmission's own figure (X_TCC_SLIP) while that one is unverified
+  // torque converter: the transmission's lock-up flag (X_TCC); the smoothed slip (LOCK_*) only while the flag is missing.
+  // The bottom line shows the transmission's own slip figure (X_TCC_SLIP)
   static double sf=NAN, st=-1, under=-1; static int locked;
   if(!isnan(d.slip)&&run&&c->x[X_TURBINE].t!=st){ double dt=st<0?1:c->x[X_TURBINE].t-st; st=c->x[X_TURBINE].t;
     sf=isnan(sf)?fabs(d.slip):sf+(fabs(d.slip)-sf)*fmin(1,dt/LOCK_TAU); }
@@ -1028,12 +1029,11 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   if(isnan(sf)||!roll){ locked=0; under=-1; }
   else if(sf<thr){ if(under<0)under=T; if(T-under>=LOCK_HOLD)locked=1; }
   else { under=-1; if(sf>thr*1.5)locked=0; }
-  int lk=-1; if(!isnan(sf)&&run)lk=locked; else if(d.tcc>=0)lk=d.tcc!=0;
+  int lk=-1; if(d.tcc>=0&&run)lk=roll&&d.tcc!=0; else if(!isnan(sf)&&run)lk=locked;      // 1E24: 1 locked, 0 open (logs/car57)
   *u=0; if(lk<0)strcpy(b,"--"); else if(lk)strcpy(b,"LOCKED"); else if(!isnan(sf)&&roll){ snprintf(b,sizeof b,"%.0f",sf); strcpy(u,"RPM SLIP"); } else strcpy(b,"OPEN");
   *s=0; if(!roll&&run&&!isnan(d.slip)&&d.gear>=1&&d.gear<=6&&fabs(d.slip)<150)strcpy(s,"IN D: LET GO");   // turbine near engine speed in D (logs/car55)
   if(!isnan(d.tslip)){ char t[24]; snprintf(t,sizeof t,"%sTCM %.0f",*s?"  ":"",d.tslip); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,t)<=238)strcat(s,t); }
-  if(d.tcc>0){ char t[24]; snprintf(t,sizeof t,"%sLU %d",*s?"  ":"",d.tcc); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,t)<=238)strcat(s,t); }
-  Col cc=lk<0?OFF:lk?GRN:AMB;
+    Col cc=lk<0?OFF:lk?GRN:AMB;
   ibox(6,502,274,348,112,lk>0?IC_CONV_LOCKED:IC_CONV,cc,"TORQUE CONVERTER","",b,u,s,lk>=0,cc);
   // the split, front at the left as on the car, and the road speed
   if(!isnan(d.mph))snprintf(r,sizeof r,"%.0f MPH",d.mph); else strcpy(r,"-- MPH");
@@ -1051,7 +1051,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   // the coupling
   if(!isnan(d.cpl))snprintf(b,sizeof b,"%.0f",d.cpl); else strcpy(b,"--");
   Col kc=rear?fc:!isnan(d.cpl)?METAL:OFF;
-  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%",WALKS[0].gone?"SILENT":"",!isnan(d.cpl),kc);
+  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%",c->xdead>>X_COUPLING&1?"NO ANSWER":"",!isnan(d.cpl),kc);
   header(c); }
 
 // ---- powertrain: a picture of the intake. Cone filter (right) -> turbo -> along the top to the intercooler (front, left)
@@ -1077,9 +1077,8 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):NAN;
   double t_in=pok(c,0x0F,1)?degf(c->pid[0x0F].b[0]-40):NAN, t_amb=pok(c,0x46,1)?degf(c->pid[0x46].b[0]-40):NAN;
-  double t_comp=xok(c,X_BOOST_AIR_T,1)?degf(c->x[X_BOOST_AIR_T].b[0]*5/8.0-((c->xkey[X_BOOST_AIR_T]&0xFFFF)==0x1723?39.4:40)):NAN;
-  int tipd=c->xkey[X_TIP]&0xFFFF;
-  double tip=!xok(c,X_TIP,1)?NAN:tipd==0x09DB?c->x[X_TIP].b[0]:c->x[X_TIP].n<2?NAN:tipd==0x033E?xu16(c,X_TIP)/131.0:xu16(c,X_TIP)/20.48;   // kPa absolute
+  double t_comp=xok(c,X_BOOST_AIR_T,1)?degf(c->x[X_BOOST_AIR_T].b[0]-40.0):NAN;
+  double tip=xok(c,X_TIP,1)?c->x[X_TIP].b[0]:NAN;                                       // kPa absolute
   double t_ic=pok(c,0x68,3)&&(c->pid[0x68].b[0]&2)?degf(c->pid[0x68].b[2]-40):xok(c,X_CAC_T,2)?degf(xs16(c,X_CAC_T)/64.0-40):NAN;
   double cool=pok(c,0x05,1)?degf(c->pid[0x05].b[0]-40):NAN, cat=pok(c,0x3C,2)?degf((c->pid[0x3C].b[0]*256+c->pid[0x3C].b[1])/10.0-40):NAN;
   double fan=xok(c,X_FAN,2)?xu16(c,X_FAN)*40.0/13107:NAN, thr=pok(c,0x11,1)?c->pid[0x11].b[0]*100/255.0:NAN;
@@ -1120,18 +1119,15 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   snprintf(k,sizeof k,"%s|%s|%d",b,s,ckey(cin));
   if(pw_changed(5,k)){ rect(940,82,292,34,BG); text_r(&FONT_SML,1230,108,s,150);
     rect(930,218,305,56,BG); int x0=badge(&FONT_MED,1230,262,b,cin,1); text_r(&FONT_SML,x0-10,256,"INTAKE",150); }
-  // throttle: the plate turns with the opening; the pressure before it, and after it (the manifold)
+  // throttle: the plate turns with the opening; the pressure before it
   { int deg=isnan(thr)?0:(int)(thr*0.9);
     snprintf(k,sizeof k,"%d|%d|%.0f",deg/5,ckey(ccool),isnan(thr)?-1:thr);
     if(pw_changed(6,k)){ disc(420,300,27,METAL); disc(420,300,20,DARK); double a=deg*M_PI/180;   // closed: across the flow (vertical)
       line(420-(int)(17*sin(a)),300-(int)(17*cos(a)),420+(int)(17*sin(a)),300+(int)(17*cos(a)),6,WHT);
       rect(300,284,88,30,BG); if(!isnan(thr)){ char p[16]; snprintf(p,sizeof p,"%.0f%%",thr); text_r(&FONT_SML,386,308,p,150); } }
-    char t[48],m[48]; strcpy(t,"PRE-THROTTLE");
-    // big: before the throttle (what the turbo makes); below: after it, in the manifold (01 87, the same as the BOOST badge)
+    // what the turbo makes; the manifold, after the throttle, is the BOOST badge
     if(!isnan(tip))snprintf(b,sizeof b,"%.1f PSI",psi(tip-baro)); else strcpy(b,"-- PSI");
-    if(!isnan(bp))snprintf(m,sizeof m,"MANIFOLD %.1f",bp); else strcpy(m,"MANIFOLD --");
-    snprintf(k,sizeof k,"%s|%s|%s",t,b,m);
-    if(pw_changed(7,k)){ rect(256,330,262,94,BG); text(&FONT_SML,272,352,t,150); text(&FONT_MED,272,394,b,!isnan(tip)?235:110); text(&FONT_SML,272,420,m,170); } }
+    if(pw_changed(7,b)){ rect(256,330,262,94,BG); text(&FONT_SML,272,364,"PRE-THROTTLE",150); text(&FONT_MED,272,410,b,!isnan(tip)?235:110); } }
   // engine
   if(!isnan(nm))snprintf(b,sizeof b,"%.0f",nm*0.737562); else strcpy(b,"--");
   if(!isnan(nm)&&!isnan(rpm))snprintf(s,sizeof s,"%.0f HP",fmax(0,nm*rpm/7121)); else strcpy(s,"-- HP");
@@ -1170,7 +1166,7 @@ static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if
 static int power_wants(uint8_t*want,uint8_t*xw){
   if(!pw_page){ want[0x0C]=want[0x62]=R_MED; want[0x63]=want[0x0D]=want[0xA4]=R_SLOW;
     xw[X_WH_FR]=xw[X_WH_FL]=xw[X_WH_RR]=xw[X_WH_RL]=xw[X_COUPLING]=xw[X_GEAR]=xw[X_TURBINE]=xw[X_TCC_SLIP]=R_MED;
-    xw[X_TCC]=xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
+    xw[X_TCC]=R_MED; xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
   else { want[offered(0x87)?0x87:0x0B]=R_MED; want[0x0C]=R_MED;
     static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
     xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_FAN]=R_SLOW; xw[X_TIP]=R_MED; }

@@ -135,45 +135,41 @@ identifier a CX-5 2.5T (same generation) answered, which a Havne developer share
 None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
 answer to each, or that it was refused.
 
-**Searched-for values.** The rear coupling and the rear diff temperature sit at different modules on different Mazdas,
-so each has a list of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3
-times (about 30 s) is given up and the next is asked. Until one answers they are asked about once a second in the
-background, whatever screen shows. The one that answers is written to `trips.txt` on the stick as a `found` line
-(`found coupling 7e0 1e63`), so the next start asks it first. If it stops answering, the search goes on from there.
-The gauge log's `first answer, rear coupling` line also names it. Searched for: rear coupling, rear diff, the
-compressor outlet temperature (`boost-air`) and the pressure before the throttle (`throttle-in`).
+**Searched-for values.** The rear diff temperature sits at different modules on different Mazdas, so it has a list
+of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3 times (about 30 s) is
+given up and the next is asked. Until one answers it is asked about once a second in the background, whatever screen
+shows. The one that answers is written to `trips.txt` on the stick as a `found` line, so the next start asks it first.
 
-**The hunt** (`HUNT` in `tools/gauge.c`, 2026-12-09). After logs/car54-55 every known coupling request failed: 761 is
-silent, and 7E0 `22 1E63`, `1E7A`, `070D` and 7E1 `22 1E7A` are refused. A Mazda bulletin says the Mazda 3 and CX-30
-have the AWD control built into the engine computer. So once per start the gauge asks every identifier in 7E0 `1E00`-`1EFF`,
-`1940`-`194F`, `0700`-`070F`, 7E1 `1E00`-`1EFF`, a few named air temperature and pressure ones (`0341`, `0520`, `03A1`,
-`03A2`, `0496`, `16A8`, `D9AB`, `033F`, `09DB`, `05BE`) and OBDb's AWD modules 703 and 795 (skipped when silent). That
-takes about a minute in the background. Each answer is logged (`hunt: 7e0 22 1e05 answers 62 1e 05 ..`). Then, while the
-car moves, it re-reads the ones that answered and every 2 s logs speed, engine rpm and turbine speed asked back to back,
-the lock-up byte, manifold pressure, pedal, both intake temperatures, and every value that changed
-(`hunt 312s: 41mph rpm/turbine 2150/2120 lock-up 1 map 140kPa pedal 30% iat 24/38C | 7e0:1e05=3a ..`). 450 lines at
-most (15 minutes of driving), then it stops. What to look for: a value at 7E0 that jumps on a hard launch and falls back
-at a steady cruise (coupling); one that climbs with boost well above the second iat (compressor outlet).
+**How the coupling, compressor outlet and pre-throttle requests were found** (2026-12-09). Every published request
+failed on this car (761 silent; 7E0 `1E63`, `1E7A`, `070D`, `1723`, `0341`, `033E` and 7E1 `1E7A` refused; a Mazda
+bulletin puts the Mazda 3's AWD control inside the engine computer). A one-off scan asked 7E0 `1E00`-`1EFF`,
+`1940`-`194F`, `0700`-`070F`, 7E1 `1E00`-`1EFF` and a few named ones, then logged the 41 that answered every 2 s
+through a 15-minute drive (logs/car57). The coupling is 7E0 `070C`, which follows launches; the compressor outlet
+`0520`, which climbs after each boost and cools slowly; the pre-throttle pressure `0496`, which tops the manifold
+under boost. `033F`, first taken for the pre-throttle pressure, does not move under boost: it is the barometer. The
+scan has been removed; `git log` keeps it.
 
 **DRIVETRAIN.** The car from above, nose to the left, so its left side is at the bottom (FL bottom left). The AWD
 Mazda 3 has no transfer case: a take-off on the front diff turns the prop shaft all the time, and an electronic coupling
 ahead of the rear diff decides how much torque goes back. Shafts move as on an energy monitor: engine to
 transmission whenever the engine runs; down to the prop shaft, forward to the front wheels and back to the coupling
 whenever the car moves; past the coupling to the rear wheels only while it is at 10% or more (`COUPLING_ON`; below that
-the rear counts as not driven, since i-ACTIV may keep a small preload: check the real duty while cruising in a log).
+the rear counts as not driven: i-ACTIV keeps a small preload, 3% cruising in logs/car57).
 Green driving, blue and backwards when engine braking. Icons: engine, a gear for the transmission, the converter
 (a cross through it when locked), the coupling's clutch plates (pressed together from 10%), both diffs.
 
 | Box | Value | Request |
 |---|---|---|
-| Wheels | FR, FL, RR, RL, A km/h each | ABS module 760 `22 2B06`-`2B09` (OBDb CX-30 and CX-5; all four answer 00 parked on this car). 7B0 `21 03` (older Mazdas) is silent here (logs/car52) |
-| Rear coupling | solenoid duty, A x20/51 % | searched for: 761 `22 1E7A` (CX-5; silent here), 7E0 `22 1E63` (OBDb: AWD clutch commanded signal), 7E1 `22 1E7A`, 7E0 `22 1E7A` (all refused, logs/car54-55), 7E0 `22 1E62` (OBDb: AWD clutch diagnostic signal). The box says SILENT once all are given up; the hunt looks further |
+| Wheels | FR, FL, RR, RL, A km/h each, shown as tread rolling forward, faster with speed (no numbers) | ABS module 760 `22 2B06`-`2B09` (OBDb CX-30 and CX-5; all four answer 00 parked on this car). 7B0 `21 03` (older Mazdas) is silent here (logs/car52) |
+| Rear coupling | 7E0 `22 070C` = A*256+B, unit unknown; shown as % of 1500 | about 4 at idle, 46-52 cruising, 150-550 pulling away, 1000-1480 on hard pulls (logs/car57). NO ANSWER if it is given up |
 | Engine | torque (`01 62` x `01 63`, else 7E1 `22 1EE4`), hp from torque x rpm | mode 01 |
 | Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0. Lever is refused here; `1E12` itself gives `3C` in R and `46` in P (the lever's codes), shown as R and P |
-| Converter | slip = rpm minus turbine speed 7E1 `22 1E13` = (A*256+B)/4 rpm, both about 5 a second, rpm interpolated to the moment of the turbine reading. Smoothed (0.6 s); LOCKED once the smoothed slip stays under 150 rpm or 6% of rpm, whichever is more, plus 0.3 s of the rpm's rate of change, for 1 s; OPEN again above 1.5 times that. On the road the lock-up holds hard (it feels locked while up to 200 rpm showed, 2026-12-09); that 200 rpm is the two modules sampling at different moments, so the deadzone grows with how fast rpm moves. An open converter slips 500+ rpm. Standing still it is never LOCKED; in D with the turbine near engine speed the line says IN D: LET GO. A non-zero `1E24` shows as LU n. The bottom line shows the transmission's own slip 7E1 `22 11B8` = (A*256+B)/1.6385 rpm as TCM, to compare. Lock-up 7E1 `22 1E24` is only used without turbine speed (meaning unknown; 00 at every stop so far) | `22 1E14` (slip) does not answer on the CX-5; `11B8` answers at the CX-5's 7E1 (OBDb says 7E0) |
-| Split | rear share = coupling duty x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | a guess until measured |
+| Converter | slip = rpm minus turbine speed 7E1 `22 1E13` = (A*256+B)/4 rpm, both about 5 a second, rpm interpolated to the moment of the turbine reading. Smoothed (0.6 s); LOCKED once the smoothed slip stays under 150 rpm or 6% of rpm, whichever is more, plus 0.3 s of the rpm's rate of change, for 1 s; OPEN again above 1.5 times that. On the road the lock-up holds hard (it feels locked while up to 200 rpm showed, 2026-12-09); that 200 rpm is the two modules sampling at different moments, so the deadzone grows with how fast rpm moves. An open converter slips 500+ rpm. LOCKED comes from the lock-up flag 7E1 `22 1E24` (1 locked, 0 open; in logs/car57 it is 1 whenever rpm and turbine agree on the move, and looked right in the car); the slip rule above is used only without it. Standing still it is never LOCKED; in D with the turbine near engine speed the line says IN D: LET GO. The bottom line shows the transmission's own slip 7E1 `22 11B8` = (A*256+B)/1.6385 rpm as TCM, to compare. | `22 1E14` (slip) does not answer on the CX-5; `11B8` answers at the CX-5's 7E1 (OBDb says 7E0) |
+| Split | rear share = coupling % x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | a guess until measured |
 
 A wheel 2.5 mph or more faster than the slowest turns amber (spinning). Wheel speed resolution is only 0.6 mph (1 km/h).
+The tread moves at most 9 px a frame (half its 20 px pitch at 10 frames/s), so above about 40 mph all wheels look alike;
+spin shows by colour. Dropped on 2026-12-09: the four mph figures.
 Dropped on 2026-12-08 to make room: rpm, gear ratio, line pressure (still logged at stops).
 
 **POWERTRAIN.** A picture of the intake: cone filter (right) -> turbo -> along the top to the intercooler at the front ->
@@ -182,21 +178,21 @@ on coloured badges and the pipes take the same colours:
 
 - Intake (`01 0F`) against the outside air (`01 46`): green within 10 F, amber to 25 F above, red beyond.
 - Charge air: green under 105 F (where the engine starts pulling timing), amber, red above 130 F (where the
-  air-to-water intercooler's pump runs at its maximum). FROM THE TURBO: the boost air temperature sensor (with the boost
-  sensor, before the throttle), searched for: 7E0 `22 0341` = A x5/8 - 40 C, then `1723` (refused, logs/car55).
+  air-to-water intercooler's pump runs at its maximum). FROM THE TURBO: compressor outlet, 7E0 `22 0520` = A - 40 C
+  (58-64 C cruising in a warm engine bay, 87 C after 13 psi, logs/car57).
   INTERCOOLER OUT: `01 68` sensor 2 (IAT No.2, on the manifold after the intercooler). `22 0461` and `22 03CA` are
   refused.
 
 The real 2.5T intake, which the picture simplifies: air filter and MAF/IAT No.1 -> turbo compressor -> boost
-sensor and boost air temperature (compressor outlet, the temperature still to be found) -> throttle -> intake manifold
+sensor and boost air temperature (compressor outlet, `0520`) -> throttle -> intake manifold
 with the water-cooled intercooler built in -> IAT No.2 (`01 68` sensor 2, intercooler out) -> engine. The picture
 keeps a front intercooler ahead of the throttle because that fits the screen; the order of the readings is what matters.
 - The turbo's wheel turns green while there is boost (`01 87` minus `01 33`); in vacuum it stands still. The boost badge is green to 18 psi,
   amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), red above.
-- Throttle: opening `01 11` (the plate turns with it, the % beside it). PRE-THROTTLE, the big number, is the pressure before the throttle (what the
-  turbo makes), searched for: 7E0 `22 033F` = (A*256+B)/20.48 kPa absolute (a guess: it read `0846` = 103.4 kPa parked
-  with the barometer at 103), then `033E` (refused) and `09DB`. MANIFOLD under it is `01 87` minus the barometer,
-  after the throttle: the same reading as the BOOST badge at the turbo.
+- Throttle: opening `01 11` (the plate turns with it, the % beside it). PRE-THROTTLE is the pressure before the
+  throttle (what the turbo makes): 7E0 `22 0496` = A kPa absolute, minus the barometer. It sits at the barometer in
+  vacuum and tops the manifold under boost (201 kPa with 169 in the manifold, logs/car57). The manifold itself is the
+  BOOST badge at the turbo, so it is not repeated here.
 - Engine torque and hp, catalyst `01 3C`, coolant `01 05`, fan duty `22 03B9` (answers on the CX-5).
 
 Dropped on 2026-12-08: airflow, boost target, wastegate duty.

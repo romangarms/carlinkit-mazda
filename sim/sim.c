@@ -51,13 +51,13 @@ static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   case X_TURBINE: w16(d->b,(int)(fmax(0,rpm-slip)*4)); break;
   case X_TCC: d->b[0]=(uint8_t)lock; d->n=1; break;
   case X_TQ_ACT: w16(d->b,(int)(nm*50)); break;
-  case X_COUPLING: d->b[0]=(uint8_t)clampi(cpl*51/20,0,255); d->n=1; break;
+  case X_COUPLING: w16(d->b,clampi(cpl*15,0,65535)); break;                                   // 070C, % x 15
   case X_TCC_SLIP: w16(d->b,(int)(slip*1.6385)); break;
   case X_WH_FL: d->b[0]=(uint8_t)clampi(kmh+(hard?8:0),0,255); d->n=1; break;                  // the left front spins pulling away hard
   case X_WH_FR: case X_WH_RR: case X_WH_RL: d->b[0]=(uint8_t)clampi(kmh,0,255); d->n=1; break;
-  case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi((comp+40)*8/5,0,255); d->n=1; break;      // 0341
+  case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi(comp+40,0,255); d->n=1; break;              // 0520
   case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
-  case X_TIP: w16(d->b,(int)(fmax(kpa+3,100)*20.48)); break;                     // 033F; near the barometer in vacuum
+  case X_TIP: d->b[0]=(uint8_t)clampi(fmax(kpa+3,100),0,255); d->n=1; break;             // 0496; near the barometer in vacuum
   case X_MCT: d->b[0]=(uint8_t)clampi(iat+5,0,255); d->n=1; break;
   case X_FAN: w16(d->b,(int)((cool>100?60:0)*13107/40)); break;
   default: d->n=0; } }

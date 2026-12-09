@@ -90,6 +90,12 @@ Kept because the dead ends save time.
     now hunts: about 560 identifiers once per start, then logs the ones that answer while driving. The `22 F446`
     the survey called "boosted air temp" is mode 01 PID 46 (outside air) asked through mode 22. The transmission lets
     go at a standstill in D: turbine speed rises to within 40 rpm of the engine within 2-4 s of stopping.
+27. **The hunt settles POWER (2026-12-09, logs/car57)**: AirPlay mirroring works in the car. The hunt's 15 minutes of
+    driving gave the rear coupling (7E0 `070C`: 4 at idle, ~50 cruising, up to 1480 on hard pulls), the compressor
+    outlet temperature (`0520`, A - 40 C, rises after boost and cools over 10-20 s) and the pre-throttle pressure
+    (`0496`, A kPa, 201 with 169 in the manifold). `033F`, guessed for that pressure, is the barometer. The lock-up
+    flag 7E1 `1E24` is 1 whenever rpm and turbine agree, and looked right in the car, so it now decides LOCKED. The
+    hunt is removed, the MANIFOLD line (the same as boost) dropped, and the wheels roll instead of showing mph.
 
 ## Open questions
 

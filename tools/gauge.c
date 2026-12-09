@@ -195,70 +195,6 @@ static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[
       if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
     else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best])); if(n==-1){ E.xno[best]=2; publish(); if(best==X_PROBE)LOG("probe %03x %s: no answer",r->tx,rq); }
       if(n==-1&&++xsilent[best]>=6){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s): no answer 6 times; not asking again",r->what,r->tx,rq); } } } }
-// The hunt (docs/gauge.md, POWER). Neither the coupling nor the compressor outlet temperature is where other Mazdas keep
-// them. A Mazda bulletin says the Mazda 3 and CX-30 have the AWD control built into the engine computer, which refuses
-// every AWD identifier OBDb names. So once per start this asks every identifier in HUNT (about 560, refusals take
-// ~15 ms) at 2 a pass, logs each answer, then re-reads the ones that answered while the car moves and logs what
-// changed every 2 s, with speed, rpm, manifold pressure and pedal beside it. A module that stays silent twice is
-// skipped. At most HUNT_LINES lines; then it stops. Remove it once the gauge log has settled the questions.
-typedef struct { uint16_t tx, lo, hi; } HSpan;
-static const HSpan HUNT[]={
-  {0x7E0,0x1E00,0x1EFF},                       // AWD clutch 1E62/1E63, coupling 1E7A elsewhere: whatever this car puts nearby
-  {0x7E0,0x1940,0x194F},{0x7E0,0x0700,0x070F},  // rear diff temp 1943 (CX-5's AWD module), transfer case 070D (CX-30)
-  {0x7E1,0x1E00,0x1EFF},{0x7E1,0x11B8,0x11B8},  // transmission: lock-up 1E24, turbine 1E13, slip, any torque sent rearward
-  {0x7E0,0x0341,0x0341},{0x7E0,0x0520,0x0520},{0x7E0,0x03A1,0x03A2},{0x7E0,0x0496,0x0496},   // air temperatures (OBDb, CX-5 sweep)
-  {0x7E0,0x16A8,0x16A8},{0x7E0,0xD9AB,0xD9AB},{0x7E0,0x1123,0x1123},{0x7E0,0x1279,0x1279},
-  {0x7E0,0x033F,0x033F},{0x7E0,0x09DB,0x09DB},{0x7E0,0x05BE,0x05BE},{0x7E0,0x0301,0x0301},   // pressures before the throttle
-  {0x7E0,0x09CB,0x09CB},{0x7E0,0x11B8,0x11B8},{0x7E0,0x11C0,0x11C0},
-  {0x703,0x017E,0x017E},{0x703,0x0182,0x0185},{0x703,0x1E9E,0x1E9E},   // OBDb's power transfer unit module
-  {0x795,0x1944,0x1946},{0x795,0xD930,0xD930},{0x795,0xD953,0xD953},{0x795,0xFD04,0xFD04},   // OBDb's AWD coupling module
-};
-#define HUNT_N (int)(sizeof HUNT/sizeof*HUNT)
-#define HUNT_LINES 450
-#define HW_MAX 96
-typedef struct { uint16_t tx, did; uint8_t n, b[6], logged; } HWatch;
-static HWatch hw[HW_MAX]; static int hw_n, hw_i, h_span, h_did=-1, h_done, h_lines, h_silent; static uint16_t h_skip[4]; static int h_skip_n;
-static double h_moved=-100, h_next;
-static int h_turb=-1, h_rpm=-1, h_lu=-1;              // turbine speed and engine rpm asked back to back, so slip is not skewed by time
-static void hunt_line(void){ char b[1600]; int n; const Pid*p;
-  double t=now()-t0; n=snprintf(b,sizeof b,"hunt %4.0fs:",t);
-  p=&E.pid[0x0D]; if(p->n&&t-p->t<3)n+=snprintf(b+n,sizeof b-n," %.0fmph",p->b[0]*0.621371);
-  if(h_rpm>=0)n+=snprintf(b+n,sizeof b-n," rpm/turbine %d/%d lock-up %d",h_rpm,h_turb,h_lu);
-  p=&E.pid[0x87]; if(p->n>=3&&(p->b[0]&1)&&t-p->t<3)n+=snprintf(b+n,sizeof b-n," map %.0fkPa",(p->b[1]*256+p->b[2])/32.0);
-  p=&E.pid[0x49]; if(p->n&&t-p->t<3)n+=snprintf(b+n,sizeof b-n," pedal %d%%",p->b[0]*100/255);
-  p=&E.pid[0x68]; if(p->n>=3&&t-p->t<3)n+=snprintf(b+n,sizeof b-n," iat %d/%dC",p->b[1]-40,p->b[2]-40);
-  n+=snprintf(b+n,sizeof b-n," |");
-  for(int i=0;i<hw_n&&n<(int)sizeof b-40;i++){ HWatch*w=&hw[i]; if(w->logged)continue; w->logged=1;
-    n+=snprintf(b+n,sizeof b-n," %03x:%04x=",w->tx,w->did); for(int j=0;j<w->n;j++)n+=snprintf(b+n,sizeof b-n,"%02x",w->b[j]); }
-  LOG("%s",b); h_lines++; }
-static void hunt_step(void){ uint8_t a[64],q[3]={0x22}; char hx[60];
-  if(h_done)return;
-  if(h_span<HUNT_N){
-    for(int k=0;k<2&&h_span<HUNT_N;k++){ const HSpan*s=&HUNT[h_span]; if(h_did<0)h_did=s->lo;
-      int skip=0; for(int j=0;j<h_skip_n;j++)skip|=h_skip[j]==s->tx;
-      if(skip||!xmodule(s->tx)){ h_span++; h_did=-1; continue; }
-      q[1]=(uint8_t)(h_did>>8); q[2]=(uint8_t)h_did; int n=req(s->tx,s->tx+8u,q,3,a,100);
-      if(n==-9)return;
-      if(n>3&&a[0]==0x62&&a[1]==q[1]&&a[2]==q[2]){ hexs(hx,a,n); LOG("hunt: %03x 22 %04x answers %s",s->tx,h_did,hx); h_silent=0;
-        if(hw_n<HW_MAX){ HWatch*w=&hw[hw_n++]; w->tx=s->tx; w->did=(uint16_t)h_did; w->n=n-3>6?6:n-3; memcpy(w->b,a+3,w->n); } }
-      else if(n==-1&&s->tx!=0x7E0&&s->tx!=0x7E1&&++h_silent>=2){ LOG("hunt: module %03x is silent; skipping it",s->tx); if(h_skip_n<4)h_skip[h_skip_n++]=s->tx; h_silent=0; }
-      if(++h_did>s->hi){ h_span++; h_did=-1; } }
-    if(h_span>=HUNT_N)LOG("hunt: scan done, %d answered; their changes are logged every 2 s while moving",hw_n);
-    return; }
-  const Pid*s=&E.pid[0x0D]; double t=now()-t0;
-  if(s->n&&t-s->t<3&&s->b[0]>0)h_moved=t;
-  if(t-h_moved>10||!hw_n)return;                                                // standing (the stop lines cover that)
-  for(int k=0;k<2;k++){ HWatch*w=&hw[hw_i++%hw_n]; q[1]=(uint8_t)(w->did>>8); q[2]=(uint8_t)w->did;
-    if(!xmodule(w->tx))continue;
-    int n=req(w->tx,w->tx+8u,q,3,a,100); if(n==-9)return;
-    if(n>3&&a[0]==0x62&&a[1]==q[1]&&a[2]==q[2]){ int m=n-3>6?6:n-3; if(m!=w->n||memcmp(w->b,a+3,m)){ w->n=m; memcpy(w->b,a+3,m); w->logged=0; } } }
-  static int ctx; static const uint8_t CP[]={0x0D,0x87,0x49,0x68}; uint8_t p=CP[ctx++%4];
-  if(has(p)&&(!E.pid[p].n||t-E.pid[p].t>1.5)){ const uint8_t qp[]={0x01,p}; req(0x7E0,0x7E8,qp,2,a,80); }
-  if(now()<h_next)return; h_next=now()+2;
-  { const uint8_t qt[]={0x22,0x1E,0x13},qr[]={0x01,0x0C},ql[]={0x22,0x1E,0x24}; uint8_t r[16];
-    h_turb=req(0x7E1,0x7E9,qt,3,a,80)>=5&&a[0]==0x62?(a[3]<<8|a[4])/4:-1; h_rpm=req(0x7E0,0x7E8,qr,2,r,80)>=4?(r[2]<<8|r[3])/4:-1;
-    h_lu=req(0x7E1,0x7E9,ql,3,a,80)>=4&&a[0]==0x62?a[3]:-1; }
-  hunt_line(); if(h_lines>=HUNT_LINES){ h_done=1; LOG("hunt: %d lines logged; stopping",h_lines); } }
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
   if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
@@ -392,7 +328,7 @@ static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
         if(ecu_ok&&(wflags&W_BOOST))boost_step();
-        poll_wanted(); poll_xwanted(); if(surveyed&&ecu_ok)hunt_step(); }
+        poll_wanted(); poll_xwanted(); }
       set_status(); publish(); }
     double left=ps+pass-now(); if(left>0)usleep((useconds_t)(left*1e6)); }
   return 0; }
