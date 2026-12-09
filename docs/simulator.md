@@ -19,8 +19,8 @@ outside the picture) stops the picture until the next build. **Rebuild** or Ctrl
 saving `sim/index.html` reloads the page. Options: `--port N`, `--no-open`. The server only listens on
 127.0.0.1.
 
-The canvas is the car's 1280x480 picture. Below it are the commander (buttons, or arrow keys to tilt, `,`
-`.` or the mouse wheel to turn, Enter to press, Backspace for Back) and sliders for the values the dongle
+The canvas is the car's 1280x480 picture. Below it are the commander (buttons, or left/right arrows or the
+mouse wheel to turn, up/down arrows to tilt up/down, `,` `.` to tilt left/right, Enter to press, Backspace for Back) and sliders for the values the dongle
 would read from the car.
 
 Without the server, open `sim/index.html` straight from disk (double-click). It runs the build stored in
@@ -30,8 +30,8 @@ is committed, so the page works straight after a clone; commit it together with 
 
 ## How the screens are organised
 
-The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob (or tilting) moves the
-highlight, press opens the tile, and the line under the grid describes it. A tile is one of:
+The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob or tilting up/down moves the
+highlight, tilting left/right flips pages, press opens the tile, and the line under the grid describes it. A tile is one of:
 
 - an **app**: a screen of its own (BOOST, KNOB, DATA);
 - a **folder**: another grid (TESTS holds KNOB and DATA);

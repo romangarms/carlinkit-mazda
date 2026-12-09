@@ -52,15 +52,15 @@
       <div class="flex">
         <div class="pad">
           <span></span><button data-in="113" title="Tilt up">▲</button><span></span>
-          <button data-in="111" title="Tilt left">◀</button><button id="press" title="Press">●</button><button data-in="112" title="Tilt right">▶</button>
+          <button data-in="100" title="Turn left">⟲</button><button id="press" title="Press">●</button><button data-in="101" title="Turn right">⟳</button>
           <span></span><button data-in="114" title="Tilt down">▼</button><span></span>
         </div>
         <div>
-          <div class="keys"><button data-in="100">⟲ Turn left</button><button data-in="101">Turn right ⟳</button></div>
+          <div class="keys"><button data-in="111">◀ Tilt left</button><button data-in="112">Tilt right ▶</button></div>
           <div class="keys"><button data-in="106">Back</button><button data-in="200">Home</button><button data-in="65537">Nav</button><button data-in="65538">Media</button></div>
         </div>
       </div>
-      <p class="hint">Keys: <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> tilt · <kbd>,</kbd> <kbd>.</kbd> or mouse wheel over the screen turn · <kbd>Enter</kbd> press · <kbd>Backspace</kbd> back · <kbd>H</kbd> <kbd>N</kbd> <kbd>M</kbd> Home, Nav, Media.<br>
+      <p class="hint">Keys: <kbd>←</kbd><kbd>→</kbd> or mouse wheel over the screen turn · <kbd>↑</kbd><kbd>↓</kbd> tilt up/down · <kbd>,</kbd> <kbd>.</kbd> tilt left/right · <kbd>Enter</kbd> press · <kbd>Backspace</kbd> back · <kbd>H</kbd> <kbd>N</kbd> <kbd>M</kbd> Home, Nav, Media.<br>
       <kbd>H</kbd> opens the app grid; <kbd>Backspace</kbd> goes back a level. In the car, holding call decline switches between CarPlay and these screens; call and track-skip buttons always go to the phone.</p>
       <div id="log"></div>
     </section>
@@ -157,7 +157,7 @@
     if (served && (e.ctrlKey || e.metaKey) && e.key === "b") { e.preventDefault(); rebuild(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.tagName === "INPUT" && e.target.type === "text") return;
-    var k = { ArrowLeft: 111, ArrowRight: 112, ArrowUp: 113, ArrowDown: 114, ",": 100, ".": 101, Backspace: 106, h: 200, n: 65537, m: 65538 }[e.key];
+    var k = { ArrowLeft: 100, ArrowRight: 101, ArrowUp: 113, ArrowDown: 114, ",": 111, ".": 112, Backspace: 106, h: 200, n: 65537, m: 65538 }[e.key];
     if (e.key === "Enter") { if (!e.repeat) press(true); e.preventDefault(); return; }
     if (k) { send(k); e.preventDefault(); }
   });
