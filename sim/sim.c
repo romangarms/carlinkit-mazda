@@ -55,9 +55,9 @@ static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   case X_TCC_SLIP: w16(d->b,(int)(slip*1.6385)); break;
   case X_WH_FL: d->b[0]=(uint8_t)clampi(kmh+(hard?8:0),0,255); d->n=1; break;                  // the left front spins pulling away hard
   case X_WH_FR: case X_WH_RR: case X_WH_RL: d->b[0]=(uint8_t)clampi(kmh,0,255); d->n=1; break;
-  case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi((comp+39.4)*8/5,0,255); d->n=1; break;
+  case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi((comp+40)*8/5,0,255); d->n=1; break;      // 0341
   case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
-  case X_TIP: w16(d->b,(int)((kpa+3)*0.145038*903.81)); break;
+  case X_TIP: w16(d->b,(int)(fmax(kpa+3,100)*20.48)); break;                     // 033F; near the barometer in vacuum
   case X_MCT: d->b[0]=(uint8_t)clampi(iat+5,0,255); d->n=1; break;
   case X_FAN: w16(d->b,(int)((cool>100?60:0)*13107/40)); break;
   default: d->n=0; } }
@@ -156,6 +156,7 @@ static int doom_on;                                       // the doom stand-in h
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static void act(int a){
   if(a==ACT_DOOM_START){ doom_on=0; return; }
+  if(a==ACT_MIRROR){ screen_mirror_refused(); return; }     // the simulator has no AirPlay receiver
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
 static void dtc_step(void){ if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs

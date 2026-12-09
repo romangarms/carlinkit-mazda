@@ -146,7 +146,7 @@ void screen_mirror_refused(void){ mm_state=2; }
 static void mm_draw(const Car*c){ int st=mm_state==0&&!screen_setting("airplay")?3:mm_state;
   if(st!=mm_drawn){ mm_drawn=st; rect(60,320,1160,110,st==1?GRN:st>=2?RED:PANEL);
     text_c(&FONT_MED,640,st>=2?372:392,st==1?"STOPPING CARPLAY...":st==3?"AIRPLAY RECEIVER IS OFF":st==2?"NO AIRPLAY RECEIVER RUNNING":"PRESS THE KNOB TO START",st==1?16:235);
-    if(st>=2)text_c(&FONT_SML,640,410,st==3?"TURN IT ON IN SETTINGS FIRST.":"CARPLAY LEFT ON.  SEE LOGS/CARN.MIRROR.LOG ON THE STICK.",235); }
+    if(st>=2)text_c(&FONT_SML,640,410,st==3?"TURN IT ON IN SETTINGS FIRST.":"CARPLAY LEFT ON.  THE MIRROR LOG IN LOGS ON THE STICK SAYS WHY.",235); }
   header(c); }
 int screen_action(void){ int a=pending_action; pending_action=0; return a; }
 
@@ -1030,8 +1030,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   else { under=-1; if(sf>thr*1.5)locked=0; }
   int lk=-1; if(!isnan(sf)&&run)lk=locked; else if(d.tcc>=0)lk=d.tcc!=0;
   *u=0; if(lk<0)strcpy(b,"--"); else if(lk)strcpy(b,"LOCKED"); else if(!isnan(sf)&&roll){ snprintf(b,sizeof b,"%.0f",sf); strcpy(u,"RPM SLIP"); } else strcpy(b,"OPEN");
-  *s=0; if(lk>0)snprintf(s,sizeof s,"SLIP %.0f",sf);
-  else if(!roll&&run&&!isnan(d.slip)&&d.gear>=1&&d.gear<=6&&fabs(d.slip)<150)strcpy(s,"IN D: LET GO");   // turbine near engine speed in D (logs/car55)
+  *s=0; if(!roll&&run&&!isnan(d.slip)&&d.gear>=1&&d.gear<=6&&fabs(d.slip)<150)strcpy(s,"IN D: LET GO");   // turbine near engine speed in D (logs/car55)
   if(!isnan(d.tslip)){ char t[24]; snprintf(t,sizeof t,"%sTCM %.0f",*s?"  ":"",d.tslip); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,t)<=238)strcat(s,t); }
   if(d.tcc>0){ char t[24]; snprintf(t,sizeof t,"%sLU %d",*s?"  ":"",d.tcc); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,t)<=238)strcat(s,t); }
   Col cc=lk<0?OFF:lk?GRN:AMB;
@@ -1121,12 +1120,13 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   snprintf(k,sizeof k,"%s|%s|%d",b,s,ckey(cin));
   if(pw_changed(5,k)){ rect(940,82,292,34,BG); text_r(&FONT_SML,1230,108,s,150);
     rect(930,218,305,56,BG); int x0=badge(&FONT_MED,1230,262,b,cin,1); text_r(&FONT_SML,x0-10,256,"INTAKE",150); }
-  // throttle: the plate turns with the opening; inlet pressure, manifold temperature
+  // throttle: the plate turns with the opening; the pressure before it, and after it (the manifold)
   { int deg=isnan(thr)?0:(int)(thr*0.9);
-    snprintf(k,sizeof k,"%d|%d",deg/5,ckey(ccool));
+    snprintf(k,sizeof k,"%d|%d|%.0f",deg/5,ckey(ccool),isnan(thr)?-1:thr);
     if(pw_changed(6,k)){ disc(420,300,27,METAL); disc(420,300,20,DARK); double a=deg*M_PI/180;   // closed: across the flow (vertical)
-      line(420-(int)(17*sin(a)),300-(int)(17*cos(a)),420+(int)(17*sin(a)),300+(int)(17*cos(a)),6,WHT); }
-    char t[48],m[48]; if(!isnan(thr))snprintf(t,sizeof t,"INLET  THR %.0f%%",thr); else strcpy(t,"THROTTLE INLET");
+      line(420-(int)(17*sin(a)),300-(int)(17*cos(a)),420+(int)(17*sin(a)),300+(int)(17*cos(a)),6,WHT);
+      rect(300,284,88,30,BG); if(!isnan(thr)){ char p[16]; snprintf(p,sizeof p,"%.0f%%",thr); text_r(&FONT_SML,386,308,p,150); } }
+    char t[48],m[48]; strcpy(t,"PRE-THROTTLE");
     // big: before the throttle (what the turbo makes); below: after it, in the manifold (01 87, the same as the BOOST badge)
     if(!isnan(tip))snprintf(b,sizeof b,"%.1f PSI",psi(tip-baro)); else strcpy(b,"-- PSI");
     if(!isnan(bp))snprintf(m,sizeof m,"MANIFOLD %.1f",bp); else strcpy(m,"MANIFOLD --");
