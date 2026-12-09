@@ -84,4 +84,12 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   output, logs and captures (phone name, Bluetooth address, GPS) out of the repo; `.gitignore` covers them.
 - Shell scripts must keep LF line endings and their executable bit (`git update-index --chmod=+x` when editing
   on Windows); `stick/once.sh` and `tools/desk.sh` run under the dongle's BusyBox `sh`, so keep them POSIX.
+- Commit often, without being asked: after each finished, working step (it builds; the simulator is rebuilt if
+  screen code changed), on `main`, with a message that says what changed and why in a short title. Several
+  sessions often work in this tree at once, so stage only your own files and hunks (`git add -p` is not
+  available; build a patch of your hunks and `git apply --cached` it), and never commit or revert another
+  session's half-done edits. Do not push unless asked.
+- Prune every now and then: once a test, experiment or feature has done its job or been replaced, remove its
+  code, its tile, its scripts and clips (repo and stick), and its how-to in the docs. Put the result in the docs
+  and a line in `docs/history.md`; `git log` keeps the rest. Less dead code makes the current state easier to see.
 - Docs are written in short, plain sentences with concrete numbers and dates; match that when updating them.
