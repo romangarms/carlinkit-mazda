@@ -25,7 +25,8 @@ The dongle mounts the stick at `/mnt/UPAN`.
 | `U2W_AUTOKIT_Update.img` | `prebuilt/` or `stick/build_image.sh` | Runs `once.sh` on the dongle. The dongle's updater starts it, gets an error back and installs nothing |
 | `authorized_keys` | you | SSH public keys allowed to log in as root, one per line |
 | `ssh/dropbear` | ludwig-v repo, `Custom_Firmware/Scripts/Dropbear/dropbear` | SSH server |
-| `tools/mitm`, `gauge`, `airmirror`, `desk.sh`, `test.h264`, `hu`, `optest`, `encbench` | `prebuilt/` or `build/` | Copied to `/tmp` on the dongle and run from there |
+| `tools/mitm`, `gauge`, `airmirror`, `doom`, `desk.sh`, `test.h264`, `hu`, `optest`, `encbench` | `prebuilt/` or `build/` | Copied to `/tmp` on the dongle and run from there |
+| `doom1.wad` | you (shareware Doom, never in the repo) | Game data for DOOM (`docs/doom.md`). Read from the stick while playing |
 | `mt2.sh`, `mirror_*.h264` | `tools/mirror_test.sh`, made by `make_stick.sh` | The MIRROR TEST screen's experiment and its clips |
 | `car_test.txt` | `stick/car_test.txt` | If present, `desk.sh car` starts at power-up: pass-through, gauges, mirroring |
 

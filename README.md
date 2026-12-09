@@ -16,6 +16,7 @@ its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle
 | Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car, about 10 frames/s |
 | Commander knob, Back, Home, NAV and MEDIA drive our screens while they show; calls and track skip still reach the phone | Working in the car |
 | Desktop simulator for writing screens (`sim/index.html`) | Working |
+| DOOM, parked: commander knob, plus the steering wheel to turn and the brake to fire (`docs/doom.md`) | Runs in the car at about 9 frames/s; brake works; **steering wheel not found yet** (TESTS > WHEEL) |
 | AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Receiver works on the dongle and the car accepts such a stream; **the complete path has not run in the car yet** |
 | Fix for "navigation quits two seconds after it starts" on this dongle | Cause found (the car claims turn-by-turn); fix is on by default, **not yet confirmed** |
 | Root shell over SSH, flash backup, protocol notes | Done |
@@ -73,6 +74,7 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `stick/once.sh`, `stick/build_image.sh`, `stick/imgtool.sh` | The script the stick runs on the dongle, and how it is packed into the "update" image |
 | `tools/mitm.c` | The pass-through: video injection, the CarPlay/our-screen toggle, input handling, navigation fix, mirroring |
 | `tools/gauge.c`, `tools/openport.h` | OBD through the Tactrix and the x264 encoder (`docs/gauge.md`) |
+| `tools/doom.c`, `tools/doom.h`, `tools/build_doom.sh` | Doom on doomgeneric, run by `gauge` for the DOOM screen (`docs/doom.md`) |
 | `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn and how it reacts to the commander; shared with the simulator |
 | `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`) |
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
@@ -100,6 +102,8 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
   [ludwig-v/wireless-carplay-dongle-reverse-engineering](https://github.com/ludwig-v/wireless-carplay-dongle-reverse-engineering).
 - The hub protocol matches the one documented by pycarplay / node-CarPlay for the wired "Autobox" dongles.
 - `prebuilt/gauge` and `prebuilt/encbench` contain [x264](https://www.videolan.org/developers/x264.html) (GPL-2.0-or-later).
+- `prebuilt/doom` contains [doomgeneric](https://github.com/ozkl/doomgeneric) (GPL-2.0), from id Software's Doom
+  source. No game data is included; the shareware `doom1.wad` goes on the stick.
 - `prebuilt/airmirror` contains [UxPlay](https://github.com/FDH2/UxPlay)'s library (GPL-3.0),
   [libplist](https://github.com/libimobiledevice/libplist) (LGPL-2.1), OpenSSL (Apache-2.0) and Apple's
   mDNSResponder client stub (Apache-2.0 / BSD). `tools/build_airmirror.sh` fetches the exact sources.

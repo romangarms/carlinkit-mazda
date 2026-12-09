@@ -42,6 +42,13 @@ Kept because the dead ends save time.
     it (`docs/protocol.md`). `mitm -N` holds the claim back; untested in the car.
 17. **Screens split from the platform**: `tools/screens.c` holds what is drawn and runs both on the dongle and in
     a browser simulator (`sim/`). Commander inputs are held back from CarPlay while our screen shows.
+18. **DOOM in the car (2026-12-08)**: runs at 8-9.5 frames/s, x264 72-108 ms a frame. Neither steering request
+    known for the Mazda 3 answered (`7B3 22 1004` silent) and the brake pressure was refused (`7E0 22 280A`, code 31).
+    A scan for the steering angle while turning the wheel would take 15 minutes a module: dropped for requests from
+    OBDb's MX-30 / CX-90 / CX-30 files. Shifting into reverse with DOOM up rebooted the dongle: the car borrows the
+    screen for the camera while `mitm` kept sending our frames.
+19. **DOOM, second run (2026-12-08)**: the brake fires (requests from OBDb's sibling Mazdas; `760 22 2B0D` answers).
+    `760 22 3302`, the siblings' steering angle, is a constant 780.0 here. Next: WHEEL FINDER (three readings).
 
 ## Open questions
 

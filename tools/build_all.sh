@@ -8,8 +8,9 @@ step(){ echo; echo "== $*"; }
 step "hu, mitm, optest";             tools/build.sh
 step "x264, gauge, encbench";        tools/build_x264_tools.sh
 step "airmirror (UxPlay, OpenSSL)";  tools/build_airmirror.sh
+step "doom (doomgeneric)";           tools/build_doom.sh
 step "simulator";                    sim/build.sh
 step "test clip";                    clip/make_clip.sh
 step "stick image";                  stick/build_image.sh
-echo; echo "Built:"; ls -l build/hu build/mitm build/optest build/gauge build/encbench build/airmirror build/test.h264 build/U2W_AUTOKIT_Update.img 2>&1 | awk '{print "  "$5, $NF}'
-echo "To make these the committed prebuilts: cp build/{hu,mitm,optest,gauge,encbench,airmirror,test.h264,U2W_AUTOKIT_Update.img} prebuilt/"
+echo; echo "Built:"; ls -l build/hu build/mitm build/optest build/gauge build/encbench build/airmirror build/doom build/test.h264 build/U2W_AUTOKIT_Update.img 2>&1 | awk '{print "  "$5, $NF}'
+echo "To make these the committed prebuilts: cp build/{hu,mitm,optest,gauge,encbench,airmirror,doom,test.h264,U2W_AUTOKIT_Update.img} prebuilt/"

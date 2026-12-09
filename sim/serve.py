@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIM = os.path.join(ROOT, 'sim')
-SOURCES = ['sim/sim.c', 'tools/screens.c', 'tools/screen.h', 'tools/font.h']   # a change to any of these rebuilds
+SOURCES = ['sim/sim.c', 'tools/screens.c', 'tools/screen.h', 'tools/doom.h', 'tools/font.h']   # a change to any of these rebuilds
 COMPILE = ['sim/sim.c', 'tools/screens.c']
 PAGE = 'sim/index.html'                                                        # a change to this reloads the page
 JS_OUT = os.path.join(SIM, 'screens.wasm.js')

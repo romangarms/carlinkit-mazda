@@ -83,6 +83,13 @@ visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's 
 | Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
 | Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
 
+## DOOM
+
+See `docs/doom.md`. For the gauge it is one more screen asking for mode 22 values (`XREQ[]`): the steering wheel
+fast, five brake candidates about 5 a second (the learned one fast), and speed. A mode 22 request refused 3 times
+or unanswered 6 times in a row is dropped for the run (`Car.xdead`). WHEEL FINDER's readings (`ACT_PROBE0-2`) run
+on the OBD thread like the trouble-code reads; live values wait meanwhile.
+
 ## Screens and the commander
 
 What is drawn lives in `tools/screens.c`, shared with the desktop simulator (`docs/simulator.md`). While our

@@ -14,3 +14,6 @@ ghidra_out/
 __pycache__/
 .DS_Store
 .venv/
+# Doom game data: never in the repo (docs/doom.md)
+*.wad
+*.WAD

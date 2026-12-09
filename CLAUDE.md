@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Custom screens, a live OBD boost gauge and AirPlay mirroring on a 2021+ Mazda 3 display, delivered through an
 unmodified Carlinkit 3.0 wireless CarPlay dongle (i.MX6UL, one Cortex-A7, 123 MB RAM). A USB stick makes the
 dongle run our static ARM binaries from RAM (`/tmp`) next to its own firmware. `README.md` is the overview;
-`docs/` holds the detail (`device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `stick`,
+`docs/` holds the detail (`device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `doom`, `stick`,
 `testing`, `history`); `GOALS.md` tracks open items.
 
 ## Build
@@ -19,6 +19,7 @@ Windows run them from Git Bash or WSL.
     tools/build.sh              # hu, mitm, optest only (fast); also native *_host copies if `cc` exists
     tools/build_x264_tools.sh   # gauge + encbench (links x264, patched by tools/x264-phone-headers.patch.py)
     tools/build_airmirror.sh    # airmirror (UxPlay lib, libplist, OpenSSL fetched at pinned versions)
+    tools/build_doom.sh         # doom (doomgeneric at a pinned commit) + doom_host for WSL/Linux desk tests
     sim/build.sh                # simulator wasm, one shot
     python3 sim/serve.py        # simulator with rebuild-on-save at http://127.0.0.1:8765/ (`python` on Windows)
     stick/build_image.sh        # pack stick/once.sh into U2W_AUTOKIT_Update.img
@@ -61,6 +62,9 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   `text()` only; text touches luma only, colour comes from the rectangle beneath.
 - **`tools/airmirror.c`** is the AirPlay receiver ("Mazda Mirror") on UxPlay's library; its stream is fed to the
   car through `mitm` (`docs/airplay.md`).
+- **`tools/doom.c`** is Doom on doomgeneric, a child process of `gauge` for the DOOM screen: one DoomIn (commander
+  events, wheel, brake) for one DoomOut (a 320x200 palette picture) per frame over pipes (`tools/doom.h`).
+  Never put a WAD in the repo; `doom1.wad` lives on the stick.
 - `tools/hu.c` is a stand-in head unit for desk tests, `optest.c` an OBD link test, `encbench.c` an encoder
   benchmark.
 

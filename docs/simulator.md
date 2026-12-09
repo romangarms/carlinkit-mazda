@@ -89,3 +89,7 @@ FUEL counts real time: at 60 mph a mile takes a minute.
   have been seen in a log. The grid works with the knob alone (turn and press), so it does not depend on them.
 - **Picture quality.** No H.264 here. `gauge -demo -o out.h264 -n 100` on a computer shows the encoded result.
 - **Clock.** The page uses the computer's time; the dongle's clock is set by the phone.
+- **DOOM.** There is no game in the simulator. A stand-in draws a striped room that turns, moves and flashes the
+  way doom would be told to, so the controls, walking speed and side panels can be tried. The Steering and Brake
+  controls feed the made-up car: its wheel is `760 22 2B0A` (TESTS > WHEEL finds it) and its brake `760 22 2B0D`
+  (tick it once so it is learned).

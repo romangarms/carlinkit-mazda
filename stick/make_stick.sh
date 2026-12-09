@@ -19,7 +19,7 @@ echo "Stick: $S"
 mkdir -p "$S/tools" "$S/ssh" "$S/logs"
 echo "start-up image and tools:"
 put "$(pick U2W_AUTOKIT_Update.img)" "$S/U2W_AUTOKIT_Update.img"
-for f in hu mitm gauge airmirror optest encbench test.h264; do put "$(pick $f)" "$S/tools/$f"; done
+for f in hu mitm gauge airmirror optest encbench doom test.h264; do put "$(pick $f)" "$S/tools/$f"; done
 put tools/desk.sh "$S/tools/desk.sh"
 put tools/mirror_test.sh "$S/mt2.sh"
 

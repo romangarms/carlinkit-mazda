@@ -29,6 +29,10 @@ A stray `ARMiPhoneIAP2` that ignores SIGTERM needs the power cycle.
 What the desk cannot test: `fakeiOSDevice` only talks to a real car, so anything it does to the
 video (see `video-injection.md`) and anything the car's decoder does is invisible here.
 
+DOOM at the desk (no car, no phone needed): `/tmp/gauge -demo -parked -screen doom -wad /mnt/UPAN/doom1.wad -o
+/tmp/doom.h264 -n 300` runs doom with made-up car values and writes 300 encoded frames; the log line at the end gives
+the encode time per frame. Copy it off as above and play it with ffmpeg.
+
 ## Finding the oil level (parked)
 
 The CAR screen's oil level tile needs the engine computer's identifier for ENG_OIL_LVL, which no public list
@@ -49,6 +53,13 @@ that writes, clears or resets.
 
 Then put the identifier in `XREQ[X_OIL_LEVEL]` in `tools/screens.c` (and its scaling in `car_draw`). CAR leaves
 the oil level tile out while the identifier is 0 and shows it once it is set.
+
+## Finding the steering wheel angle (parked)
+
+TESTS > WHEEL, engine running (power steering). Wheel straight, press: about half a minute of reading. Half a turn
+left, hold, press. Half a turn right, hold, press. Pick the value that moved and press; DOOM shows the angle under
+WHEEL from then on. If nothing is listed, the gauge log has every reading (`wheel finder: ...`). Details in
+`docs/doom.md`.
 
 ## In the car (parked)
 

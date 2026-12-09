@@ -350,7 +350,7 @@ static int codes_wants(uint8_t*want,uint8_t*xw){ (void)xw; want[0x01]=R_SLOW; re
 // Where each X_ value is read: OBDb's Mazda 3 list (github.com/OBDb/Mazda-3, 2019+ entries where it has a filter).
 // None of these but oil temperature is verified on this car; the gauge logs the first raw answer to each, so a
 // wrong guess shows in logs/carN.gauge.log. did 0: the request is not known yet, so it is never asked.
-const XReq XREQ[X_COUNT]={
+XReq XREQ[X_COUNT]={
   [X_OIL_LEVEL]={0x7E0,0x0000,"oil level"},          // ENG_OIL_LVL: mm, the same as the dipstick (2.5: min ~55, max ~78; shop manual SM2565849,
                                                      // ignition on, engine off). Mazda's tool reads it; the request bytes are not public. Not found yet
   [X_OIL_LIFE] ={0x7E0,0x054B,"oil life"},           // A = %
@@ -365,8 +365,18 @@ const XReq XREQ[X_COUNT]={
   [X_TTEMP_FR] ={0x726,0xD927,"tire temp FR"},
   [X_TTEMP_RL] ={0x726,0xD928,"tire temp RL"},
   [X_TTEMP_RR] ={0x726,0xD929,"tire temp RR"},
+  // DOOM. From OBDb's other Mazdas on this platform (MX-30, CX-30, CX-90, CX-5), not verified on this car. 7E0 22 280A
+  // (brake fluid pressure, listed for the 2023 Mazda 3) is refused by this car (2026-12-08).
+  [X_STEER]    ={0x760,0x0000,"steering angle"},     // set by WHEEL FINDER (kept in trips.txt). Not it: 760 22 3302 (MX-30, CX-90;
+                                                     // here a constant 1E 78), 7B3 22 1004 (older Mazda 3s; no answer), 2026-12-08
+  [X_BRAKE_P]  ={0x760,0x2B0D,"brake pressure"},     // raw count, 16 bit
+  [X_BRAKE_SW] ={0x726,0xDA05,"brake switch"},       // on / off
+  [X_BRAKE_LT] ={0x760,0x2B00,"brake light switch"}, // on / off (MX-30)
+  [X_BOO]      ={0x7E0,0x1101,"brake on/off switch"},// bit 6 from the top
+  [X_BPA]      ={0x7E0,0xA211,"brake pressure switch"},// bit 6 from the top
 };
 static int xfresh(const Car*c,int i){ const Pid*d=&c->x[i]; return d->n&&c->t-d->t<=10; }
+static int st_off, st_w=2, st_sgn=1, st_centre, st_left=1800;   // the steering value WHEEL FINDER picked: field, and its straight / half-left readings
 static int f_dirty;                                    // fuel totals changed since the last screen_save
 static void go(int a); static int eat_release;          // the shell, further down
 
@@ -432,11 +442,14 @@ int screen_save(char*buf,int max){ if(!f_dirty)return 0; f_dirty=0; if(lvl_n>=10
   int k=snprintf(buf,max,"# fuel totals (tools/screens.c): miles gallons seconds standing-gallons coasting-miles\n");
   put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]);
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
+  if(XREQ[X_STEER].did&&k<max)k+=snprintf(buf+k,max-k,"steer %x %x %d %d %d %d %d\n",XREQ[X_STEER].tx,XREQ[X_STEER].did,st_off,st_w,st_sgn,st_centre,st_left);
   return k<max?k:0; }
 void screen_load(const char*s){
   while(s&&*s){ Trip t; char nm[8]; double l; memset(&t,0,sizeof t);
     if(sscanf(s,"%7s %lf %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal,&t.coast_mi)==6){ if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
+    else { unsigned tx,did; int o,w,g,ce,le; if(sscanf(s,"steer %x %x %d %d %d %d %d",&tx,&did,&o,&w,&g,&ce,&le)==7&&le!=ce&&(w==1||w==2)&&o>=0&&o+w<=8){
+      XREQ[X_STEER].tx=(uint16_t)tx; XREQ[X_STEER].did=(uint16_t)did; st_off=o; st_w=w; st_sgn=g; st_centre=ce; st_left=le; } }
     s=strchr(s,'\n'); if(s)s++; } }
 
 // ---------------------------------------------------------------- screen 6: fuel
@@ -573,7 +586,7 @@ static void car_draw(const Car*c){ char b[64],u[24];
       text_r(&FONT_SML,1204,428,cs,c->dtc_n?235:150); } }
   header(c); }
 static int car_wants(uint8_t*want,uint8_t*xw){ static const uint8_t P[]={0x01,0x05,0x0C,0x2F,0x42,0x46}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
-  for(int i=0;i<X_COUNT;i++)xw[i]=R_SLOW; return 0; }
+  for(int i=0;i<X_STEER;i++)xw[i]=R_SLOW; return 0; }                                   // not DOOM's
 
 // ---------------------------------------------------------------- screen 8: oil level scan (in TESTS)
 // Finds the oil level's identifier: press, and the dongle reads every identifier of the engine computer (about 10-15
@@ -617,6 +630,152 @@ static void scan_draw(const Car*c){ char b[96]; sc_state=c->scan_state; int run=
     if(sc_changed(3+i,b)){ rect(x,y,380,30,i<n?PANEL:BG); text(&FONT_SML,x+12,y+23,b,i<n?235:110); } }
   header(c); }
 
+// ---------------------------------------------------------------- the steering wheel and the brake (DOOM)
+// Steering: the value TESTS > WHEEL FINDER picked (XREQ[X_STEER]); degrees from its straight and half-left readings,
+// + = left. Brake: five candidates from OBDb's sibling models. Which one is real is learned from the first presses: a switch
+// counts once it has shown two values (the one it shows most is "off"), the pressure once it has risen 100 counts
+// above its lowest. Any learned candidate that is on fires.
+static const int BRAKES[5]={X_BRAKE_P,X_BRAKE_SW,X_BRAKE_LT,X_BOO,X_BPA};
+typedef struct { int a, b, na, nb, lo, hi, n; } Learn;          // switch: its two values and how often each; pressure: lowest, highest
+static Learn br_l[5];
+static int fieldv(const uint8_t*b,int off,int w,int sgn){ int v=w==2?b[off]<<8|b[off+1]:b[off]; return sgn?(w==2?(int16_t)v:(int8_t)v):v; }
+static int cw_have, cb_have, cb_on, cb_src=-1, cv_moving; static double cw_deg;
+static int brake_val(int k,const Pid*d){ int x=BRAKES[k]; if(x==X_BRAKE_P)return d->n>=2?d->b[0]<<8|d->b[1]:-1; if(!d->n)return -1;
+  return x==X_BOO||x==X_BPA?d->b[0]&0x02:d->b[0]; }                  // 22 1101 and A211: OBDb bit 6, counted from the top
+static int brake_learn(int k,int v){ Learn*l=&br_l[k];               // returns 1 if this candidate is learned and on
+  if(BRAKES[k]==X_BRAKE_P){ if(!l->n++){ l->lo=l->hi=v; } if(v<l->lo)l->lo=v; if(v>l->hi)l->hi=v;
+    int span=l->hi-l->lo; return span>=100&&v-l->lo>=(span/4>60?span/4:60); }
+  if(!l->n++){ l->a=v; l->na=0; l->nb=0; l->b=-1; }
+  if(v==l->a)l->na++; else { if(l->b<0)l->b=v; if(v==l->b)l->nb++; }
+  if(l->b<0)return 0; int off=l->na>=l->nb?l->a:l->b; return v!=off; }
+static void controls_update(const Car*c){
+  const Pid*s=&c->x[X_STEER]; cw_have=XREQ[X_STEER].did&&s->n>=st_off+st_w&&c->t-s->t<=1;
+  if(cw_have)cw_deg=(fieldv(s->b,st_off,st_w,st_sgn)-st_centre)*180.0/(st_left-st_centre);
+  cb_have=0; cb_on=0;
+  for(int k=0;k<5;k++){ const Pid*d=&c->x[BRAKES[k]]; if(!d->n||c->t-d->t>1)continue; int v=brake_val(k,d); if(v<0)continue;
+    cb_have=1; static double seen[5]; if(d->t!=seen[k]){ seen[k]=d->t; if(brake_learn(k,v)){ cb_on=1; cb_src=k; } }
+    else { const Learn*l=&br_l[k]; if(BRAKES[k]==X_BRAKE_P){ int span=l->hi-l->lo; if(span>=100&&v-l->lo>=(span/4>60?span/4:60)){ cb_on=1; cb_src=k; } }
+      else if(l->b>=0&&v!=(l->na>=l->nb?l->a:l->b)){ cb_on=1; cb_src=k; } } }
+  const Pid*sp=&c->pid[0x0D]; cv_moving=sp->n&&c->t-sp->t<=3&&sp->b[0]>=3; }    // 3 km/h or more: not parked
+static int brake_learned(void){ for(int k=0;k<5;k++){ const Learn*l=&br_l[k]; if(BRAKES[k]==X_BRAKE_P?l->hi-l->lo>=100:l->b>=0)return 1; } return 0; }
+
+// ---------------------------------------------------------------- screen 9: DOOM
+// Doom (tools/doom.c, run by the platform) in the middle at twice its size, 640x400; walking speed, health, wheel and
+// brake either side. Controls (tools/doom.h): knob turns, press fires, Back uses (doors), tilt up/down sets the walking
+// speed (BACK STOP WALK RUN), tilt left/right strafes, MEDIA next weapon, NAV map, Home leaves (the game pauses in its
+// menu). From the car: the steering wheel turns and the brake fires, once their requests answer. Parked only: when
+// the car moves the game pauses and the picture is covered.
+#define DM_X 320
+#define DM_Y 72
+static uint8_t dm_ev[DOOM_EV_MAX], dm_pix[DOOM_W*DOOM_H], dm_pal[768], dm_lpal[768]; static uint8_t dm_ly[256],dm_lu[256],dm_lv[256];
+static int dm_n, dm_status, dm_seq, dm_shown_seq, dm_was, dm_paused, dm_gear=1, dm_state, dm_health, dm_lut; static char dm_k[12][48];
+static int dm_changed(int i,const char*s){ if(!strcmp(dm_k[i],s))return 0; snprintf(dm_k[i],sizeof dm_k[i],"%s",s); return 1; }
+static void dm_push(int e){ if(dm_n<DOOM_EV_MAX)dm_ev[dm_n++]=(uint8_t)e; }
+void screen_doom_out(const DoomOut*o,int status){ dm_status=status;
+  if(!o)return; memcpy(dm_pix,o->pix,sizeof dm_pix); memcpy(dm_pal,o->pal,sizeof dm_pal); dm_gear=o->gear; dm_state=o->state; dm_health=o->health; dm_seq++; }
+static void doom_enter(void){ header_static("DOOM"); for(int i=0;i<12;i++)strcpy(dm_k[i],"\1"); dm_shown_seq=-1; dm_lut=0;
+  rect(DM_X-4,DM_Y-4,640+8,400+8,PANEL);
+  text(&FONT_SML,40,118,"SPEED",150); text(&FONT_SML,190,118,"TILT",110); text(&FONT_SML,40,368,"HEALTH",150);
+  text(&FONT_SML,990,118,"WHEEL",150); text(&FONT_SML,990,268,"BRAKE",150); }
+static int doom_input(int code){
+  if((dm_status==DOOM_EXITED||dm_status==DOOM_NO_WAD||dm_status==DOOM_NO_PROGRAM)&&code==IN_PRESS){ pending_action=ACT_DOOM_START; return 1; }
+  switch(code){
+  case IN_LEFT: dm_push(DK_KNOB_L); return 1;   case IN_RIGHT: dm_push(DK_KNOB_R); return 1;
+  case IN_PRESS: dm_push(DK_PRESS); return 1;   case IN_RELEASE: dm_push(DK_RELEASE); return 1;
+  case IN_BACK: dm_push(DK_BACK); return 1;
+  case IN_TILT_LEFT: dm_push(DK_TILT_L); return 1; case IN_TILT_RIGHT: dm_push(DK_TILT_R); return 1;
+  case IN_TILT_UP: dm_push(DK_TILT_U); return 1;   case IN_TILT_DOWN: dm_push(DK_TILT_D); return 1;
+  case IN_NAV: dm_push(DK_NAV); return 1;          case IN_MEDIA: dm_push(DK_MEDIA); return 1; }
+  return 0; }                                                                          // Home leaves
+// the steering wheel fast; a learned brake fast and the other candidates about 5 a second; speed for the parked check
+static int doom_wants(uint8_t*want,uint8_t*xw){ want[0x0D]=R_MED; xw[X_STEER]=R_FAST;
+  for(int k=0;k<5;k++)xw[BRAKES[k]]=cb_src==k?R_FAST:R_MED; return 0; }
+static void doom_blit(void){
+  if(!dm_lut||memcmp(dm_pal,dm_lpal,768)){ for(int i=0;i<256;i++){ Col c=rgb(dm_pal[3*i],dm_pal[3*i+1],dm_pal[3*i+2]); dm_ly[i]=c.y; dm_lu[i]=c.u; dm_lv[i]=c.v; } memcpy(dm_lpal,dm_pal,768); dm_lut=1; }
+  for(int y=0;y<DOOM_H;y++){ const uint8_t*s=dm_pix+y*DOOM_W; uint8_t*y0=Y+(DM_Y+2*y)*W+DM_X,*y1=y0+W,*u=U+(DM_Y/2+y)*(W/2)+DM_X/2,*v=V+(DM_Y/2+y)*(W/2)+DM_X/2;
+    for(int x=0;x<DOOM_W;x++){ uint8_t l=dm_ly[s[x]]; y0[2*x]=y0[2*x+1]=y1[2*x]=y1[2*x+1]=l; u[x]=dm_lu[s[x]]; v[x]=dm_lv[s[x]]; } } }
+static void dm_box(const char*a,const char*b,Col c){ rect(DM_X,DM_Y,640,400,BG); rrect(DM_X+20,DM_Y+130,600,140,12,c);
+  text_c(&FONT_MED,DM_X+320,DM_Y+192,a,235); text_c(&FONT_SML,DM_X+320,DM_Y+238,b,200); }
+static void doom_draw(const Car*c){ char b[48];
+  const char*msg=cv_moving?"PARKED ONLY":dm_status==DOOM_NO_WAD?"NO DOOM1.WAD ON THE STICK":dm_status==DOOM_NO_PROGRAM?"NO DOOM PROGRAM ON THE STICK":
+                 dm_status==DOOM_EXITED?"DOOM QUIT":dm_status!=DOOM_RUNNING||!dm_seq?"STARTING DOOM...":0;
+  if(msg){ const char*sub=cv_moving?"THE GAME WAITS IN ITS MENU UNTIL THE CAR STOPS":dm_status==DOOM_NO_WAD?"PUT DOOM1.WAD ON THE STICK, THEN PRESS":
+                 dm_status==DOOM_NO_PROGRAM?"MAKE THE STICK AGAIN (STICK/MAKE_STICK.SH)":dm_status==DOOM_EXITED?"PRESS TO START AGAIN":"LOADING THE WAD";
+    if(dm_changed(0,msg)){ dm_box(msg,sub,cv_moving?RED:PANEL); dm_shown_seq=-1; } }
+  else { dm_k[0][0]=1; if(dm_seq!=dm_shown_seq){ doom_blit(); dm_shown_seq=dm_seq; } }
+  static const char*G[4]={"BACK","STOP","WALK","RUN"}; snprintf(b,sizeof b,"%d|%d",dm_gear,!!(dm_state&DS_LEVEL));      // top to bottom: RUN .. BACK
+  if(dm_changed(1,b)){ rect(40,130,260,200,BG); for(int i=3;i>=0;i--){ int y=130+(3-i)*48, on=i==dm_gear&&(dm_state&DS_LEVEL);
+      if(on)rrect(40,y,170,42,8,i==0?AMB:i==3?RED:i==2?GRN:OFF); text(&FONT_MED,54,y+35,G[i],on?(i==1?235:16):90); } }
+  if(dm_state&DS_LEVEL)snprintf(b,sizeof b,"%d%%",dm_health); else strcpy(b,"--");
+  if(dm_changed(2,b)){ rect(40,378,260,60,BG); text(&FONT_MED,40,426,b,dm_health<25&&(dm_state&DS_LEVEL)?235:200); }
+  if(cw_have)snprintf(b,sizeof b,"%+.0f~",fabs(cw_deg)<2?0:5*round(cw_deg/5)); else strcpy(b,!XREQ[X_STEER].did?"NOT SET":(c->xdead>>X_STEER&1)?"NO ANSWER":"--");
+  if(dm_changed(3,b)){ rect(990,130,280,60,BG); text(cw_have?&FONT_MED:&FONT_SML,990,cw_have?176:166,b,cw_have?200:110); }
+  if(XREQ[X_STEER].did)snprintf(b,sizeof b,"%03X 22 %04X",XREQ[X_STEER].tx,XREQ[X_STEER].did); else strcpy(b,"TESTS > WHEEL FINDER");
+  if(dm_changed(4,b)){ rect(990,184,280,34,BG); text(&FONT_SML,990,206,b,110); }
+  int learned=brake_learned(), dead_b=1; for(int k=0;k<5;k++)if(!(c->xdead>>BRAKES[k]&1))dead_b=0;
+  strcpy(b,cb_on?"FIRE":learned?"OFF":cb_have?"PRESS IT ONCE":dead_b?"NOT FOUND":"--");
+  if(dm_changed(5,b)){ rect(990,280,280,60,BG); if(cb_on)rrect(990,284,150,52,8,RED);
+    text(cb_on||learned?&FONT_MED:&FONT_SML,cb_on?1002:990,cb_on||learned?326:316,b,cb_on?235:cb_have?200:110); }
+  snprintf(b,sizeof b,"%s",learned&&cb_src>=0?(const char*[]){"760 22 2B0D","726 22 DA05","760 22 2B00","7E0 22 1101","7E0 22 A211"}[cb_src]:"");
+  if(dm_changed(6,b)){ rect(990,344,280,34,BG); text(&FONT_SML,990,366,b,110); }
+  header(c); }
+
+// ---------------------------------------------------------------- screen 10: wheel finder (in TESTS)
+// Finds the steering wheel angle in three readings (the platform does the reading, ACT_PROBE0-2): wheel straight
+// (every identifier in PROBE_RANGES, about half a minute), half a turn left, half a turn right. A value that moved one
+// way for left and the other way for right, by similar amounts, is listed. Pick one and DOOM uses it: straight is
+// the centre and the left reading is 180 degrees, so no scale needs to be known.
+const ProbeRange PROBE_RANGES[PROBE_NR]={{0x760,0x2B00,0x2BFF},{0x760,0x3300,0x33FF},{0x760,0xEE00,0xEEFF},   // DSC (ABS): wheel speeds, yaw and
+                                         {0x730,0x2B00,0x2BFF},{0x730,0x3300,0x33FF},{0x730,0xEE00,0xEEFF}};  // brake pressure live at 2Bxx; 730: power steering
+typedef struct { int hit, off, w, sgn, s, l, r, sc; } WCand;          // sc: how far it moved, for the order
+static WCand wf_c[8]; static int wf_n, wf_sel; static char wf_k[16][80], wf_msg[80];
+static int wf_changed(int i,const char*s){ if(!strcmp(wf_k[i],s))return 0; snprintf(wf_k[i],sizeof wf_k[i],"%s",s); return 1; }
+static void wf_match(const Car*c){ wf_n=0;
+  for(int i=0;i<c->probe_n&&i<PROBE_MAX;i++){ const ProbeHit*h=&c->probe[i]; WCand best={-1,0,0,0,0,0,0,0};
+    for(int w=2;w>=1;w--)for(int o=0;o+w<=h->n;o++)for(int g=1;g>=0;g--){
+      int s=fieldv(h->b[0],o,w,g), l=fieldv(h->b[1],o,w,g), r=fieldv(h->b[2],o,w,g), dl=l-s, dr=r-s, al=abs(dl), ar=abs(dr), mn=al<ar?al:ar, mx=al>ar?al:ar;
+      if((long)dl*dr>=0||mn<(w==2?20:3)||mx>3*mn)continue;          // opposite ways, by similar amounts
+      if(w==2&&h->b[0][o+1]==h->b[1][o+1]&&h->b[0][o+1]==h->b[2][o+1])continue;   // low byte never moved: the top half of a field is the byte before
+      int sc=w==2?mn:mn*8; if(sc>best.sc){ best=(WCand){i,o,w,g,s,l,r,sc}; } }
+    if(best.hit<0)continue;
+    int k; if(wf_n<8)k=wf_n++; else { if(best.sc<=wf_c[7].sc)continue; k=7; }
+    wf_c[k]=best; while(k>0&&wf_c[k].sc>wf_c[k-1].sc){ WCand t=wf_c[k]; wf_c[k]=wf_c[k-1]; wf_c[k-1]=t; k--; } } }
+static int wf_done, wf_busy, wf_pick;                                 // from the last Car; a pick waiting for the next frame
+static void wf_enter(void){ header_static("WHEEL FINDER"); for(int i=0;i<16;i++)strcpy(wf_k[i],"\1"); wf_msg[0]=0; wf_sel=0;
+  text(&FONT_SML,60,96,"FINDS THE STEERING WHEEL ANGLE FOR DOOM.  READ-ONLY.  ENGINE RUNNING.",200); }
+static int wf_input(int code){
+  if(code==IN_PRESS){ if(wf_busy)return 1;
+    if(wf_done==3&&wf_sel>0){ wf_pick=wf_sel; return 1; }
+    pending_action=wf_done==1?ACT_PROBE1:wf_done==2?ACT_PROBE2:ACT_PROBE0; wf_msg[0]=0; return 1; }
+  if(wf_done==3&&(code==IN_LEFT||code==IN_TILT_UP)){ if(wf_sel>0)wf_sel--; return 1; }
+  if(wf_done==3&&(code==IN_RIGHT||code==IN_TILT_DOWN)){ if(wf_sel<wf_n)wf_sel++; return 1; }
+  return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT; }
+static void wf_draw(const Car*c){ char b[96];
+  wf_busy=c->probe_busy; wf_done=c->probe_done;
+  if(wf_done==3)wf_match(c); else wf_n=0;
+  if(wf_sel>wf_n)wf_sel=wf_n;
+  if(wf_pick){ const WCand*w=&wf_c[wf_pick-1]; const ProbeHit*h=&c->probe[w->hit]; wf_pick=0;
+    XREQ[X_STEER].tx=h->tx; XREQ[X_STEER].did=h->did; st_off=w->off; st_w=w->w; st_sgn=w->sgn; st_centre=w->s; st_left=w->l; f_dirty=1;
+    snprintf(wf_msg,sizeof wf_msg,"SAVED.  DOOM NOW USES %03X 22 %04X",h->tx,h->did); }
+  const char*step=wf_busy?"READING...  HOLD THE WHEEL WHERE IT IS":wf_done==0?"WHEEL STRAIGHT.  PRESS TO READ (ABOUT HALF A MINUTE)":
+    wf_done==1?"TURN HALF A TURN LEFT AND HOLD IT.  THEN PRESS":wf_done==2?"NOW HALF A TURN RIGHT AND HOLD IT.  THEN PRESS":
+    wf_n?(wf_sel?"PRESS TO USE THE HIGHLIGHTED ONE":"TURN THE KNOB TO THE ONE THAT FOLLOWED THE WHEEL"):"NOTHING FOLLOWED THE WHEEL.  THE LOG HAS EVERY READING";
+  snprintf(b,sizeof b,"%s|%d",step,wf_done==3&&!wf_sel);
+  if(wf_changed(0,b)){ rect(60,130,1160,56,BG); rrect(60,130,1160,56,8,wf_done==3&&!wf_sel?VAC:wf_busy?OFF:PANEL); text(&FONT_SML,80,166,step,235);
+    if(wf_done==3&&!wf_sel)text_r(&FONT_SML,1204,166,"PRESS: START AGAIN",235); }
+  if(wf_busy)snprintf(b,sizeof b,"%d IDENTIFIERS READ,  %d ANSWERED",c->probe_pos,c->probe_n);
+  else if(wf_msg[0])snprintf(b,sizeof b,"%s",wf_msg);
+  else if(XREQ[X_STEER].did)snprintf(b,sizeof b,"IN USE NOW: %03X 22 %04X",XREQ[X_STEER].tx,XREQ[X_STEER].did);
+  else snprintf(b,sizeof b,"%s",wf_done?"":"NOT FOUND YET.  3 READINGS: STRAIGHT, HALF LEFT, HALF RIGHT");
+  if(wf_changed(1,b)){ rect(60,196,1160,34,BG); text(&FONT_SML,60,222,b,wf_msg[0]?235:170); }
+  if(wf_changed(2,wf_n?"MODULE  IDENTIFIER  BYTE      STRAIGHT     LEFT     RIGHT":"")){ rect(60,236,1160,30,BG); if(wf_n)text(&FONT_SML,60,258,wf_k[2],150); }
+  for(int i=0;i<8;i++){ int y=270+i*26;
+    if(i<wf_n){ const WCand*w=&wf_c[i]; const ProbeHit*h=&c->probe[w->hit];
+      snprintf(b,sizeof b,"%03X  %04X  %d%s%s   %d   %d   %d|%d",h->tx,h->did,w->off,w->w==1?" BYTE":"",w->sgn?" S":"",w->s,w->l,w->r,wf_sel==i+1); }
+    else b[0]=0;
+    if(wf_changed(3+i,b)){ rect(60,y,1160,24,i<wf_n&&wf_sel==i+1?VAC:BG); if(i<wf_n){ *strchr(b,'|')=0; text(&FONT_SML,72,y+20,b,235); } } }
+  header(c); }
+
 // ---------------------------------------------------------------- icons
 static void icon_boost(int cx,int cy){ static const int h[5]={22,38,54,70,86}; Col c[5]; c[0]=c[1]=c[2]=GRN; c[3]=AMB; c[4]=RED;
   for(int i=0;i<5;i++)rect(cx-52+i*22,cy+43-h[i],16,h[i],c[i]); }
@@ -635,6 +794,11 @@ static void icon_scan(int cx,int cy){ rect(cx-6,cy-44,12,70,OFF); rect(cx-6,cy-1
 static void icon_airplay(int cx,int cy){ rrect(cx-50,cy-42,100,66,8,WHT); rect(cx-44,cy-36,88,54,PANEL); rect(cx-20,cy+18,40,8,PANEL);
   tri(cx,cy+2,cx-26,cy+40,cx+26,cy+40,VAC); }
 
+static void icon_doom(int cx,int cy){ Col sk=rgb(200,190,170); disc(cx,cy-8,38,sk); rect(cx-24,cy+16,48,26,sk);   // a skull
+  disc(cx-15,cy-6,11,PANEL); disc(cx+15,cy-6,11,PANEL); tri(cx,cy+4,cx-6,cy+16,cx+6,cy+16,PANEL);
+  for(int i=0;i<4;i++)rect(cx-19+i*11,cy+30,4,12,PANEL); rect(cx-42,cy+44,84,6,RED); }
+static void icon_wheel(int cx,int cy){ disc(cx,cy,44,WHT); disc(cx,cy,34,PANEL); disc(cx,cy,12,WHT);            // a steering wheel
+  rect(cx-36,cy-4,72,8,WHT); rect(cx-4,cy,8,38,WHT); }
 static void icon_fuel(int cx,int cy){ rrect(cx-46,cy-42,56,80,8,GRN); rect(cx-38,cy-32,40,24,PANEL); rect(cx-54,cy+36,72,8,GRN);   // a fuel pump
   rect(cx+10,cy-20,22,6,GRN); rect(cx+28,cy-20,6,46,GRN); rect(cx+28,cy+20,20,6,GRN); rect(cx+42,cy-36,6,62,GRN); rect(cx+36,cy-40,18,10,GRN); }
 static void icon_car(int cx,int cy){ rect(cx-36,cy-30,10,22,WHT); rect(cx+26,cy-30,10,22,WHT); rect(cx-36,cy+14,10,22,WHT); rect(cx+26,cy+14,10,22,WHT);   // the car from above
@@ -645,7 +809,7 @@ static void icon_car(int cx,int cy){ rect(cx-36,cy-30,10,22,WHT); rect(cx+26,cy-
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_DATA, A_TESTS, A_CARPLAY, A_KNOB, A_MIRROR, A_SCAN, A_CODES };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_DATA, A_DOOM, A_TESTS, A_CARPLAY, A_KNOB, A_MIRROR, A_SCAN, A_WHEEL, A_CODES };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -653,11 +817,13 @@ static const App APPS[]={
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_HOME,   0, icon_data, data_enter, data_input, data_draw, data_wants },
+  { "doom",        "DOOM",     "TURN WITH THE KNOB OR THE WHEEL, FIRE WITH A PRESS OR THE BRAKE.  PARKED ONLY",  APP,  A_HOME,  0, icon_doom, doom_enter, doom_input, doom_draw, doom_wants },
   { "tests",       "TESTS",    "COMMANDER AND SCREEN MIRRORING EXPERIMENTS",                      MENU,   A_HOME,   0, icon_tests },
   { "carplay",     "CARPLAY",  "BACK TO THE PHONE.  HOLD CALL DECLINE TO RETURN HERE",            ACTION, A_HOME,   ACT_CARPLAY, icon_carplay },
   { "commander",   "KNOB",     "SHOWS WHAT THE COMMANDER KNOB AND KEYS SEND",                     APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "mirror test", "AIRPLAY",  "SCREEN MIRRORING EXPERIMENT.  PARKED ONLY",                       APP,    A_TESTS,  0, icon_airplay, mt_enter, mt_input, mt_draw },
   { "oil scan",    "OIL SCAN", "FIND THE OIL LEVEL: READ EVERY ENGINE COMPUTER VALUE.  PARKED ONLY",  APP,    A_TESTS,  0, icon_scan, scan_enter, scan_input, scan_draw, scan_wants },
+  { "wheel finder","WHEEL",    "FIND THE STEERING WHEEL ANGLE FOR DOOM: STRAIGHT, HALF LEFT, HALF RIGHT.  PARKED",  APP,  A_TESTS,  0, icon_wheel, wf_enter, wf_input, wf_draw },
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
@@ -700,6 +866,16 @@ static int menu_input(int code){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur
   if(t<0)t=code==IN_TILT_UP?s:0; if(t>=n)t=code==IN_TILT_DOWN?s:n-1; if(n)msel[cur]=k[t]; return 1; }
 
 void screen_init(uint8_t*y,uint8_t*u,uint8_t*v){ Y=y;U=u;V=v; colors(); entered=0; }
+// DOOM: what goes to the game this frame. Leaving DOOM (or the car moving, or CarPlay taking the screen) sends one
+// DK_PAUSE, which opens doom's menu and so pauses it.
+int screen_doom_in(DoomIn*in,int shown){ int on=shown&&cur==A_DOOM;
+  memset(in,0,sizeof*in); in->magic=DOOM_IN_MAGIC;
+  if(!on||cv_moving){ dm_n=0; if(dm_was&&!dm_paused){ in->n=1; in->ev[0]=DK_PAUSE; dm_paused=1; dm_was=on; return dm_status==DOOM_RUNNING; } dm_was=on; return on; }
+  dm_was=1; dm_paused=0;
+  in->n=(uint8_t)dm_n; memcpy(in->ev,dm_ev,dm_n); dm_n=0;
+  if(cw_have){ double d=fabs(cw_deg)<4?0:cw_deg; in->turn=(int16_t)fmax(-1600,fmin(1600,d/90*1100)); in->flags|=DF_STEER; }   // + = left; 90 deg left is a brisk turn
+  if(cb_on)in->flags|=DF_BRAKE;
+  return 1; }
 const char*screen_name(void){ return APPS[cur].name; }
 int screen_select(const char*name){ for(int i=0;i<NAPPS;i++)if(!strcmp(APPS[i].name,name)&&APPS[i].kind!=ACTION){ go(i); return 1; } return 0; }
 void screen_input(int code){
@@ -715,7 +891,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
   if(sup_cn)for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;                  // an unanswered request costs a timeout
   for(int i=0;i<X_COUNT;i++)if(!XREQ[i].did)xwant[i]=R_OFF;
   return r; }
-void screen_update(const Car*c){ T=c->t;
+void screen_update(const Car*c){ T=c->t; controls_update(c);
   sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
   fuel_update(c); }

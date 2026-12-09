@@ -77,6 +77,8 @@
       <div class="row"><span>Speed</span><input type="range" id="mph" min="0" max="130" value="0"><output id="mph_o"></output><span></span></div>
       <div class="row"><span>RPM</span><input type="range" id="rpm" min="0" max="7000" step="50" value="750"><output id="rpm_o"></output><span></span></div>
       <div class="row"><span>Fuel level</span><input type="range" id="fuel" min="0" max="100" value="62"><output id="fuel_o"></output><span></span></div>
+      <div class="row"><span>Steering</span><input type="range" id="wheel" min="-450" max="450" value="0"><output id="wheel_o"></output><span></span></div>
+      <div class="row"><span>Brake</span><label><input type="checkbox" id="brake"> pedal down</label><span></span><span></span></div>
       <div class="row"><span>Tires</span><input type="range" id="tire" min="15" max="50" step="0.5" value="36"><output id="tire_o"></output><span></span></div>
       <div class="row"><span>Coolant</span><input type="range" id="t0" min="-40" max="300" value="192"><output id="t0_o"></output><label><input type="checkbox" id="n0"> none</label></div>
       <div class="row"><span>Oil</span><input type="range" id="t1" min="-40" max="320" value="205"><output id="t1_o"></output><label><input type="checkbox" id="n1"> none</label></div>
@@ -172,6 +174,7 @@
     $("boost_o").textContent = boost.toFixed(1) + " psi";
     $("mph_o").textContent = $("mph").value + " mph"; $("rpm_o").textContent = $("rpm").value + " rpm";
     $("fuel_o").textContent = $("fuel").value + " %"; $("tire_o").textContent = $("tire").value + " psi";
+    $("wheel_o").textContent = (+$("wheel").value > 0 ? "+" : "") + $("wheel").value + "° " + (+$("wheel").value > 0 ? "left" : +$("wheel").value < 0 ? "right" : "");
     for (var i = 0; i < 4; i++) $("t" + i + "_o").textContent = $("n" + i).checked ? "--" : $("t" + i).value + " °F";
     if (!x) return;
     try {
@@ -179,6 +182,7 @@
       for (i = 0; i < 4; i++) x.sim_set(2 + i, $("n" + i).checked ? -9999 : +$("t" + i).value);
       x.sim_set(9, +$("mph").value); x.sim_set(10, +$("rpm").value); x.sim_set(11, $("codes").checked ? 1 : 0);
       x.sim_set(12, +$("fuel").value); x.sim_set(13, +$("tire").value);
+      x.sim_set(14, +$("wheel").value); x.sim_set(16, $("brake").checked ? 1 : 0);
       var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
       setStatus($("status").value);
       var p = x.sim_frame(t);

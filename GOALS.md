@@ -69,7 +69,10 @@ moment instead. Fixing it would make this dongle usable full time.
 
 ## Goofy
 
-- [ ] Doom on the dash, played with the commander knob. Rotate to turn, press to shoot, tilt to move. Full-screen motion encodes at about 4 frames/s today, so this wants the purpose-built encoder or a low internal resolution. Parked only.
+- [x] Doom on the dash (`docs/doom.md`): doomgeneric in its own process, 320x200 shown at 640x400. Knob turns, press fires, tilt up/down sets the walking speed. Runs in the car at 8-9.5 frames/s (2026-12-08)
+- [ ] Steering wheel turns in DOOM: run TESTS > WHEEL (three readings). `760 22 3302` is a constant, `7B3 22 1004` does not answer
+- [x] Brake fires (2026-12-08): learned from the first press; `760 22 2B0D` and `2B00` answer, `7E0 22 280A` is refused
+- [ ] Reverse with our screen up rebooted the dongle; `mitm` now hands the screen back when the car borrows it. Confirm in the car
 
 ## Not goals
 

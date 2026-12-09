@@ -50,7 +50,7 @@ use over USB, as documented by pycarplay and node-CarPlay.
 | 100 / 101 | commander rotate left / right |
 | 104 / 105 | commander press / release |
 | 106 | Back |
-| 111, 114 | commander tilt left, tilt down (the other two directions are presumably 112 and 113) |
+| 111, 113, 114 | commander tilt left, up, down (right is presumably 112). Each tilt is followed by a 105 (release) |
 | 200 | Home |
 | 301 | steering-wheel hang-up / decline, sent on press only |
 | 1000-1012 | status codes, e.g. 1001 SupportAutoConnect, 1007 BluetoothConnected, 1009 WifiConnected, 1010 WifiNotConnected |
@@ -64,6 +64,10 @@ Eleven uint32:
     speech, phone, turns
 
 `type`: 1 take, 2 untake, 3 borrow, 4 unborrow. Constraint 1000 = never, 500 = user-initiated.
+
+Reverse gear: the car borrows the screen for the camera, `{3, 500, 0, 1000, ...}`, and gives it back with `{4, ...}`
+when reverse is left. If our frames are still being sent meanwhile the dongle reboots (2026-12-08); `mitm` now stops
+injecting when it sees screen type 1 or 3 from the car.
 
 The "navigation quits" bug is one of these. About 3 seconds after the phone becomes the turn-by-turn
 controller, the car side sends `00 x8, ffffffff, ffffffff, 01000000`: nothing asked for screen or audio, and

@@ -33,6 +33,10 @@ static int writen(int fd, const void *buf, size_t n){size_t g=0;while(g<n){ssize
 //     following that file gives us "held for 0.7 s" = toggle. The 301 itself is always passed on, so the
 //     button still hangs up calls.
 static int toggle_on, toggle_req; static double last301, last_toggle;
+// The car taking or borrowing the screen (AirPlayModeChanges, screen type 1 or 3: the reverse camera borrows it) while
+// our picture shows rebooted the dongle (2026-12-08, logs/car42). So our picture goes away the moment the car asks,
+// and the toggle is ignored until the car gives the screen back (type 2 or 4). It does not come back by itself.
+static int car_screen, car_took;
 static void ask_toggle(const char*why){ if(now()-last_toggle<1.0)return; last_toggle=now(); toggle_req=1; LOG("toggle gesture: %s",why); }
 static void follow_ttylog(void){ static int fd=-1; static off_t pos; static char ln[400]; static int n; static double down; static int fired; static double lastopen;
   if(fd<0){ if(now()-lastopen<2)return; lastopen=now(); fd=open("/tmp/ttyLog",O_RDONLY); if(fd<0)return; pos=lseek(fd,0,SEEK_END); n=0; }
@@ -105,6 +109,9 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
     if(type!=0xAA&&type!=7&&lines<20000){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
     if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
+    if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
+      if(s0==1||s0==3){ if(!car_screen)LOG("the car %s the screen (reverse camera?)",s0==3?"borrows":"takes"); car_screen=1; car_took=1; }
+      else if(s0==2||s0==4){ if(car_screen)LOG("the car gives the screen back"); car_screen=0; } }
     if(nav_fix&&type==0x10&&need==44){ uint32_t f[11]; memcpy(f,pl,44); if(f[10]==1&&f[0]==0&&f[4]==0){ drop=1; nav_dropped++; LOG("held back the car's turn-by-turn claim (#%lu) so the phone's navigation keeps running",nav_dropped); } }
     if((ours_shown||mir_block)&&type==8){
       // Ours while we are shown: knob/press/Back/tilt (100-199), Home (200) and the NAV / MEDIA keys (RequestHostUI with a URL).
@@ -305,7 +312,12 @@ int main(int argc,char**argv){
           free(o); }
         free(au); if(fail)break;
         if(stop){ if(live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } injecting=0; manual=0; src_live=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("back to the phone's video (asked it for a key frame)"); } }
+      if(car_took){ car_took=0;
+        if(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR){ mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("the car took the screen: mirroring put away"); }
+        if(injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } src_live=0;
+          injecting=0; manual=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("the car took the screen: back to the phone's video, toggle again to return"); } }
       if(toggle_on){ follow_ttylog();
+        if(toggle_req&&car_screen){ toggle_req=0; LOG("toggle ignored: the car has the screen"); }
         if(toggle_req&&(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR)){ toggle_req=0; mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("toggle during mirroring: back to CarPlay until mirroring is started again on the phone"); }
         if(toggle_req){ toggle_req=0;
           if(injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } src_live=0;

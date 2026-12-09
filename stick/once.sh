@@ -6,7 +6,7 @@ L=$U/ssh.txt
 echo 1 > /sys/class/gpio/gpio2/value 2>/dev/null   # red LED off = working
 
 # ---- A. Copy the test tools into RAM first (the car test below is time-critical at power-up) ----
-for f in hu mitm desk.sh test.h264 encbench gauge; do
+for f in hu mitm desk.sh test.h264 encbench gauge doom; do
   [ -f $U/tools/$f ] && cp $U/tools/$f /tmp/$f && chmod 755 /tmp/$f
 done
 
