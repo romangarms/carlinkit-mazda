@@ -1,7 +1,7 @@
 // The screens shown on the Mazda's display, and the little shell that switches between them.
 // Plain C, no I/O: runs unchanged on the dongle and in the simulator.
 //
-// The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt to
+// The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt up/down to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test, and DATA, every value the engine
 // computer offers), CARPLAY and, on the second page, SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
@@ -1243,9 +1243,14 @@ static void go(int a){ cur=a; entered=0; cd_armed=0; fu_armed=0; if(APPS[a].kind
 static void open_codes(void){ eat_release=1; go(A_CODES); }   // the release of the press that opened it is not for CODES
 static void go_up(void){ int p=APPS[cur].parent; if(p<0){ if(ret!=cur)go(ret); return; } msel[p]=cur; go(p); }
 static void open_tile(int a){ if(APPS[a].kind==ACTION){ pending_action=APPS[a].action; return; } if(APPS[a].kind==MENU&&!msel[a]){ int k[NAPPS]; if(kids(a,k))msel[a]=k[0]; } go(a); }
+// turn: the next or previous tile (onto the next page past the last one); tilt left/right: the same spot on the
+// previous or next page; tilt up/down: the row above or below; Home on a later page: back to the first page
+#define PER (COLS*ROWS)
 static int menu_input(int code){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), t=s;
-  if(code==IN_LEFT||code==IN_TILT_LEFT)t=s-1; else if(code==IN_RIGHT||code==IN_TILT_RIGHT)t=s+1;
+  if(code==IN_LEFT)t=s-1; else if(code==IN_RIGHT)t=s+1;
+  else if(code==IN_TILT_LEFT)t=s>=PER?s-PER:s; else if(code==IN_TILT_RIGHT)t=s/PER<(n-1)/PER?s+PER:s;
   else if(code==IN_TILT_UP)t=s-COLS; else if(code==IN_TILT_DOWN)t=s+COLS;
+  else if(code==IN_HOME&&s>=PER)t=s%PER;
   else if(code==IN_PRESS){ if(n){ eat_release=1; open_tile(k[s]); } return 1; }
   else return 0;
   if(t<0)t=code==IN_TILT_UP?s:0; if(t>=n)t=code==IN_TILT_DOWN?s:n-1; if(n)msel[cur]=k[t]; return 1; }
