@@ -1139,7 +1139,7 @@ static const App APPS[]={
   { "boost",       "BOOST",    "BOOST, COOLANT, OIL, TRANSMISSION AND INTAKE TEMPERATURES",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
-  { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, REAR COUPLING, WHEELS.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },
+  { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_TESTS,   0, icon_data, data_enter, data_input, data_draw, data_wants },
   { "doom",        "DOOM",     "TURN WITH THE KNOB OR THE WHEEL, FIRE WITH A PRESS OR THE BRAKE.  PARKED ONLY",  APP,  A_HOME,  0, icon_doom, doom_enter, doom_input, doom_draw, doom_wants },
   { "mirroring",   "MIRROR",   "SHOW THE PHONE'S OWN SCREEN (AIRPLAY SCREEN MIRRORING).  PARKED ONLY",  APP,  A_HOME,  0, icon_airplay, mm_enter, mm_input, mm_draw },
