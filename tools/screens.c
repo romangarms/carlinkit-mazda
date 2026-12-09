@@ -355,11 +355,17 @@ static int codes_wants(uint8_t*want,uint8_t*xw){ (void)xw; want[0x01]=R_SLOW; re
 XReq XREQ[X_COUNT]={
   [X_OIL_LEVEL]={0x7E0,0x0000,"oil level"},          // ENG_OIL_LVL: mm, the same as the dipstick (2.5: min ~55, max ~78; shop manual SM2565849,
                                                      // ignition on, engine off). Mazda's tool reads it; the request bytes are not public. Not found yet
-  [X_OIL_LIFE] ={0x7E0,0x054B,"oil life"},           // A = %
+  [X_OIL_LIFE] ={0x7E0,0x054B,"oil life"},           // A = %. The CX-5 sweep (ref/) has no answer to it; TESTS > PROBE looks for it
   [X_OIL_TEMP] ={0x7E0,0x1310,"oil temp"},           // (A*256+B)/100 - 40 C (verified: the boost screen's oil tile)
-  [X_BATT_SOC] ={0x7E0,0x4028,"battery charge"},     // A = %
+  [X_OIL_P]    ={0x7E0,0x0415,"oil pressure"},       // (A*256+B)/100 bar (CX-5 sweep)
+  // the 12 V battery, at the body module (CX-5 sweep: 4027-402B answer there, not at the engine computer)
+  [X_BATT_SOC] ={0x726,0x4028,"battery charge"},     // A = %
+  [X_BATT_V]   ={0x726,0x402A,"battery voltage"},    // (A*256+B)/1000 V
+  [X_BATT_I]   ={0x726,0x402B,"battery current"},    // (A<<16|B<<8|C)/1000 - 2000 A; which sign is charging is not known yet
   [X_ODO]      ={0x7E0,0xDD01,"odometer"},           // A B C = km
-  [X_TIRE_FL]  ={0x726,0xD922,"tire pressure FL"},   // body module. A/5 psi; 254 and 255: no reading
+  [X_RDIFF_T]  ={0x761,0x1943,"rear diff oil temp"}, // AWD module. (A*256+B) - 32768 C (CX-5 sweep)
+  [X_TIRE_FL]  ={0x726,0xD922,"tire pressure FL"},   // body module. A/5 psi; 254 and 255: no reading. The CX-5's body module does not
+                                                     // answer D922-D929 (sweep), so these may stay at --
   [X_TIRE_FR]  ={0x726,0xD923,"tire pressure FR"},
   [X_TIRE_RL]  ={0x726,0xD924,"tire pressure RL"},
   [X_TIRE_RR]  ={0x726,0xD925,"tire pressure RR"},
@@ -396,6 +402,7 @@ XReq XREQ[X_COUNT]={
   [X_TIP]      ={0x7E0,0x033E,"throttle inlet pressure"}, // (A*256+B)/903.81 psi absolute
   [X_MCT]      ={0x7E0,0x03CA,"manifold charge temp"},    // A C
   [X_FAN]      ={0x7E0,0x03B9,"cooling fan"},        // (A*256+B)*40/13107 % duty
+  [X_PROBE]    ={0x7E0,0x0000,"probe"},              // set by TESTS > PROBE
 };
 static int xfresh(const Car*c,int i){ const Pid*d=&c->x[i]; return d->n&&c->t-d->t<=10; }
 #define ST_CENTRE 0x1ED7                               /* 730 22 3302 with the wheel straight, and half a turn (180 degrees) left */
@@ -655,26 +662,26 @@ static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
   header(c); }
 
 // ---------------------------------------------------------------- screen 7: car
-// The car's health on one page: tire pressures and temperatures, oil level and life, temperatures, battery, fuel,
-// odometer, and the check engine light with the trouble codes (read once, on the first visit). Press opens CODES.
-// A tile whose request is not known yet (OIL LEVEL, did 0 in XREQ[]) is left out
-// and the tiles after it close up.
+// The car's health on one page: tire pressures and temperatures, oil level, life, temperature and pressure, coolant,
+// battery, fuel, odometer, rear diff, outside, and the check engine light with the trouble codes (read once, on the
+// first visit). Press opens CODES. A tile whose request is not known yet (OIL LEVEL, did 0 in XREQ[]) is left out
+// and the tiles after it close up; there are 8 slots, so once OIL LEVEL is found the last tile (OUTSIDE) drops off.
 static char ca_k[16][48]; static int car_read;
 static int ca_changed(int i,const char*s){ if(!strcmp(ca_k[i],s))return 0; snprintf(ca_k[i],sizeof ca_k[i],"%s",s); return 1; }
-enum { CV_OIL_LEVEL, CV_OIL_LIFE, CV_OIL_TEMP, CV_COOLANT, CV_BATTERY, CV_FUEL, CV_MILEAGE, CV_OUTSIDE, CV_N };
-static const int CV_NEED[CV_N]={X_OIL_LEVEL,X_OIL_LIFE,X_OIL_TEMP,-1,-1,-1,X_ODO,-1};   // the mode 22 value each tile needs
+enum { CV_OIL_LEVEL, CV_OIL_LIFE, CV_OIL_TEMP, CV_COOLANT, CV_BATTERY, CV_FUEL, CV_MILEAGE, CV_RDIFF, CV_OUTSIDE, CV_N };
+static const int CV_NEED[CV_N]={X_OIL_LEVEL,X_OIL_LIFE,X_OIL_TEMP,-1,-1,-1,X_ODO,X_RDIFF_T,-1};   // the mode 22 value each tile needs
 static int ct_pos[CV_N];                                                              // slot of each tile; -1: left out
 #define CT_X(i) (520+ct_pos[i]%2*355)
 #define CT_Y(i) (72+ct_pos[i]/2*78)
 #define CT_W 345
 #define CT_H 70
-static const char*CT_NAME[CV_N]={"OIL LEVEL","OIL LIFE","OIL TEMP","COOLANT","BATTERY","FUEL","MILEAGE","OUTSIDE"};
+static const char*CT_NAME[CV_N]={"OIL LEVEL","OIL LIFE","OIL","COOLANT","BATTERY","FUEL","MILEAGE","REAR DIFF","OUTSIDE"};
 static const int TIRE_X[4]={205,335,205,335}, TIRE_Y[4]={140,140,280,280};
 #define OIL_MIN 55
 #define OIL_MAX 78
 static int oil_x(int x,double mm){ double f=(mm-48)/(85-48); if(f<0)f=0; if(f>1)f=1; return x+16+(int)(f*(CT_W-32)); }   // dipstick drawn from 48 to 85 mm
 static void open_codes(void);
-static void car_layout(void){ int n=0; for(int i=0;i<CV_N;i++)ct_pos[i]=CV_NEED[i]<0||XREQ[CV_NEED[i]].did?n++:-1; }
+static void car_layout(void){ int n=0; for(int i=0;i<CV_N;i++)ct_pos[i]=(CV_NEED[i]<0||XREQ[CV_NEED[i]].did)&&n<8?n++:-1; }
 static void car_enter(void){ header_static("CAR"); for(int i=0;i<16;i++)strcpy(ca_k[i],"\1"); car_layout();
   text(&FONT_SML,60,100,"TIRES",150);
   rrect(225,110,110,254,28,OFF); rect(239,176,82,28,PANEL); rect(239,306,82,22,PANEL);                    // the car from above
@@ -699,7 +706,7 @@ static void car_draw(const Car*c){ char b[64],u[24];
     if(p>=0)snprintf(b,sizeof b,"%.1f",p); else strcpy(b,"--");
     if(tf!=NOVAL)snprintf(u,sizeof u,"PSI  %d~F",tf); else strcpy(u,"PSI");
     char k2[64]; snprintf(k2,sizeof k2,"%s|%s",b,u);
-    if(ca_changed(8+k,k2)){ rect(TIRE_X[k],TIRE_Y[k],20,54,p<0?PANEL:p<28?RED:p<32||p>42?AMB:GRN);
+    if(ca_changed(CV_N+k,k2)){ rect(TIRE_X[k],TIRE_Y[k],20,54,p<0?PANEL:p<28?RED:p<32||p>42?AMB:GRN);
       rect(left?60:365,yb-40,left?135:150,74,BG);
       if(left){ text_r(&FONT_MED,xt,yb,b,p>=0?235:110); text_r(&FONT_SML,xt,yb+27,u,150); } else { text(&FONT_MED,xt,yb,b,p>=0?235:110); text(&FONT_SML,xt,yb+27,u,150); } } }
   if(ct_pos[CV_OIL_LEVEL]>=0){ int ok=xfresh(c,X_OIL_LEVEL); double mm=ok?c->x[X_OIL_LEVEL].b[0]:-1;      // oil level. A = mm is a guess until the request is found
@@ -708,16 +715,22 @@ static void car_draw(const Car*c){ char b[64],u[24];
     if(ca_changed(CV_OIL_LEVEL,b)){ int x=CT_X(CV_OIL_LEVEL),y=CT_Y(CV_OIL_LEVEL); rect(x+180,y+6,CT_W-186,28,PANEL); text_r(&FONT_SML,x+CT_W-16,y+28,b,ok?220:110);
       rect(x+16,y+42,CT_W-32,16,OFF); if(ok)rect(x+16,y+42,oil_x(x,mm)-x-16,16,mm<OIL_MIN||mm>OIL_MAX?AMB:GRN);
       rect(oil_x(x,OIL_MIN)-1,y+38,3,24,WHT); rect(oil_x(x,OIL_MAX)-1,y+38,3,24,WHT); } }
-  if(xfresh(c,X_OIL_LIFE)){ snprintf(b,sizeof b,"%d",c->x[X_OIL_LIFE].b[0]); car_val(1,b,"%","",235); } else car_val(1,"--","","",110);
-  if(xfresh(c,X_OIL_TEMP)&&c->x[X_OIL_TEMP].n>=2){ snprintf(b,sizeof b,"%.0f",degf((c->x[X_OIL_TEMP].b[0]*256+c->x[X_OIL_TEMP].b[1])/100.0-40)); car_val(2,b,"~F","",235); } else car_val(2,"--","","",110);
-  if(fresh(c,0x05)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x05].b[0]-40)); car_val(3,b,"~F","",235); } else car_val(3,"--","","",110);
-  { const Pid*d=&c->pid[0x42]; int soc=xfresh(c,X_BATT_SOC)?c->x[X_BATT_SOC].b[0]:-1;                  // battery: module voltage, charge
-    if(soc>=0)snprintf(u,sizeof u,"CHARGE %d%%",soc); else *u=0;
-    if(fresh(c,0x42)&&d->n>=2){ snprintf(b,sizeof b,"%.1f",(d->b[0]*256+d->b[1])/1000.0); car_val(4,b,"V",u,235); } else car_val(4,"--","",u,110); }
+  if(xfresh(c,X_OIL_LIFE)){ snprintf(b,sizeof b,"%d",c->x[X_OIL_LIFE].b[0]); car_val(CV_OIL_LIFE,b,"%","",235); } else car_val(CV_OIL_LIFE,"--","","",110);
+  { const Pid*p=&c->x[X_OIL_P];                                                                          // oil: temperature, pressure under it
+    if(xfresh(c,X_OIL_P)&&p->n>=2)snprintf(u,sizeof u,"%.0f PSI",(p->b[0]*256+p->b[1])/100.0*14.5038); else *u=0;
+    if(xfresh(c,X_OIL_TEMP)&&c->x[X_OIL_TEMP].n>=2){ snprintf(b,sizeof b,"%.0f",degf((c->x[X_OIL_TEMP].b[0]*256+c->x[X_OIL_TEMP].b[1])/100.0-40)); car_val(CV_OIL_TEMP,b,"~F",u,235); }
+    else car_val(CV_OIL_TEMP,"--","",u,110); }
+  if(fresh(c,0x05)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x05].b[0]-40)); car_val(CV_COOLANT,b,"~F","",235); } else car_val(CV_COOLANT,"--","","",110);
+  { const Pid*d=&c->pid[0x42],*bv=&c->x[X_BATT_V],*bi=&c->x[X_BATT_I]; int soc=xfresh(c,X_BATT_SOC)?c->x[X_BATT_SOC].b[0]:-1, n=0;   // battery
+    double v=xfresh(c,X_BATT_V)&&bv->n>=2?(bv->b[0]*256+bv->b[1])/1000.0:fresh(c,0x42)&&d->n>=2?(d->b[0]*256+d->b[1])/1000.0:-1;   // its own voltage, else the engine computer's
+    *u=0; if(soc>=0)n=snprintf(u,sizeof u,"%d%%",soc);
+    if(xfresh(c,X_BATT_I)&&bi->n>=3)snprintf(u+n,sizeof u-n,"%s%+.1f A",n?"  ":"",(bi->b[0]<<16|bi->b[1]<<8|bi->b[2])/1000.0-2000);
+    if(v>=0){ snprintf(b,sizeof b,"%.1f",v); car_val(CV_BATTERY,b,"V",u,235); } else car_val(CV_BATTERY,"--","",u,110); }
   { double r=range_mi(); if(r>=0)snprintf(u,sizeof u,"RANGE %.0f MI",r); else *u=0;                       // fuel: level, range
-    if(lvl>=0){ snprintf(b,sizeof b,"%.0f",lvl); car_val(5,b,"%",u,235); } else car_val(5,"--","",u,110); }
-  if(xfresh(c,X_ODO)&&c->x[X_ODO].n>=3){ const uint8_t*o=c->x[X_ODO].b; snprintf(b,sizeof b,"%.0f",mi(o[0]<<16|o[1]<<8|o[2])); car_val(6,b,"","",235); } else car_val(6,"--","","",110);
-  if(fresh(c,0x46)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x46].b[0]-40)); car_val(7,b,"~F","",235); } else car_val(7,"--","","",110);
+    if(lvl>=0){ snprintf(b,sizeof b,"%.0f",lvl); car_val(CV_FUEL,b,"%",u,235); } else car_val(CV_FUEL,"--","",u,110); }
+  if(xfresh(c,X_ODO)&&c->x[X_ODO].n>=3){ const uint8_t*o=c->x[X_ODO].b; snprintf(b,sizeof b,"%.0f",mi(o[0]<<16|o[1]<<8|o[2])); car_val(CV_MILEAGE,b,"","",235); } else car_val(CV_MILEAGE,"--","","",110);
+  if(xfresh(c,X_RDIFF_T)&&c->x[X_RDIFF_T].n>=2){ snprintf(b,sizeof b,"%.0f",degf((c->x[X_RDIFF_T].b[0]*256+c->x[X_RDIFF_T].b[1])-32768.0)); car_val(CV_RDIFF,b,"~F","",235); } else car_val(CV_RDIFF,"--","","",110);
+  if(fresh(c,0x46)){ snprintf(b,sizeof b,"%.0f",degf(c->pid[0x46].b[0]-40)); car_val(CV_OUTSIDE,b,"~F","",235); } else car_val(CV_OUTSIDE,"--","","",110);
   { int l=fresh(c,0x01)?c->pid[0x01].b[0]:-1; char cs[48];                                     // check engine light and codes
     if(dtc_busy)strcpy(cs,"READING CODES...");
     else if(c->dtc_state==DTC_FAILED)strcpy(cs,"COULD NOT READ THE CODES");
@@ -726,7 +739,7 @@ static void car_draw(const Car*c){ char b[64],u[24];
     else { int n=snprintf(cs,sizeof cs,"%d CODE%s:",c->dtc_n,c->dtc_n==1?"":"S"); for(int i=0;i<c->dtc_n&&i<3;i++){ char d[8]; fmt_dtc(d,sizeof d,c->dtc[i].code); n+=snprintf(cs+n,sizeof cs-n," %s",d); }
       if(c->dtc_n>3)snprintf(cs+n,sizeof cs-n," +%d",c->dtc_n-3); }
     snprintf(b,sizeof b,"%d|%s",l,cs);
-    if(ca_changed(12,b)){ rect(64,394,1152,48,PANEL); rect(76,404,28,28,l<0?OFF:l&0x80?AMB:GRN);
+    if(ca_changed(CV_N+4,b)){ rect(64,394,1152,48,PANEL); rect(76,404,28,28,l<0?OFF:l&0x80?AMB:GRN);
       text(&FONT_MED,122,436,l<0?"CHECK ENGINE --":l&0x80?"CHECK ENGINE ON":"CHECK ENGINE OFF",l<0?110:235);
       text_r(&FONT_SML,1204,428,cs,c->dtc_n?235:150); } }
   header(c); }
@@ -1162,6 +1175,73 @@ static void settings_draw(const Car*c){
   header(c); }
 
 // ---------------------------------------------------------------- icons
+// ---------------------------------------------------------------- TESTS > PROBE
+// Looks for OIL LEVEL and OIL LIFE among the identifiers a CX-5 2.5T (same generation) answered in a sweep but nobody has
+// named (ref/, kept locally): the engine computer's and the instrument cluster's, 4 bytes or fewer, plus the cluster's
+// 10-byte DB70-DB79. A press asks each once through XREQ[X_PROBE], one at a time; the gauge log keeps every answer
+// ("first answer, probe ..."). Each pass is compared with the one before: a value that changed has an amber cell.
+// For oil level: a pass with the engine off, a little oil added or drained, another pass. A pass with nothing
+// changed first shows which values move on their own.
+static const uint16_t PR_E[]={ 0x0202,0x0308,0x030B,0x0326,0x033F,0x034E,0x0357,0x035D,0x035F,0x0366,0x0367,0x0376,0x0389,0x03A1,
+  0x03A2,0x03A9,0x03AB,0x03AC,0x03AD,0x03B5,0x03BA,0x0416,0x0424,0x046E,0x0495,0x0496,0x0594,0x091B,0x1167,0x1E03,0x1E04,0x202D,
+  0x202F,0x4133,0x61A5,0x9800,0xC105,0xC126,0xC19E,0xC1A3,0xD002,0xD100,0xD900,0xD980,0xD981,0xD993,0xDA00,0xDA01,0xDA81,0xDA82,
+  0xDA83,0xDA84,0xDA87,0xDA88,0xDA89,0xDA8A,0xDA8B,0xDA8C,0xDA8D,0xDA94,0xDA95,0xDA9B,0xDAA0,0xDAA6,0xDAA7,0xDAA8,0xDAB4,0xDAB8,
+  0xDB01,0xDB0A,0xDB12,0xDD00,0xEFC3,0xFD10,0xFD11 };                                  // engine computer 7E0
+static const uint16_t PR_C[]={ 0x0202,0x2005,0x2A00,0x2A01,0x2A02,0x2A03,0x2A05,0x2A06,0x2A07,0x2A08,0x2A0A,0x2A0B,0x2A0C,0x2A0D,
+  0x2A24,0x4002,0x4003,0x6005,0x61B0,0x61B1,0x61B4,0x61C5,0x7140,0x995A,0xD100,0xD111,0xDB60,0xDB61,0xDB62,0xDB70,0xDB71,0xDB72,
+  0xDB73,0xDB74,0xDB75,0xDB76,0xDB77,0xDB78,0xDB79,0xDB7A,0xDCE0,0xDCE1,0xDCE2,0xDD00,0xDD02,0xDD05,0xDD06,0xDE02,0xFD00,0xFD01,
+  0xFD02,0xFD03,0xFD04,0xFD05,0xFD06,0xFD07,0xFD08,0xFD09,0xFD0A,0xFD0B,0xFD0C,0xFD0D };   // instrument cluster 720
+#define PR_NE ((int)(sizeof PR_E/sizeof*PR_E))
+#define PR_N (PR_NE+(int)(sizeof PR_C/sizeof*PR_C))
+#define PR_COLS 5
+#define PR_ROWS 11
+#define PR_PER (PR_COLS*PR_ROWS)
+#define PR_X(k) (60+(k)%PR_COLS*234)
+#define PR_Y(k) (72+(k)/PR_COLS*32)
+enum { PS_NONE, PS_OK, PS_REFUSED, PS_SILENT };
+typedef struct { uint8_t st, n, b[11]; } PrVal;
+static PrVal pr_v[PR_N], pr_old[PR_N];
+static int pr_i=-1, pr_pass, pr_page, pr_drawn=-1; static double pr_t0=-1; static char pr_k[PR_PER][40], pr_foot[96];
+static uint16_t pr_tx(int i){ return i<PR_NE?0x7E0:0x720; }
+static uint16_t pr_did(int i){ return i<PR_NE?PR_E[i]:PR_C[i-PR_NE]; }
+static int pr_page_start(int pg){ int ep=(PR_NE+PR_PER-1)/PR_PER; return pg<ep?pg*PR_PER:PR_NE+(pg-ep)*PR_PER; }   // a module starts a new page
+static int pr_pages(void){ return (PR_NE+PR_PER-1)/PR_PER+(PR_N-PR_NE+PR_PER-1)/PR_PER; }
+static int pr_page_end(int pg){ int s=pr_page_start(pg),e=s+PR_PER,lim=s<PR_NE?PR_NE:PR_N; return e<lim?e:lim; }
+static int pr_changed(int i){ return pr_pass>1&&pr_v[i].st&&pr_old[i].st&&(pr_v[i].st!=pr_old[i].st||pr_v[i].n!=pr_old[i].n||memcmp(pr_v[i].b,pr_old[i].b,pr_v[i].n)); }
+// The gauge reads XREQ on its own thread and may catch tx and did half changed; it then asks the wrong pair once, but
+// files the answer under that pair (Car.xkey), so nothing is credited to the wrong identifier.
+static void pr_ask(int i){ pr_i=i; pr_t0=-1; if(i<0){ XREQ[X_PROBE].did=0; return; } XREQ[X_PROBE].tx=pr_tx(i); XREQ[X_PROBE].did=pr_did(i); }
+static void probe_enter(void){ header_static("PROBE"); pr_drawn=-1; }
+static int probe_input(int code){
+  if(code==IN_LEFT||code==IN_TILT_LEFT||code==IN_TILT_UP){ if(pr_page>0)pr_page--; return 1; }
+  if(code==IN_RIGHT||code==IN_TILT_RIGHT||code==IN_TILT_DOWN){ if(pr_page<pr_pages()-1)pr_page++; return 1; }
+  if(code==IN_PRESS&&pr_i<0){ if(pr_pass)memcpy(pr_old,pr_v,sizeof pr_v); memset(pr_v,0,sizeof pr_v); pr_pass++; pr_ask(0); return 1; }
+  return code==IN_PRESS||code==IN_RELEASE; }
+static void probe_draw(const Car*c){ char b[96];
+  if(pr_i>=0){ int k=X_PROBE; uint32_t key=(uint32_t)pr_tx(pr_i)<<16|pr_did(pr_i); PrVal*v=&pr_v[pr_i];     // the answer, once it is for this identifier
+    if(pr_t0<0)pr_t0=c->t;
+    if(c->xkey[k]==key&&c->x[k].n){ v->st=PS_OK; v->n=c->x[k].n; memcpy(v->b,c->x[k].b,v->n); }
+    else if(c->xkey[k]==key&&c->xno[k])v->st=c->xno[k]==1?PS_REFUSED:PS_SILENT;
+    else if(c->t-pr_t0>3)v->st=PS_SILENT;                                                 // the module has no filter, or the gauge is busy
+    if(v->st)pr_ask(pr_i+1<PR_N?pr_i+1:-1); }
+  if(pr_page!=pr_drawn){ pr_drawn=pr_page; rect(0,62,W,H-62,BG); for(int k=0;k<PR_PER;k++)pr_k[k][0]=1; pr_foot[0]=1; }
+  int s=pr_page_start(pr_page),e=pr_page_end(pr_page);
+  for(int i=s;i<e;i++){ int k=i-s,x=PR_X(k),y=PR_Y(k); const PrVal*v=&pr_v[i]; char h[24]="", key[40]; int ch=pr_changed(i);
+    if(v->st==PS_OK){ int m=0; for(int j=0;j<v->n&&j<4;j++)m+=snprintf(h+m,sizeof h-m,"%02X",v->b[j]); if(v->n>4)snprintf(h+m,sizeof h-m,"..");
+    } else if(v->st==PS_REFUSED)strcpy(h,"NO"); else if(v->st==PS_SILENT)strcpy(h,"--"); else if(i==pr_i)strcpy(h,"?");
+    snprintf(key,sizeof key,"%d%d%s",ch,i==pr_i,h); if(!strcmp(key,pr_k[k]))continue; strcpy(pr_k[k],key);
+    rect(x,y,226,28,i==pr_i?VAC:ch?AMB:PANEL); snprintf(b,sizeof b,"%04X",pr_did(i)); text(&FONT_SML,x+8,y+22,b,ch?40:120);
+    text_r(&FONT_SML,x+218,y+22,h,ch?16:v->st==PS_OK?235:110); }
+  int ok=0,no=0,chg=0; for(int i=0;i<PR_N;i++){ ok+=pr_v[i].st==PS_OK; no+=pr_v[i].st>PS_OK; chg+=pr_changed(i); }
+  if(!pr_pass)snprintf(b,sizeof b,"PRESS: ASK %d IDENTIFIERS ONCE.  OIL LEVEL: ENGINE OFF, IGNITION ON",PR_N);
+  else { int n=snprintf(b,sizeof b,"PASS %d: %d ANSWERED, %d NOT",pr_pass,ok,no); if(pr_pass>1)n+=snprintf(b+n,sizeof b-n,", %d CHANGED",chg);
+    snprintf(b+n,sizeof b-n,"%s",pr_i>=0?"...":".  PRESS: AGAIN"); }
+  { char f[96]; snprintf(f,sizeof f,"%s|%d",b,pr_page); if(strcmp(f,pr_foot)){ strcpy(pr_foot,f); rect(0,438,W,42,BG); text(&FONT_SML,60,466,b,chg?220:150);
+      snprintf(b,sizeof b,"%s  %d/%d",s<PR_NE?"ENGINE 7E0":"CLUSTER 720",pr_page+1,pr_pages()); text_r(&FONT_SML,1220,466,b,150); } }
+  header(c); }
+static int probe_wants(uint8_t*want,uint8_t*xw){ (void)want; if(pr_i>=0)xw[X_PROBE]=R_FAST; return 0; }
+static void icon_probe(int cx,int cy){ disc(cx-12,cy-12,34,WHT); disc(cx-12,cy-12,24,PANEL); rect(cx+12,cy+12,12,12,WHT);   // a magnifier
+  tri(cx+14,cy+24,cx+24,cy+14,cx+48,cy+38,WHT); tri(cx+14,cy+24,cx+48,cy+38,cx+38,cy+48,WHT); }
 static void icon_settings(int cx,int cy){ for(int k=0;k<8;k++){ double a=k*M_PI/4; disc(cx+(int)(40*cos(a)),cy+(int)(40*sin(a)),11,WHT); }   // a gear
   disc(cx,cy,38,WHT); disc(cx,cy,16,PANEL); }
 static void icon_boost(int cx,int cy){ static const int h[5]={22,38,54,70,86}; Col c[5]; c[0]=c[1]=c[2]=GRN; c[3]=AMB; c[4]=RED;
@@ -1194,7 +1274,7 @@ static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_PROBE };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -1210,6 +1290,7 @@ static const App APPS[]={
   { "commander",   "KNOB",     "SHOWS WHAT EVERY KNOB AND BUTTON SENDS",                          APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
   { "settings",    "SETTINGS", "SSH, AIRPLAY AND OTHER SWITCHES, KEPT IN settings.txt ON THE STICK",  APP,    A_HOME,   0, icon_settings, settings_enter, settings_input, settings_draw },
+  { "probe",       "PROBE",    "ASKS THE ENGINE AND CLUSTER FOR UNNAMED VALUES, TO FIND OIL LEVEL AND LIFE",  APP,  A_TESTS,  0, icon_probe, probe_enter, probe_input, probe_draw, probe_wants },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
 static int cur=A_BOOST, entered, ret=A_BOOST;  // ret: the app Home returns to from HOME

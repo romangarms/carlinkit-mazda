@@ -62,7 +62,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [ ] TIMER: 0-60, 1/8 and 1/4 mile. Fast speed-only polling with timestamps, distance from speed; check whether the car's `PASCD` speed samples beat OBD
 - [ ] LAPS: GPS lap timer. `mitm` passes the car's NMEA (1/s) to `gauge`; interpolate line crossings. Tracks from TrackAddict QR codes: the text is `TRACKADDICT:` + base32 (`+` as padding) of `TTE1`, a byte (1 = segment, probably), name length, name, then 21-byte points (lat f64, lon f64, heading f32 with -1 = none, a byte, 1 so far). A circuit's QR would confirm the rest
 - [x] CAR: tires (726 `22 D922`-`D929`), oil life, oil temp, coolant, battery volts and charge, fuel and range, mileage, outside, check engine light; CODES opens from it (2026-12-08, simulator; car test pending, requests from OBDb)
-- [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. A full scan of 7E0 takes 10-15 minutes; shelved, and the OIL SCAN test was removed (2026-12-08)
+- [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. A full scan of 7E0 takes 10-15 minutes; shelved. TESTS > PROBE asks the 137 unnamed identifiers a CX-5 answered instead (2026-12-08): run it parked, engine off, before and after adding oil
 - [ ] Oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet
 
 ## Later

@@ -58,6 +58,11 @@ Kept because the dead ends save time.
 21. **Settings (2026-12-08)**: the empty `*_off.txt` switch files became `settings.txt` on the stick, plus a SETTINGS
     app that switches SSH, AirPlay, fuel-while-CarPlay and the navigation fix. SSH and AirPlay follow at once
     (`desk.sh apply`), the rest at the next start. Not yet tried in the car.
+22. **CX-5 sweep applied to CAR (2026-12-08)**: a sweep of every identifier a CX-5 2.5T answered moved the battery
+    requests to the body module (726, plus voltage and current), added oil pressure (`7E0 22 0415`) and the rear diff
+    temperature (`761 22 1943`), and showed that the tire (`726 D922`-`D929`) and oil life (`7E0 054B`) requests
+    probably will not answer. TESTS > PROBE asks its 137 unnamed engine and cluster identifiers in one pass, to find
+    oil level and life without a 15-minute scan. Simulator only so far.
 
 ## Open questions
 

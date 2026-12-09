@@ -177,19 +177,21 @@ static int xmodule(uint16_t tx){ if(tx==0x7E0||tx==0x7E1)return 1;
   if(fmods_n>=8)return 0; int id=op_filter_add(tx,tx+8u); fmods[fmods_n]=tx; fmods_ok[fmods_n]=id>=0||id==-4;
   LOG("filter for module %03x -> %03x: %s",tx,tx+8,id>=0||id==-4?"set":id==-2?"refused by the adapter":"no reply"); return fmods_ok[fmods_n++]; }
 static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[X_COUNT];
-  for(int i=0;i<X_COUNT;i++){ uint32_t k=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; if(k!=key[i]){ key[i]=k; xrefused[i]=xsilent[i]=xlogged[i]=0; E.xdead&=~(1ull<<i); E.x[i].n=0; xdue[i]=0; } }   // a request changed
+  for(int i=0;i<X_COUNT;i++){ uint32_t k=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; if(k!=key[i]){ key[i]=k; xrefused[i]=xsilent[i]=xlogged[i]=0; E.xdead&=~(1ull<<i); E.x[i].n=0; E.xno[i]=0; E.xkey[i]=k; xdue[i]=0; publish(); } }   // a request changed
   for(int k=0;k<4&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
     for(int i=0;i<X_COUNT;i++){ if(!xwant[i]||!XREQ[i].did||(E.xdead>>i&1))continue; double l=(t-xdue[i])/interval(xwant[i]); if(l>=0&&(best<0||l>bl)){ best=i; bl=l; } }
     if(best<0)return;
-    const XReq*r=&XREQ[best]; if(!xmodule(r->tx)){ xdue[best]=now()+30; continue; }
+    XReq rc=XREQ[best]; const XReq*r=&rc; if(((uint32_t)r->tx<<16|r->did)!=key[best])return;   // a copy: PROBE may change XREQ meanwhile
+    if(!xmodule(r->tx)){ xdue[best]=now()+30; continue; }
     int m21=r->mode==0x21, qn=m21?2:3; char rq[12]; uint8_t q[3]; q[0]=m21?0x21:0x22;    // mode 21: one-byte identifier
     if(m21){ q[1]=(uint8_t)r->did; snprintf(rq,sizeof rq,"21 %02x",r->did&0xFF); } else { q[1]=(uint8_t)(r->did>>8); q[2]=(uint8_t)r->did; snprintf(rq,sizeof rq,"22 %04x",r->did); }
     int n=req(r->tx,r->tx+8u,q,qn,a,100);
     if(n==-9)return;
-    if(n>qn&&a[qn-1]==q[qn-1]){ Pid*d=&E.x[best]; d->n=n-qn>(int)sizeof d->b?(int)sizeof d->b:n-qn; memcpy(d->b,a+qn,d->n); d->t=now()-t0; xrefused[best]=0; xsilent[best]=0;
+    if(n>qn&&a[qn-1]==q[qn-1]){ Pid*d=&E.x[best]; d->n=n-qn>(int)sizeof d->b?(int)sizeof d->b:n-qn; memcpy(d->b,a+qn,d->n); d->t=now()-t0; E.xno[best]=0; xrefused[best]=0; xsilent[best]=0;
       xdue[best]=now()+interval(xwant[best]); if(!xlogged[best]++){ hexs(hx,a,n); LOG("first answer, %s (%03x %s): %s",r->what,r->tx,rq,hx); } publish(); }
-    else if(n==-3){ if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
-    else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best]));
+    else if(n==-3){ E.xno[best]=1; publish(); if(best==X_PROBE)LOG("probe %03x %s: refused (code %02x)",r->tx,rq,a[0]);
+      if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
+    else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best])); if(n==-1){ E.xno[best]=2; publish(); if(best==X_PROBE)LOG("probe %03x %s: no answer",r->tx,rq); }
       if(n==-1&&++xsilent[best]>=6){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s): no answer 6 times; not asking again",r->what,r->tx,rq); } } } }
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
@@ -285,6 +287,11 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
   for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&E.x[i]; d->t=t; d->n=1;
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=(uint8_t)(178+i-X_TIRE_FL); else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=(uint8_t)(72+mph/10);
     else if(i==X_OIL_LIFE)d->b[0]=62; else if(i==X_BATT_SOC)d->b[0]=84; else if(i==X_OIL_LEVEL)d->b[0]=71;
+    else if(i==X_OIL_P){ w16(d->b,290+(int)(60*sin(t*0.3))); d->n=2; }                          // about 45 psi
+    else if(i==X_BATT_V){ w16(d->b,14200); d->n=2; }
+    else if(i==X_BATT_I){ int a=2000000+(int)(6000*sin(t*0.1)); d->b[0]=a>>16; d->b[1]=a>>8; d->b[2]=a; d->n=3; }
+    else if(i==X_RDIFF_T){ w16(d->b,32768+60); d->n=2; }
+    else if(i==X_PROBE)d->n=0;
     else if(i==X_OIL_TEMP){ w16(d->b,(96+40)*100); d->n=2; }
     else if(i==X_STEER){ w16(d->b,0x1ED7+(int)(400*sin(t*0.5))); d->n=2; }                      // swinging about 85 degrees either way
     else if(i==X_BRAKE_P){ w16(d->b,fmod(t,6)<1.5?1800:40); d->n=2; }                                       // pressed 1.5 s in every 6

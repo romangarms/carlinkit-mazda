@@ -26,7 +26,7 @@ enum { DTC_IDLE, DTC_BUSY, DTC_DONE, DTC_FAILED };               // Car.dtc_stat
 // Car-specific values: mode 22 ("read data by identifier") from any module, asked for by index (X_...). XREQ[] in
 // screens.c says where each one is read; the answer's data bytes (after "62 <did>") are kept raw in Car.x[] like
 // the mode 01 ones. The requests come from OBDb (github.com/OBDb/Mazda-3) and are not all verified on this car.
-enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_BATT_SOC, X_ODO,
+enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_OIL_P, X_BATT_SOC, X_BATT_V, X_BATT_I, X_ODO, X_RDIFF_T,   // CAR
        X_TIRE_FL, X_TIRE_FR, X_TIRE_RL, X_TIRE_RR, X_TTEMP_FL, X_TTEMP_FR, X_TTEMP_RL, X_TTEMP_RR,
        X_STEER,                                                      // steering wheel angle (DOOM)
        X_BRAKE_P, X_BRAKE_SW, X_BRAKE_LT, X_BOO, X_BPA,              // brake pedal candidates (DOOM); see XREQ
@@ -34,6 +34,7 @@ enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_BATT_SOC, X_ODO,
        X_GEAR, X_LEVER, X_LINE_P, X_TURBINE, X_TCC, X_TQ_ACT,        // POWER, drivetrain: transmission and torque converter,
        X_COUPLING, X_WHEELS,                                         //   rear coupling, the four wheel speeds (mode 21)
        X_BOOST_AIR_T, X_CAC_T, X_TIP, X_MCT, X_FAN,                 // POWER, powertrain: the air path and the radiator fan
+       X_PROBE,                                                      // TESTS > PROBE rewrites this one's module and identifier as it goes
        X_COUNT };
 // module (it answers on tx + 8), identifier (0: not known yet), name for logs, mode: 0 is 22 (two-byte identifier),
 // 0x21 is Mazda's older "read data by local identifier" (one byte: the low byte of did)
@@ -55,6 +56,8 @@ typedef struct {
   int dtc_clear;                      // result of the last clear: 0 none since the last plain read, 1 accepted, -1 no answer, else -(refusal code)
   int dtc_n; Dtc dtc[DTC_MAX];
   uint64_t xdead;                     // bit i: XREQ[i] was refused 3 times and is not asked again this run
+  uint32_t xkey[X_COUNT];             // tx<<16|did of the request that x[i] and xno[i] belong to (XREQ[i] can change)
+  uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
 } Car;
 
 void screen_init(uint8_t *y, uint8_t *u, uint8_t *v);  // I420 planes: SW*SH, then two of (SW/2)*(SH/2)

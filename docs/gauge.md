@@ -93,19 +93,30 @@ It does offer `01 A4`, the gear actually engaged.
 
 **CAR** shows one page of health values and opens CODES on a press. It reads trouble codes once, on the first
 visit. Mode 22 requests are in `XREQ[]` in `tools/screens.c`, taken from OBDb's Mazda 3 list
-(github.com/OBDb/Mazda-3). Only oil temperature is verified on this car. The first answer to each is logged
+(github.com/OBDb/Mazda-3) and from the CX-5 2.5T sweep (`ref/`, see POWER). Only oil temperature is verified on this
+car. The first answer to each is logged
 (`first answer, tire pressure FL (726 22 d922): ...`); a request refused 3 times is dropped for the run.
 
 | Value | Request | Status |
 |---|---|---|
-| Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The gauge adds an adapter filter for 726 the first time |
+| Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The CX-5's body module does not answer them, so expect `--`. The gauge adds an adapter filter for 726 the first time |
 | Tire temperature | `22 D926`-`D929` at 726 = A - 50 C | not tried |
-| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. A full scan of 7E0 (TESTS > OIL SCAN, 10-15 minutes) was written and removed unrun (2026-12-08); `git log` has it. CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0 |
-| Oil life | `22 054B` at 7E0 = A % | not tried |
+| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. TESTS > PROBE (below) looks for it. CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0, and OUTSIDE drops off (8 slots) |
+| Oil life | `22 054B` at 7E0 = A % | not tried; the CX-5 does not answer it. PROBE also looks for it |
 | Oil temperature | `22 1310` at 7E0 | verified |
-| Battery | `01 42` volts; charge `22 4028` at 7E0 = A % | `42` offered; `4028` not tried |
+| Oil pressure | `22 0415` at 7E0 = (A*256+B)/100 bar, shown in psi under the oil temperature | not tried; answers on the CX-5 |
+| Battery | volts `22 402A` at 726 = (A*256+B)/1000, else `01 42`; charge `22 4028` at 726 = A %; current `22 402B` at 726 = (A<<16\|B<<8\|C)/1000 - 2000 A | not tried; 4027-402B answer at the body module on the CX-5 (4028 was asked at 7E0 before). Which sign is charging: see the first log |
 | Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
+| Rear diff | `22 1943` at the AWD module 761 = (A*256+B) - 32768 C | not tried; answers on the CX-5 |
 | Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
+
+**TESTS > PROBE** looks for oil level and oil life among the identifiers the CX-5 answered that nobody has named:
+75 at the engine computer (7E0) and 62 at the instrument cluster (720), each 4 bytes or fewer, plus the cluster's
+10-byte DB70-DB79. A press asks each once through one spare request (`XREQ[X_PROBE]`); a pass takes about 15 s in
+the simulator. Cells show the raw answer, NO for a refusal, `--` for silence. From the second pass, a value that
+differs from the pass before turns amber. Every answer is in the gauge log (`first answer, probe (7e0 22 0496): ...`),
+refusals as `probe 7e0 22 0202: refused`. For oil level: ignition on, engine off, run two passes to see which values
+move on their own, add or drain a little oil, run a third.
 
 ## DOOM
 

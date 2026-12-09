@@ -129,7 +129,10 @@ static void fill(double t){
   // mode 22 values (XREQ in screens.c), the way the car would answer
   if(odo_t>=0)odo_km+=ckph*(t-odo_t)/3600; odo_t=t;
   static const double tire_off[4]={0.2,-0.4,-1.0,-0.6};
-  for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&car.x[i]; d->t=t; d->n=1;
+  for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&car.x[i]; d->t=t; d->n=1; car.xkey[i]=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; car.xno[i]=0;
+    if(i==X_PROBE){ int id=XREQ[i].did; if(id%7==3){ d->n=0; car.xno[i]=1; continue; }        // PROBE: some refused, the rest made up from the
+      d->b[0]=(uint8_t)(id*37>>3); d->b[1]=(uint8_t)(id==0x0496?71+(int)(t/20)%3:id*11);       //   identifier; 7E0 0496 drifts like an oil level
+      d->n=1+id%3; continue; }
     if(i==X_STEER){ int v=0x1ED7+(int)(wheel_deg*(0x2221-0x1ED7)/180); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }   // as the car: 180 degrees left = 2221
     if(i==X_BRAKE_P){ int v=brake?1800:40+(int)(3*w); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }
     if(i==X_AC){ d->b[0]=(uint8_t)ac; continue; }
@@ -140,6 +143,10 @@ static void fill(double t){
     else if(i==X_OIL_LEVEL)d->b[0]=71;
     else if(i==X_OIL_LIFE)d->b[0]=62;
     else if(i==X_BATT_SOC)d->b[0]=clampi(rpm>0?86:78,0,100);
+    else if(i==X_BATT_V){ int v=rpm>0?14300:12400; d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
+    else if(i==X_BATT_I){ int a=2000000+(rpm>0?4200:-1800); d->b[0]=a>>16; d->b[1]=a>>8; d->b[2]=a; d->n=3; }
+    else if(i==X_OIL_P){ int v=rpm>0?clampi((1.4+rpm/1500.0)*100,0,65535):0; d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
+    else if(i==X_RDIFF_T){ double o=car.tile[T_OIL]==NOVAL?60:(car.tile[T_OIL]-32)*5/9.0-30; int v=32768+(int)o; d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
     else if(i==X_OIL_TEMP){ double o=car.tile[T_OIL]==NOVAL?95:(car.tile[T_OIL]-32)*5/9.0; int v=clampi((o+40)*100,0,65535); d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
     else if(i==X_ODO){ int k=(int)odo_km; d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } }
 }
