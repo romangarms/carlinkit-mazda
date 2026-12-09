@@ -84,6 +84,12 @@ Kept because the dead ends save time.
     stale copies. Both rebuilt. `airmirror` now connects to `mitm` at start-up; `mitm` stops CarPlay only while a
     receiver is connected and otherwise tells the MIRROR screen, which says so in red. `desk.sh` logs it when
     `airmirror` exits within 5 s.
+26. **POWER, second and third drive (2026-12-09, logs/car54, car55)**: wheel speeds work. Every coupling and rear diff
+    request failed (761 silent; 7E0 `1E63`, `1E7A`, `070D`, 7E1 `1E7A` refused), as did 7E0 `1723`, `033E`, `0461`
+    and `03CA`. A Mazda bulletin puts the AWD control inside the engine computer on the Mazda 3 and CX-30. The gauge
+    now hunts: about 560 identifiers once per start, then logs the ones that answer while driving. The `22 F446`
+    the survey called "boosted air temp" is mode 01 PID 46 (outside air) asked through mode 22. The transmission lets
+    go at a standstill in D: turbine speed rises to within 40 rpm of the engine within 2-4 s of stopping.
 
 ## Open questions
 

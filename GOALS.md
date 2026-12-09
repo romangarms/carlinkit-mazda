@@ -56,9 +56,12 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] FUEL: TIPS page (turn the knob): where the fuel went, mpg by speed, and tips: cold engine, low tire, A/C in cool weather and its cost, boost share, mpg by speed, idling (2026-12-08, simulator; car test pending)
 - [ ] FUEL: check on the car that 7E0 `22 099B` reads the A/C (gauge log: first answer), and the 36 psi door sticker
 - [x] POWER: DRIVETRAIN (torque, gear, converter lock-up and slip, rear coupling, four wheel speeds, front/rear split) and POWERTRAIN (air path temperatures and pressures, radiator fan) pages (2026-12-08, simulator; car test pending, requests from OBDb)
-- [ ] POWER: check each request in the gauge log on a drive; find what 7E1 `22 1E24` (lock-up) means
-- [ ] POWER: wheel speeds at 760 `22 2B06`-`2B09`, which coupling and rear diff requests the search settles on (`found` lines in trips.txt), and whether TCM slip (7E1 `22 11B8`) agrees with rpm minus turbine; 75 rpm lock threshold right? (moved 2026-12-09 after logs/car52)
-- [ ] POWER: does the transmission let go at a standstill in D? Read the `stop` lines in the gauge log after a few long red lights
+- [ ] POWER: find what 7E1 `22 1E24` (lock-up) means: `hunt` lines log it with rpm and turbine speed asked back to back
+- [x] POWER: wheel speeds at 760 `22 2B06`-`2B09` work (logs/car54-55)
+- [ ] POWER: rear coupling and rear diff: every known request fails on this car (AWD control is inside the engine computer); the `hunt` lines in the next gauge log should show which 7E0 value follows launches
+- [ ] POWER: compressor outlet temperature (7E0 `22 0341`?) and pressure before the throttle (7E0 `22 033F`, guessed scale): check against boost in the `hunt` lines
+- [ ] POWER: converter slip up to 200 rpm accelerating (logs/car53): real slip-controlled lock-up or open? Smoothed, rpm-relative threshold meanwhile
+- [x] POWER: the transmission lets go at a standstill in D: turbine rises to ~710 of 750 rpm within 2-4 s, torque and fuel drop (logs/car55, 2026-12-09)
 - [ ] POWER: measure the rear share instead of guessing it (coupling duty x 0.5)
 - [ ] TIMER: 0-60, 1/8 and 1/4 mile. Fast speed-only polling with timestamps, distance from speed; check whether the car's `PASCD` speed samples beat OBD
 - [ ] LAPS: GPS lap timer. `mitm` passes the car's NMEA (1/s) to `gauge`; interpolate line crossings. Tracks from TrackAddict QR codes: the text is `TRACKADDICT:` + base32 (`+` as padding) of `TTE1`, a byte (1 = segment, probably), name length, name, then 21-byte points (lat f64, lon f64, heading f32 with -1 = none, a byte, 1 so far). A circuit's QR would confirm the rest
