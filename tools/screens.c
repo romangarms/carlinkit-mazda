@@ -883,16 +883,15 @@ static void doom_draw(const Car*c){ char b[48];
 // The rear share is a guess until it is measured: coupling duty times COUPLING_SHARE (i-ACTIV sends at most about half).
 #define COUPLING_SHARE 0.5
 #define COUPLING_ON 10.0       /* duty % from which the rear counts as driven; i-ACTIV may keep a small preload. Check against logs */
-// Locked below this much slip. Mazda's lock-up may slip a few tens of rpm on purpose, and engine rpm and turbine speed
-// are separate readings that rpm_at only lines up to within one rpm reading (0.2 s, ~50 rpm accelerating hard).
-// The lock-up threshold grows with rpm (LOCK_FRAC), the slip is smoothed (time constant LOCK_TAU), readings taken
-// while rpm moves faster than LOCK_RAMP rpm/s are skipped (the two readings are apart in time), and LOCKED shows only
-// after the smoothed slip has stayed under the threshold for LOCK_HOLD s. The drives of 2026-12-09 showed up to 200 rpm accelerating;
-// whether that is the lock-up clutch slipping on purpose or the converter open is what the hunt lines will tell.
-#define LOCK_SLIP 75.0
-#define LOCK_FRAC 0.04
+// Locked below this much slip. On the road the lock-up holds hard (2026-12-09: it feels locked while 200 rpm showed
+// accelerating), so what remains is reading skew: engine rpm (7E0) and turbine speed (7E1) are sampled inside two
+// modules at moments up to a few tenths of a second apart, worth ~200 rpm at normal acceleration. The threshold is
+// LOCK_SLIP, or LOCK_FRAC of rpm, plus LOCK_LAG seconds of the rpm's rate of change. The slip is smoothed (LOCK_TAU)
+// and LOCKED shows after it has stayed under the threshold for LOCK_HOLD s. An open converter slips 500+ rpm.
+#define LOCK_SLIP 150.0
+#define LOCK_FRAC 0.06
+#define LOCK_LAG 0.3
 #define LOCK_TAU 0.6
-#define LOCK_RAMP 600.0
 #define LOCK_HOLD 1.0
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -1023,9 +1022,9 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   // slip while locked, and the transmission's own figure (X_TCC_SLIP) while that one is unverified
   static double sf=NAN, st=-1, under=-1; static int locked;
   if(!isnan(d.slip)&&run&&c->x[X_TURBINE].t!=st){ double dt=st<0?1:c->x[X_TURBINE].t-st; st=c->x[X_TURBINE].t;
-    if(fabs(rpm_rate())<=LOCK_RAMP)sf=isnan(sf)?fabs(d.slip):sf+(fabs(d.slip)-sf)*fmin(1,dt/LOCK_TAU); }
+    sf=isnan(sf)?fabs(d.slip):sf+(fabs(d.slip)-sf)*fmin(1,dt/LOCK_TAU); }
   if(isnan(d.slip)||!run)sf=NAN;
-  double thr=fmax(LOCK_SLIP,LOCK_FRAC*(isnan(d.rpm)?0:d.rpm));
+  double thr=fmax(LOCK_SLIP,LOCK_FRAC*(isnan(d.rpm)?0:d.rpm))+LOCK_LAG*fabs(rpm_rate());
   if(isnan(sf)||!roll){ locked=0; under=-1; }
   else if(sf<thr){ if(under<0)under=T; if(T-under>=LOCK_HOLD)locked=1; }
   else { under=-1; if(sf>thr*1.5)locked=0; }
