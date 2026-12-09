@@ -63,6 +63,12 @@ Kept because the dead ends save time.
     temperature (`761 22 1943`), and showed that the tire (`726 D922`-`D929`) and oil life (`7E0 054B`) requests
     probably will not answer. TESTS > PROBE asks its 137 unnamed engine and cluster identifiers in one pass, to find
     oil level and life without a 15-minute scan. Simulator only so far.
+23. **POWER, first drive (2026-12-09, logs/car52)**: gear, turbine speed, lock-up, torque and line pressure answer at
+    7E1. The rear coupling (761 `22 1E7A`) and wheel speeds (7B0 `21 03`) got no answer at all: no module at either
+    address on this car. Wheel speeds moved to the ABS module 760 `22 2B06`-`2B09` (OBDb's CX-30, which WHEEL FINDER
+    had already seen answer); the coupling now tries 761, 7E1 and 7E0 in turn. The converter read as slipping up to
+    200 rpm while accelerating locked: turbine speed was read once a second against rpm five times a second. Both are
+    now read five times a second, lined up in time, with a 75 rpm threshold for LOCKED.
 
 ## Open questions
 

@@ -57,6 +57,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [ ] FUEL: check on the car that 7E0 `22 099B` reads the A/C (gauge log: first answer), and the 36 psi door sticker
 - [x] POWER: DRIVETRAIN (torque, gear, converter lock-up and slip, rear coupling, four wheel speeds, front/rear split) and POWERTRAIN (air path temperatures and pressures, radiator fan) pages (2026-12-08, simulator; car test pending, requests from OBDb)
 - [ ] POWER: check each request in the gauge log on a drive; find what 7E1 `22 1E24` (lock-up) means
+- [ ] POWER: wheel speeds at 760 `22 2B06`-`2B09`, the coupling's module (761, 7E1, 7E0 in turn), and whether TCM slip (7E1 `22 11B8`) agrees with rpm minus turbine; 75 rpm lock threshold right? (moved 2026-12-09 after logs/car52)
 - [ ] POWER: does the transmission let go at a standstill in D? Read the `stop` lines in the gauge log after a few long red lights
 - [ ] POWER: measure the rear share instead of guessing it (coupling duty x 0.5)
 - [ ] TIMER: 0-60, 1/8 and 1/4 mile. Fast speed-only polling with timestamps, distance from speed; check whether the car's `PASCD` speed samples beat OBD

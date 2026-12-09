@@ -292,6 +292,7 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
     else if(i==X_BATT_I){ int a=2000000+(int)(6000*sin(t*0.1)); d->b[0]=a>>16; d->b[1]=a>>8; d->b[2]=a; d->n=3; }
     else if(i==X_RDIFF_T){ w16(d->b,32768+60); d->n=2; }
     else if(i==X_PROBE)d->n=0;
+    else if(i>=X_WH_FR&&i<=X_WH_RL)d->b[0]=(uint8_t)(mph*1.609);
     else if(i==X_OIL_TEMP){ w16(d->b,(96+40)*100); d->n=2; }
     else if(i==X_STEER){ w16(d->b,0x1ED7+(int)(400*sin(t*0.5))); d->n=2; }                      // swinging about 85 degrees either way
     else if(i==X_BRAKE_P){ w16(d->b,fmod(t,6)<1.5?1800:40); d->n=2; }                                       // pressed 1.5 s in every 6

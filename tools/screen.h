@@ -31,8 +31,8 @@ enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_OIL_P, X_BATT_SOC, X_BATT_V, X_BAT
        X_STEER,                                                      // steering wheel angle (DOOM)
        X_BRAKE_P, X_BRAKE_SW, X_BRAKE_LT, X_BOO, X_BPA,              // brake pedal candidates (DOOM); see XREQ
        X_AC,                                                         // A/C compressor on (FUEL's tips)
-       X_GEAR, X_LEVER, X_LINE_P, X_TURBINE, X_TCC, X_TQ_ACT,        // POWER, drivetrain: transmission and torque converter,
-       X_COUPLING, X_WHEELS,                                         //   rear coupling, the four wheel speeds (mode 21)
+       X_GEAR, X_LEVER, X_LINE_P, X_TURBINE, X_TCC, X_TCC_SLIP, X_TQ_ACT,   // POWER, drivetrain: transmission and torque converter,
+       X_COUPLING, X_WH_FR, X_WH_FL, X_WH_RR, X_WH_RL,               //   rear coupling, the four wheel speeds
        X_BOOST_AIR_T, X_CAC_T, X_TIP, X_MCT, X_FAN,                 // POWER, powertrain: the air path and the radiator fan
        X_PROBE,                                                      // TESTS > PROBE rewrites this one's module and identifier as it goes
        X_COUNT };

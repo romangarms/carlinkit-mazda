@@ -107,7 +107,7 @@ car. The first answer to each is logged
 | Oil pressure | `22 0415` at 7E0 = (A*256+B)/100 bar, shown in psi under the oil temperature | not tried; answers on the CX-5 |
 | Battery | volts `22 402A` at 726 = (A*256+B)/1000, else `01 42`; charge `22 4028` at 726 = A %; current `22 402B` at 726 = (A<<16\|B<<8\|C)/1000 - 2000 A | not tried; 4027-402B answer at the body module on the CX-5 (4028 was asked at 7E0 before). Which sign is charging: see the first log |
 | Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
-| Rear diff | `22 1943` at the AWD module 761 = (A*256+B) - 32768 C | not tried; answers on the CX-5 |
+| Rear diff | `22 1943` at the AWD module 761 = (A*256+B) - 32768 C | answers on the CX-5, but 761 is silent on this car (logs/car52), so expect `--`. Move it to whichever module answers the rear coupling |
 | Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
 
 **TESTS > PROBE** looks for oil level and oil life among the identifiers the CX-5 answered that nobody has named:
@@ -143,14 +143,14 @@ Green driving, blue and backwards when engine braking. Icons: engine, a gear for
 
 | Box | Value | Request |
 |---|---|---|
-| Wheels | four wheel speeds, A FR, B FL, C RR, D RL, each x1.28 km/h | ABS module 7B0 `21 03` (mode 21: one-byte identifier) |
-| Rear coupling | solenoid duty, A x20/51 % | AWD module 761 `22 1E7A` (answers on the CX-5) |
+| Wheels | FR, FL, RR, RL, A km/h each | ABS module 760 `22 2B06`-`2B09` (OBDb CX-30 and CX-5; all four answer 00 parked on this car). 7B0 `21 03` (older Mazdas) is silent here (logs/car52) |
+| Rear coupling | solenoid duty, A x20/51 % | `22 1E7A`, asked at 761, then 7E1, then 7E0: each module that stays silent 6 times or refuses 3 times hands on to the next, and the box says SILENT after the last. 761 answers on the CX-5 but is silent on this car (logs/car52, 2026-12-09); the gauge log's `first answer, rear coupling` line names the module that has it |
 | Engine | torque (`01 62` x `01 63`, else 7E1 `22 1EE4`), hp from torque x rpm | mode 01 |
 | Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0 |
-| Converter | slip = rpm minus turbine speed 7E1 `22 1E13`; lock-up 7E1 `22 1E24` (meaning unknown; 0 taken as open) | `22 1E14` (slip) does not answer on the CX-5 |
+| Converter | slip = rpm minus turbine speed 7E1 `22 1E13` = (A*256+B)/4 rpm, both about 5 a second, rpm interpolated to the moment of the turbine reading; LOCKED under 75 rpm (`LOCK_SLIP`). The bottom line shows the slip while locked and the transmission's own slip 7E1 `22 11B8` = (A*256+B)/1.6385 rpm as TCM, to compare. Lock-up 7E1 `22 1E24` is only used without turbine speed (meaning unknown; 00 at every stop so far) | `22 1E14` (slip) does not answer on the CX-5; `11B8` answers at the CX-5's 7E1 (OBDb says 7E0) |
 | Split | rear share = coupling duty x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | a guess until measured |
 
-A wheel 2.5 mph or more faster than the slowest turns amber (spinning). Wheel speed resolution is only 0.8 mph.
+A wheel 2.5 mph or more faster than the slowest turns amber (spinning). Wheel speed resolution is only 0.6 mph (1 km/h).
 Dropped on 2026-12-08 to make room: rpm, gear ratio, line pressure (still logged at stops).
 
 **POWERTRAIN.** A picture of the intake: cone filter (right) -> turbo -> along the top to the intercooler at the front ->

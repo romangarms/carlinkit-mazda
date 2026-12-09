@@ -52,8 +52,9 @@ static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   case X_TCC: d->b[0]=(uint8_t)lock; d->n=1; break;
   case X_TQ_ACT: w16(d->b,(int)(nm*50)); break;
   case X_COUPLING: d->b[0]=(uint8_t)clampi(cpl*51/20,0,255); d->n=1; break;
-  case X_WHEELS: { double sp=hard?8:0; d->b[0]=(uint8_t)clampi(kmh/1.28,0,255); d->b[1]=(uint8_t)clampi((kmh+sp)/1.28,0,255);
-    d->b[2]=d->b[3]=(uint8_t)clampi(kmh/1.28,0,255); d->n=4; break; }                         // FR FL RR RL
+  case X_TCC_SLIP: w16(d->b,(int)(slip*1.6385)); break;
+  case X_WH_FL: d->b[0]=(uint8_t)clampi(kmh+(hard?8:0),0,255); d->n=1; break;                  // the left front spins pulling away hard
+  case X_WH_FR: case X_WH_RR: case X_WH_RL: d->b[0]=(uint8_t)clampi(kmh,0,255); d->n=1; break;
   case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi((comp+39.4)*8/5,0,255); d->n=1; break;
   case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
   case X_TIP: w16(d->b,(int)((kpa+3)*0.145038*903.81)); break;
@@ -136,7 +137,7 @@ static void fill(double t){
     if(i==X_STEER){ int v=0x1ED7+(int)(wheel_deg*(0x2221-0x1ED7)/180); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }   // as the car: 180 degrees left = 2221
     if(i==X_BRAKE_P){ int v=brake?1800:40+(int)(3*w); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }
     if(i==X_AC){ d->b[0]=(uint8_t)ac; continue; }
-    if(i>=X_GEAR){ if(rpm>0||i==X_LEVER||i==X_WHEELS)power_x(i,d,kpa,load,iat,cool); else d->n=0; continue; }
+    if(i>=X_GEAR){ if(rpm>0||i==X_LEVER||(i>=X_WH_FR&&i<=X_WH_RL))power_x(i,d,kpa,load,iat,cool); else d->n=0; continue; }
     if(i>X_STEER){ d->n=0; car.xdead|=1ull<<i; continue; }               // the other candidates: refused, as most will be on the car
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=clampi((tire_psi+tire_off[i-X_TIRE_FL]+0.05*w2)*5,0,253);
     else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=clampi(21+mph/10+i-X_TTEMP_FL+50,0,253);

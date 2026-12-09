@@ -392,10 +392,17 @@ XReq XREQ[X_COUNT]={
   [X_LEVER]    ={0x7E0,0x1E23,"shift lever"},        // A, decimal: 10 M, 20 L, 40/46/103 D, 50/102 N, 60/101 R, 70/100 P. Not in the CX-5 sweep
   [X_LINE_P]   ={0x7E1,0x1E1A,"line pressure"},      // signed 16 bit * 2 kPa, commanded (the stop-light log only)
   [X_TURBINE]  ={0x7E1,0x1E13,"turbine speed"},      // (A*256+B)/4 rpm; converter slip is engine rpm minus this
-  [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // A, meaning not known: 0 is taken as open
+  [X_TCC]      ={0x7E1,0x1E24,"converter lock-up"},  // A, meaning not known; 00 at every stop so far (logs/car52)
+  [X_TCC_SLIP] ={0x7E1,0x11B8,"converter slip"},     // (A*256+B)/1.6385 rpm (OBDb CX-5 and CX-30 give 7E0; the CX-5 sweep has it at 7E1)
   [X_TQ_ACT]   ={0x7E1,0x1EE4,"torque, actual"},     // signed 16 bit / 50 Nm
-  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // AWD module. A*20/51 = % solenoid duty (answers on the CX-5)
-  [X_WHEELS]   ={0x7B0,0x0003,"wheel speeds",0x21},  // ABS module, mode 21 03: A FR, B FL, C RR, D RL, each *1.28 km/h
+  [X_COUPLING] ={0x761,0x1E7A,"rear coupling"},      // A*20/51 = % solenoid duty. The module is tried in CPL_TX order (dt_coupling_walk):
+                                                     // 761 answers on the CX-5 but is silent on this car (logs/car52, 2026-12-09)
+  // ABS module, A km/h each (OBDb CX-30 and CX-5; on this car all four answer 00 parked, logs/car46).
+  // Not it: 7B0 21 03 (older Mazdas; silent on this car, logs/car52)
+  [X_WH_FR]    ={0x760,0x2B06,"wheel speed FR"},
+  [X_WH_FL]    ={0x760,0x2B07,"wheel speed FL"},
+  [X_WH_RR]    ={0x760,0x2B08,"wheel speed RR"},
+  [X_WH_RL]    ={0x760,0x2B09,"wheel speed RL"},
   [X_BOOST_AIR_T]={0x7E0,0x1723,"boosted air temp"}, // A*5/8 - 39.4 C; taken as the compressor outlet (intercooler in). Not in the CX-5 sweep
   [X_CAC_T]    ={0x7E0,0x0461,"charge air temp"},    // signed 16 bit / 64 - 40 C; IAT2 (01 68) is used first. The CX-5's intercooler is
                                                      // air to air, this car's air to water, so the sweep says nothing about these
@@ -849,6 +856,9 @@ static void doom_draw(const Car*c){ char b[48];
 // The rear share is a guess until it is measured: coupling duty times COUPLING_SHARE (i-ACTIV sends at most about half).
 #define COUPLING_SHARE 0.5
 #define COUPLING_ON 10.0       /* duty % from which the rear counts as driven; i-ACTIV may keep a small preload. Check against logs */
+// Locked below this much slip. Mazda's lock-up may slip a few tens of rpm on purpose, and engine rpm and turbine speed
+// are separate readings that rpm_at only lines up to within one rpm reading (0.2 s, ~50 rpm accelerating hard).
+#define LOCK_SLIP 75.0
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -901,18 +911,35 @@ static void ibox(int i,int x,int y,int w,int h,int icon,Col ic,const char*title,
   if(*sub)text(&FONT_SML,tx,y+h-14,sub,170); }
 
 // ---- what the drivetrain page shows, decoded once a frame (NAN: not known)
-typedef struct { double rpm, nm, hp, slip, cpl, mph, wh[4]; int gear, lever, tcc; } Dv;
+typedef struct { double rpm, nm, hp, slip, tslip, cpl, mph, wh[4]; int gear, lever, tcc; } Dv;
 static char lever_ch(int v){ switch(v){ case 10:return 'M'; case 20:return 'L'; case 40: case 46: case 103:return 'D';
   case 50: case 102:return 'N'; case 60: case 101:return 'R'; case 70: case 100:return 'P'; } return 0; }
+// engine rpm at time t, from the last few readings: slip compares it with a turbine reading taken at another moment
+static double rpm_h[8][2]; static int rpm_hn;
+static void rpm_note(const Car*c){ const Pid*p=&c->pid[0x0C]; if(!pok(c,0x0C,2)||(rpm_hn&&rpm_h[(rpm_hn-1)%8][0]==p->t))return;
+  rpm_h[rpm_hn%8][0]=p->t; rpm_h[rpm_hn%8][1]=(p->b[0]*256+p->b[1])/4.0; rpm_hn++; }
+static double rpm_at(double t){ if(!rpm_hn)return NAN; int n=rpm_hn<8?rpm_hn:8;
+  for(int k=1;k<n;k++){ const double*a=rpm_h[(rpm_hn-1-k)%8],*b=rpm_h[(rpm_hn-k)%8];
+    if(a[0]<=t&&t<=b[0])return b[0]>a[0]?a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0]):b[1]; }
+  const double*l=rpm_h[(rpm_hn-1)%8]; return fabs(t-l[0])<0.3?l[1]:NAN; }
+// The coupling's module: where the CX-5 has it first, then the transmission and engine computers. A module that stays
+// silent or refuses (Car.xdead) moves the request to the next; the gauge log says which one answered.
+static const uint16_t CPL_TX[]={0x761,0x7E1,0x7E0}; static int cpl_i;
+static int cpl_gone(const Car*c){ return cpl_i==(int)(sizeof CPL_TX/sizeof*CPL_TX)-1&&(c->xdead>>X_COUPLING&1); }
+static void dt_coupling_walk(const Car*c){ const XReq*r=&XREQ[X_COUPLING];
+  if(c->xkey[X_COUPLING]!=((uint32_t)r->tx<<16|r->did)||!(c->xdead>>X_COUPLING&1)||cpl_gone(c))return;
+  XREQ[X_COUPLING].tx=CPL_TX[++cpl_i]; }
 static void dv_read(const Car*c,Dv*d){
   d->rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   d->nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
   d->hp=!isnan(d->nm)&&!isnan(d->rpm)?d->nm*d->rpm/7121:NAN;
-  d->slip=xok(c,X_TURBINE,2)&&!isnan(d->rpm)?d->rpm-xu16(c,X_TURBINE)/4.0:NAN;
+  rpm_note(c);
+  d->slip=xok(c,X_TURBINE,2)?rpm_at(c->x[X_TURBINE].t)-xu16(c,X_TURBINE)/4.0:NAN;
+  d->tslip=xok(c,X_TCC_SLIP,2)?xu16(c,X_TCC_SLIP)/1.6385:NAN;
   d->cpl=xok(c,X_COUPLING,1)?c->x[X_COUPLING].b[0]*20/51.0:NAN;
-  if(xok(c,X_WHEELS,4)){ const uint8_t*b=c->x[X_WHEELS].b; d->wh[0]=kmh_mph(b[1]*1.28); d->wh[1]=kmh_mph(b[0]*1.28); d->wh[2]=kmh_mph(b[3]*1.28); d->wh[3]=kmh_mph(b[2]*1.28);
-    d->mph=(d->wh[0]+d->wh[1]+d->wh[2]+d->wh[3])/4; }
-  else { for(int i=0;i<4;i++)d->wh[i]=NAN; d->mph=pok(c,0x0D,1)?mi(c->pid[0x0D].b[0]):NAN; }
+  static const int WX[4]={X_WH_FL,X_WH_FR,X_WH_RL,X_WH_RR}; int nw=0; double sum=0;
+  for(int i=0;i<4;i++){ d->wh[i]=xok(c,WX[i],1)?kmh_mph(c->x[WX[i]].b[0]):NAN; if(!isnan(d->wh[i])){ sum+=d->wh[i]; nw++; } }
+  d->mph=nw==4?sum/4:pok(c,0x0D,1)?mi(c->pid[0x0D].b[0]):NAN;
   d->gear=xok(c,X_GEAR,1)?c->x[X_GEAR].b[0]:pok(c,0xA4,3)&&(c->pid[0xA4].b[0]&1)?c->pid[0xA4].b[2]>>4:-1;
   d->lever=xok(c,X_LEVER,1)?c->x[X_LEVER].b[0]:-1;
   d->tcc=xok(c,X_TCC,1)?c->x[X_TCC].b[0]:-1; }
@@ -963,10 +990,13 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   *u=0; if(lv=='P'){ strcpy(b,"P"); strcpy(u,"PARK"); } else if(lv=='R'){ strcpy(b,"R"); strcpy(u,"REVERSE"); } else if(lv=='N'){ strcpy(b,"N"); strcpy(u,"NEUTRAL"); }
   else if(d.gear>0&&d.gear<=10){ snprintf(b,sizeof b,"%d",d.gear); strcpy(u,"GEAR"); } else if(d.gear>=0)snprintf(b,sizeof b,"%02X",d.gear); else { strcpy(b,"--"); strcpy(u,"GEAR"); }
   ibox(5,DT_TX-155,124,310,112,IC_GEAR,run?fc:OFF,"TRANSMISSION",r,b,u,"",d.gear>=0||lv,run?fc:OFF);
-  // torque converter: locked when slip is under 40 rpm; else what the lock-up value says
-  int lk=-1; if(!isnan(d.slip)&&run)lk=fabs(d.slip)<40; else if(d.tcc>=0)lk=d.tcc!=0;
+  // torque converter: locked when slip is under LOCK_SLIP; else what the lock-up value says. The bottom line keeps the
+  // slip while locked, and the transmission's own figure (X_TCC_SLIP) while that one is unverified
+  int lk=-1; if(!isnan(d.slip)&&run)lk=fabs(d.slip)<LOCK_SLIP; else if(d.tcc>=0)lk=d.tcc!=0;
   *u=0; if(lk<0)strcpy(b,"--"); else if(lk)strcpy(b,"LOCKED"); else if(!isnan(d.slip)&&run){ snprintf(b,sizeof b,"%.0f",fabs(d.slip)); strcpy(u,"RPM SLIP"); } else strcpy(b,"OPEN");
-  if(!isnan(d.slip)&&!isnan(d.rpm))snprintf(s,sizeof s,"TURBINE %.0f",fmax(0,d.rpm-d.slip)); else if(d.tcc>=0)snprintf(s,sizeof s,"LOCK-UP VALUE %d",d.tcc); else strcpy(s,"");
+  *s=0; if(lk>0&&!isnan(d.slip)&&run)snprintf(s,sizeof s,"SLIP %.0f",fabs(d.slip));
+  if(!isnan(d.tslip)){ char t[24]; snprintf(t,sizeof t,"%sTCM %.0f",*s?"  ":"",d.tslip); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,t)<=238)strcat(s,t); }
+  if(!*s&&lk<0&&d.tcc>=0)snprintf(s,sizeof s,"LOCK-UP VALUE %d",d.tcc);
   Col cc=lk<0?OFF:lk?GRN:AMB;
   ibox(6,502,274,348,112,lk>0?IC_CONV_LOCKED:IC_CONV,cc,"TORQUE CONVERTER","",b,u,s,lk>=0,cc);
   // the split, front at the left as on the car, and the road speed
@@ -985,7 +1015,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   // the coupling
   if(!isnan(d.cpl))snprintf(b,sizeof b,"%.0f",d.cpl); else strcpy(b,"--");
   Col kc=rear?fc:!isnan(d.cpl)?METAL:OFF;
-  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%","",!isnan(d.cpl),kc);
+  ibox(8,865,DT_CY-60,225,120,!isnan(d.cpl)&&d.cpl>=COUPLING_ON?IC_CLUTCH_ON:IC_CLUTCH,kc,"REAR COUPLING","",b,"%",cpl_gone(c)?"SILENT":"",!isnan(d.cpl),kc);
   header(c); }
 
 // ---- powertrain: a picture of the intake. Cone filter (right) -> turbo -> along the top to the intercooler (front, left)
@@ -1097,10 +1127,11 @@ static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN");
 static int power_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ pw_page^=1; pw_flip=1; return 1; }
   return code==IN_PRESS||code==IN_RELEASE; }
-static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if(pw_page)pt_draw(c); else dt_draw(c); }
+static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } dt_coupling_walk(c); if(pw_page)pt_draw(c); else dt_draw(c); }
 static int power_wants(uint8_t*want,uint8_t*xw){
   if(!pw_page){ want[0x0C]=want[0x62]=R_MED; want[0x63]=want[0x0D]=want[0xA4]=R_SLOW;
-    xw[X_WHEELS]=xw[X_COUPLING]=xw[X_GEAR]=R_MED; xw[X_TCC]=xw[X_TURBINE]=xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
+    xw[X_WH_FR]=xw[X_WH_FL]=xw[X_WH_RR]=xw[X_WH_RL]=xw[X_COUPLING]=xw[X_GEAR]=xw[X_TURBINE]=xw[X_TCC_SLIP]=R_MED;
+    xw[X_TCC]=xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
   else { want[offered(0x87)?0x87:0x0B]=R_MED; want[0x0C]=R_MED;
     static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW;
     xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_TIP]=xw[X_MCT]=xw[X_FAN]=R_SLOW; }
