@@ -138,8 +138,9 @@ static void survey(void){ uint8_t a[64],s[7][4]; int n,sn=0; surveyed=1; survey_
   // An engine computer that has only just woken can miss some of these. Look again a few times if anything is missing.
   if((!E.sup_n||!ext_pid||!oil_src||!iat2_src||!trans_src)&&survey_n<8){ surveyed=0; survey_at=now()+6; LOG("something is missing; the survey will run again in a few seconds"); }
 }
-// The boost screen's set, 10 times a second (the frame rate; reading faster would only cost CPU): manifold
-// pressure, the wide one beside it, and one of the five slow values.
+// The boost screen's set as often as R_FAST values (every pass, up to 20 a second; it was 10, the frame rate, until
+// 2026-12-09, but the other screens' faster reads showed music does not stutter): manifold pressure, the wide one
+// beside it, and one of the five slow values.
 static void temp_read(void){ uint8_t a[64]; int n; static int turn; int k=turn++%5;   // rotating: coolant, oil, trans, IAT2, barometer
     if(k==0){ const uint8_t q[]={0x01,0x05}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3){ coolant_c=a[2]-40; set_tile(T_COOLANT,coolant_c); } }
     else if(k==1&&oil_src){ if(oil_src==1){ const uint8_t q[]={0x01,0x5C}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3)set_tile(T_OIL,a[2]-40); }
@@ -153,7 +154,7 @@ static void temp_read(void){ uint8_t a[64]; int n; static int turn; int k=turn++
 // the four temperatures alone, for the header of every screen but BOOST: each about every 2 s
 static void temps_step(void){ static double last; if(now()-last<0.4)return; last=now(); temp_read(); }
 static void boost_step(void){ uint8_t a[64]; int n; static double last;
-  if(now()-last<0.1)return; last=now();
+  if(now()-last<interval(R_FAST)-0.005)return; last=now();          // a pass takes at least 50 ms: this runs every pass
   { const uint8_t q[]={0x01,0x0B}; n=req(0x7E0,0x7E8,q,2,a,80); }
   if(n>=3)map_kpa=a[2];
   if(!ecu_ok)return;

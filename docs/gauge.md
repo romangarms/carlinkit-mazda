@@ -312,7 +312,7 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 
 ## Not yet tested in the car
 
-- The OBD thread (boost still read 10 times a second, as before)
+- BOOST read 20 times a second (was 10 until 2026-12-09): whether music still plays smoothly
 - DATA (TESTS > DATA: every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
   with the engine running)
 - FUEL (whether `9D` gives sensible numbers; trip mpg against the car's own) and the reading while hidden
