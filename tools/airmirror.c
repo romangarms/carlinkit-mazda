@@ -35,6 +35,11 @@ static volatile int stop; static void on_sig(int s){ (void)s; stop=1; }
 static FILE *dump; static int sock=-1; static const char *sockpath; static pthread_mutex_t sock_mu=PTHREAD_MUTEX_INITIALIZER;
 static unsigned long frames, bytes, keys; static int cur_w, cur_h; static double last_stat;
 static void send_end(void);
+// Mirroring must end for the pass-through however the phone leaves. A TEARDOWN ends it (mirroring stopped). A phone that just
+// goes (out of Wi-Fi range, Wi-Fi off, CarPlay taking over) sends nothing: the library's stream thread then waits forever and
+// the car kept the frozen picture. The phone posts /feedback every 2 s and sends video while it mirrors, so 15 s of neither
+// (UxPlay's own limit) or a connection reset from the library = gone: tell the pass-through and drop the connection.
+static volatile int mirroring, want_reset; static volatile double last_alive;
 static int verbose, early; static volatile int early_on; static unsigned long early_lines; static raop_t*the_raop;
 static void early_off(const char*why){ if(!early_on)return; early_on=0; raop_set_log_level(the_raop,LOGGER_INFO); LOG("library detail off: %s",why); }
 
@@ -70,7 +75,7 @@ static void sock_check(void){ pthread_mutex_lock(&sock_mu);     // the pass-thro
 static int writen(int fd,const void*b,size_t n){ size_t g=0; while(g<n){ ssize_t r=write(fd,(const char*)b+g,n-g); if(r<=0)return -1; g+=r; } return 0; }
 
 static void send_end(void){ pthread_mutex_lock(&sock_mu); if(sock>=0){ uint8_t h[9]={0,0,0,0,0x80,0,0,0,0}; if(write(sock,h,9)<0){} } pthread_mutex_unlock(&sock_mu); }     // tell the pass-through the phone stopped mirroring
-static void video_process(void*cls,raop_ntp_t*ntp,video_decode_struct*v){ (void)cls;(void)ntp;
+static void video_process(void*cls,raop_ntp_t*ntp,video_decode_struct*v){ (void)cls;(void)ntp; last_alive=now();
   if(v->is_h265||v->data_len<=0)return;
   int key,ps; nal_type_at(v->data,v->data_len,&key,&ps);
   frames++; bytes+=v->data_len; keys+=key;
@@ -89,9 +94,10 @@ static int video_size(void*cls,video_codec_t codec,unsigned short ws,unsigned sh
 // The library calls most of these without checking for NULL, so every one exists even if it does nothing.
 static void audio_process(void*c,raop_ntp_t*n,audio_decode_struct*d){ (void)c;(void)n;(void)d; }      // audio: not yet
 static void v0(void*c){ (void)c; }
+static void feedback(void*c){ (void)c; last_alive=now(); }
 static void conn_init(void*c){ (void)c; LOG("a client connected"); }
 static void conn_destroy(void*c){ (void)c; LOG("a client connection closed"); }
-static void conn_reset(void*c,int r){ (void)c; LOG("connection reset (reason %d)",r); }
+static void conn_reset(void*c,int r){ (void)c; LOG("connection reset (reason %d)",r); want_reset=1; }
 static void video_reset(void*c,reset_type_t t){ (void)c; LOG("video reset (type %d)",(int)t); }
 static double get_volume(void*c){ (void)c; return 0; }
 static void set_volume(void*c,float v){ (void)c;(void)v; }
@@ -99,7 +105,7 @@ static void set_blob(void*c,const void*b,int n){ (void)c;(void)b;(void)n; }
 static void remote_id(void*c,const char*a,const char*b){ (void)c;(void)a;(void)b; }
 static void progress(void*c,uint32_t*a,uint32_t*b,uint32_t*e){ (void)c;(void)a;(void)b;(void)e; }
 static void get_format(void*c,unsigned char*ct,unsigned short*spf,bool*scr,bool*media,uint64_t*fmt){ (void)c;(void)ct;(void)spf;(void)scr;(void)media;(void)fmt; }
-static void mirror_running(void*c,bool r){ (void)c; LOG("mirroring %s",r?"started":"stopped"); if(!r)send_end(); }
+static void mirror_running(void*c,bool r){ (void)c; LOG("mirroring %s",r?"started":"stopped"); last_alive=now(); if(r)mirroring=1; else if(mirroring){ mirroring=0; send_end(); } }
 static void client_request(void*c,char*id,char*model,char*name,bool*admit){ (void)c; LOG("request from \"%s\" (%s, %s): admitted",name?name:"?",model?model:"?",id?id:"?"); if(admit)*admit=true; }
 static void display_pin(void*c,char*pin){ (void)c; LOG("PIN %s",pin); }
 static void register_client(void*c,const char*id,const char*pk,const char*name){ (void)c;(void)pk; LOG("registered %s (%s)",name?name:"?",id?id:"?"); }
@@ -137,7 +143,7 @@ int main(int argc,char**argv){ t0=now(); last_stat=now();
   if(err||!dnssd){ LOG("cannot reach the Bonjour service (error %d): is mdnsd running?",err); return 1; }
 
   raop_callbacks_t cb; memset(&cb,0,sizeof cb);
-  cb.audio_process=audio_process; cb.video_process=video_process; cb.video_pause=v0; cb.video_resume=v0; cb.conn_feedback=v0; cb.conn_reset=conn_reset; cb.video_reset=video_reset;
+  cb.audio_process=audio_process; cb.video_process=video_process; cb.video_pause=v0; cb.video_resume=v0; cb.conn_feedback=feedback; cb.conn_reset=conn_reset; cb.video_reset=video_reset;
   cb.video_set_codec_and_size=video_size; cb.conn_init=conn_init; cb.conn_destroy=conn_destroy; cb.audio_flush=v0; cb.video_flush=v0; cb.audio_set_client_volume=get_volume; cb.audio_set_volume=set_volume;
   cb.audio_set_metadata=set_blob; cb.audio_set_coverart=set_blob; cb.audio_stop_coverart_rendering=v0; cb.audio_remote_control_id=remote_id; cb.audio_set_progress=progress; cb.audio_get_format=get_format;
   cb.mirror_video_running=mirror_running; cb.report_client_request=client_request; cb.display_pin=display_pin; cb.register_client=register_client; cb.check_register=check_register; cb.passwd=passwd; cb.export_dacp=export_dacp;
@@ -159,7 +165,10 @@ int main(int argc,char**argv){ t0=now(); last_stat=now();
   double end=secs?now()+secs:0;
   if(sockpath){ sock_try(); if(sock<0)LOG("pass-through %s not there yet; trying every 2 s",sockpath); }
   double next_try=now()+2;
-  while(!stop&&raop_is_running(raop)&&(!end||now()<end)){ usleep(200000); if(now()>=next_try){ next_try=now()+2; sock_check(); sock_try(); } }
+  while(!stop&&raop_is_running(raop)&&(!end||now()<end)){ usleep(200000); if(now()>=next_try){ next_try=now()+2; sock_check(); sock_try(); }
+    int lost=mirroring&&now()-last_alive>15;
+    if(lost||want_reset){ LOG("%s: dropping the connection%s",lost?"nothing from the phone for 15 s while mirroring":"the library reset the connection",mirroring?" and telling the pass-through mirroring ended":"");
+      want_reset=0; if(mirroring){ mirroring=0; send_end(); } raop_remove_known_connections(raop); } }
   LOG("stopping after %lu frames",frames);
   dnssd_unregister_raop(dnssd); dnssd_unregister_airplay(dnssd); raop_destroy(raop);
   if(dump)fclose(dump);

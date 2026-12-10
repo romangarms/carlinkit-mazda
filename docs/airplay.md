@@ -214,3 +214,21 @@ pass-through"; `carN.log` should show "mirror source connected" about 25 s after
 "mirror: stopping CarPlay on the phone", the car drops CarPlay, and "Mazda Mirror" should appear under Screen
 Mirroring. If the phone lists it but no video comes, the `lib[...]` lines in `carN.mirror.log` show which streams
 it asked for.
+
+## Ending mirroring (2026-12-09, logs/car56)
+
+Mirroring worked in car56: 1512 frames, the phone rotating twice, and stopping it on the phone brought CarPlay back.
+Two loose ends made it feel finicky, both fixed:
+
+- Our screen came back on MIRROR still saying STOPPING CARPLAY. `gauge` now opens MIRROR afresh each time we are
+  shown again, since being shown means mirroring is over.
+- CarPlay coming back on the phone while it mirrored was dropped with the rest of the phone's video messages, and
+  ending mirroring afterwards told the car the phone had left while CarPlay ran. Now the hub's "phone connected"
+  ends mirroring at once: `mitm` tells the car side the phone left, passes the hub's message 0.6 s later, and the rest
+  of CarPlay's start-up passes untouched.
+- A phone that leaves without a TEARDOWN (out of Wi-Fi range, Wi-Fi off) left the last mirrored picture up.
+  `airmirror` now ends mirroring when neither video nor the phone's 2-second `/feedback` has come for 15 s, or when
+  the library resets the connection, and drops that connection so the phone can connect again.
+
+While the car has the screen (reverse camera), `mitm` sends no mirrored frames and the switch back to CarPlay waits
+until the car gives the screen back.

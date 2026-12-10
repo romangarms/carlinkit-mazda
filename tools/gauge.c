@@ -497,6 +497,8 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
       if(pr>0){ uint8_t c; if(read(sock,&c,1)!=1){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; }
         if(c=='R'){ uint8_t b[2]; if(read(sock,b,2)!=2){ close(sock); sock=-1; running=0; continue; }
           if(!enc||b[0]!=fn_bits||b[1]!=poc_bits){ if(enc_open(b[0],b[1])){ sleep(1); continue; } }
+          // shown again means mirroring is over (or never started): MIRROR must not still say "stopping CarPlay"
+          if(!strcmp(screen_name(),"mirroring"))screen_select("mirroring");
           running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; LOG("shown"); }
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
