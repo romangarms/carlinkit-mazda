@@ -188,8 +188,8 @@ scan has been removed; `git log` keeps it.
 **DRIVETRAIN.** The car from above, nose to the left, so its left side is at the bottom (FL bottom left). The AWD
 Mazda 3 has no transfer case: a take-off on the front diff turns the prop shaft all the time, and an electronic coupling
 ahead of the rear diff decides how much torque goes back. Shafts move as on an energy monitor: engine to
-transmission whenever the engine runs; down to the prop shaft, forward to the front wheels and back to the coupling
-whenever the car moves; past the coupling to the rear wheels only while it is at 10% or more (`COUPLING_ON`; below that
+transmission whenever the engine runs (a fresh rpm over 300; the engine-off rpm is not kept); down to the prop shaft,
+forward to the front wheels and back to the coupling whenever the car moves in gear (not in N or P); past the coupling to the rear wheels only while it is at 10% or more (`COUPLING_ON`; below that
 the rear counts as not driven: i-ACTIV keeps a small preload, 3% cruising in logs/car57).
 Green driving, blue and backwards when engine braking. Icons: engine, a gear for the transmission, the converter
 (a cross through it when locked), the coupling's clutch plates (pressed together from 10%), both diffs.

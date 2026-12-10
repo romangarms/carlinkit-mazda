@@ -73,7 +73,7 @@ check engine light; press opens `trouble codes`, which reads codes on entry and 
 smallest example of an app that uses input). For actions, the simulator only reports what was asked, except reading and clearing trouble codes, which it
 answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
 (code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM, boost, fuel level
-and tire sliders (mode 22 values too), and shows under the status line what the screen is asking the car for.
+and tire sliders (mode 22 values too; Lever sets the gear lever, auto is P with RPM at 0, else D), and shows under the status line what the screen is asking the car for.
 FUEL counts real time: at 60 mph a mile takes a minute.
 
 **Drive loop** plays a scripted 6.5-minute drive and moves the sliders for you: a cold start, a parking lot, town

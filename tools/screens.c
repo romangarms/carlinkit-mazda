@@ -1037,12 +1037,14 @@ static void dt_enter(void){
   ic_diff(DT_FX,DT_CY); ic_diff(DT_RX,DT_CY);                                           // front diff (with the take-off for the prop shaft), rear diff
   text(&FONT_SML,60,472,"TURN: POWERTRAIN",110); text_r(&FONT_SML,1220,472,"REAR SHARE IS AN ESTIMATE FROM THE COUPLING",110); }
 static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[64];
-  int run=!isnan(d.rpm)&&d.rpm>300, roll=!isnan(d.mph)&&d.mph>=1;                          // standing in D the engine makes torque, but none reaches the road
-  int drive=run&&roll&&!isnan(d.nm)&&d.nm>8, brake=run&&roll&&!isnan(d.nm)&&d.nm<-8;
+  // the engine runs: a fresh rpm (the last one stays 5 s, so not after it stops answering); in N or P nothing reaches the wheels
+  char lv=d.lever>=0?lever_ch(d.lever):d.gear>10?lever_ch(d.gear):0;
+  int run=c->have&&!isnan(d.rpm)&&d.rpm>300&&c->t-c->pid[0x0C].t<2, roll=!isnan(d.mph)&&d.mph>=1, geared=lv!='N'&&lv!='P';
+  int drive=run&&roll&&geared&&!isnan(d.nm)&&d.nm>8, brake=run&&roll&&geared&&!isnan(d.nm)&&d.nm<-8;   // standing in D the engine makes torque, but none reaches the road
   // what turns, as on an energy monitor: engine to transmission whenever the engine runs; on to the front wheels and
-  // along the prop shaft to the coupling whenever the car moves (the fronts are always driven, the prop shaft always
-  // turns with them); past the coupling to the rear wheels only while it is engaged. Blue, and backwards, engine braking.
-  int fl=run&&roll, dir=brake?-1:1;
+  // along the prop shaft to the coupling whenever the car moves in gear (the fronts are always driven, the prop shaft
+  // always turns with them); past the coupling to the rear wheels only while it is engaged. Blue, and backwards, engine braking.
+  int fl=run&&roll&&geared, dir=brake?-1:1;
   double share=isnan(d.cpl)?NAN:d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE; int rear=fl&&!isnan(share)&&share>0;
   Col fc=brake?VAC:GRN;
   shaft(478,176,DT_TX-155-478,8,dir,run,fc);                                            // engine -> transmission
@@ -1069,7 +1071,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   Col ec=run?fc:OFF;
   ibox(4,178,124,300,112,IC_ENGINE,ec,"ENGINE","",b,"LB-FT",s,!isnan(d.nm),ec);
   // transmission: P, R, N as a letter; otherwise the gear
-  char lv=d.lever>=0?lever_ch(d.lever):d.gear>10?lever_ch(d.gear):0; r[0]=0; if(lv){ r[0]=lv; r[1]=0; }
+  r[0]=0; if(lv){ r[0]=lv; r[1]=0; }
   *u=0; if(lv=='P'){ strcpy(b,"P"); strcpy(u,"PARK"); } else if(lv=='R'){ strcpy(b,"R"); strcpy(u,"REVERSE"); } else if(lv=='N'){ strcpy(b,"N"); strcpy(u,"NEUTRAL"); }
   else if(d.gear>0&&d.gear<=10){ snprintf(b,sizeof b,"%d",d.gear); strcpy(u,"GEAR"); } else if(d.gear>=0)snprintf(b,sizeof b,"%02X",d.gear); else { strcpy(b,"--"); strcpy(u,"GEAR"); }
   ibox(5,DT_TX-155,124,310,112,IC_GEAR,run?fc:OFF,"TRANSMISSION",r,b,u,"",d.gear>=0||lv,run?fc:OFF);
