@@ -126,11 +126,17 @@ mkdir -p $D
   done
 } > $D/info.txt 2>&1
 sync
+# Paused while /tmp/quiet exists (gauge makes it 5 s after the engine stops): the stick may be pulled then, and a
+# write cut short damages its FAT.
 (
-  tail -n 0 -f /tmp/ttyLog >> $D/ttyLog_live.txt 2>/dev/null &
-  T=$!
-  while [ -d $D ] && mount | grep -q " $U "; do sleep 5; sync; done
-  kill $T 2>/dev/null
+  T=
+  while [ -d $D ] && mount | grep -q " $U "; do
+    if [ -e /tmp/quiet ]; then [ -n "$T" ] && { kill $T; T=; sync; }
+    elif [ -z "$T" ]; then tail -n 0 -f /tmp/ttyLog >> $D/ttyLog_live.txt 2>/dev/null & T=$!
+    fi
+    sleep 2; [ -n "$T" ] && sync
+  done
+  [ -n "$T" ] && kill $T
 ) > /dev/null 2>&1 &
 
 # ---- 3. Unpack the protected programs (needs this dongle's own hardware key) ----

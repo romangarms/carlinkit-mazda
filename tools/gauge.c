@@ -373,8 +373,9 @@ static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips
 // mid-write leaves the previous copy.
 static void totals_load(void){ char b[2048]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); return; }
   size_t n=fread(b,1,sizeof b-1,f); fclose(f); b[n]=0; screen_load(b); LOG("fuel totals read from %s",trips); }
+static int quiet;                                     // the engine is off: write as little as possible to the stick (quiet_step)
 static void totals_save(void){ char b[2048],tmp[300]; static int logged;
-  if(!keep_totals||now()<save_at)return; save_at=now()+30;
+  if(!keep_totals||quiet||now()<save_at)return; save_at=now()+30;
   int n=screen_save(b,sizeof b); if(n<=0)return;
   snprintf(tmp,sizeof tmp,"%s.new",trips); FILE*f=fopen(tmp,"w");
   if(!f){ if(!logged++)LOG("cannot write %s (%s); fuel totals are not kept",tmp,strerror(errno)); return; }
@@ -445,14 +446,26 @@ static void pull_log(const Car*c,uint8_t*w,int f){ static double last; char b[30
   if(iat2_src&&ia->n>ib&&c->t-ia->t<3)n+=snprintf(b+n,sizeof b-n," | iat2 %d F",f_from_c(ia->b[ib]-40));
   if(f&W_BOOST&&!isnan(c->boost_psi))n+=snprintf(b+n,sizeof b-n," | boost %+.1f psi",c->boost_psi);
   LOG("%s",b); }
+// The stick may be pulled whenever the engine is off, and a write cut short can damage its FAT (car59-62: the dongle's
+// log ended up inside other files). After the engine has run this boot and then been off for 5 s (rpm 0, or the
+// engine computer silent), save the fuel totals, flush, and create /tmp/quiet: gauge drops its routine lines and
+// totals, mitm its message lines, desk.sh its copies of the dongle's log. All resume when the engine runs again.
+static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid*r=&c->pid[0x0C];
+  int fresh=r->n>=2&&c->t-r->t<3, rpm=fresh?(r->b[0]<<8|r->b[1]):-1;
+  if(c->have&&rpm>0){ seen=c->t; off_at=-1; if(quiet){ quiet=0; unlink("/tmp/quiet"); LOG("engine running: logging as usual"); } return; }
+  if(seen<0||quiet||(c->have&&rpm<0)){ off_at=-1; return; }                      // never ran this boot, already quiet, or not known
+  if(off_at<0)off_at=c->t; if(c->t-off_at<5)return;
+  save_at=0; totals_save(); LOG("engine off for 5 s: quiet until it runs again (the stick can be pulled)");
+  FILE*q=fopen("/tmp/quiet","w"); if(q)fclose(q); quiet=1; sync(); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
-  screen_update(&view); stop_log(&view);
+  screen_update(&view); quiet_step(&view); if(!quiet)stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
-  g_log(&view,x); pull_log(&view,w,f);
+  if(!w[0x0C])w[0x0C]=R_SLOW;                                                   // rpm at least once a second: is the engine running (quiet_step)
+  if(!quiet){ g_log(&view,x); pull_log(&view,w,f); }
   pthread_mutex_lock(&mu); memcpy(sh_want,w,sizeof w); memcpy(sh_xwant,x,sizeof x); sh_flags=f; sh_shown=shown; pthread_mutex_unlock(&mu);
   totals_save(); }
 // ---------------------------------------------------------------- doom (main thread)
@@ -551,7 +564,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
     frame++;
     if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s, %.0f ms per frame to encode",frame,out,st_enc/st_n*1000); return 0; }
     // the OBD thread's counters are read without the lock: only for this log line
-    if(now()-st_t>=10){ LOG("%.1f frames/s, encode %.0f ms each; boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; }
+    if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each; boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; }
     double left=fs+1.0/fps-now(); if(left>0&&!fo)usleep((useconds_t)(left*1e6));
   }
 }

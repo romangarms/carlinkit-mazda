@@ -72,6 +72,15 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 | `linkfix.txt` | A line each time the CarPlay launcher had to be restarted |
 | `car_attempts` | In-car starts begun but not finished; arming stops at 3. Reset by writing `0`, or re-run `make_stick.sh` |
 
+**Pulling the stick.** The car keeps the dongle powered, so the stick is pulled with the dongle running, and a
+write cut short damages the FAT (2026-12-09: after the reverse-gear reboot, the next drive's logs landed inside
+`ssh.txt` and `trips.txt`; the stick had to be reformatted). So once the engine has run and then been off for 5 s
+(rpm 0, or the engine computer silent), `gauge` saves the fuel totals, flushes, and creates `/tmp/quiet`. While it
+exists, nothing routine is written: `ttyLog_live.txt` pauses, `mitm` drops its message and audio lines, `gauge` its
+status lines and totals, `desk.sh` its log copies. Only events (a toggle, the car taking the screen, an error) are
+still logged. Everything resumes when the engine runs. Wait about 10 s after switching off, then pull the stick.
+Without the Tactrix (or with `gauge = off`) there is no engine reading and no quiet mode.
+
 The logs hold the phone's name, Bluetooth address and GPS positions. Keep them out of the repository.
 `probe/` (flash backup, **contains this unit's activation data**) and `unpacked/` (vendor programs) exist only on a
 stick that was used for the one-time backup and unpack.

@@ -110,14 +110,17 @@ static void pup_clip(int u,const uint8_t*vh,int have_vh){ if(!pf_on||car_screen|
 typedef struct { int on; uint8_t key[12]; unsigned long n, bytes; uint32_t lmin, lmax; int peak; double t0, last; } ARun;
 static ARun arun[2]; static unsigned long a_lines;
 static const char*adir(int d){ return d?"HU->hub":"hub->HU"; }
+// While the engine is off, gauge keeps /tmp/quiet: the stick may be pulled at any moment then (docs/stick.md), so the
+// routine message and audio lines are not written; events (toggles, the car taking the screen, errors) still are.
+static int quiet(void){ static double at=-9; static int q; if(now()-at>2){ at=now(); q=access("/tmp/quiet",F_OK)==0; } return q; }
 static void ahex(const uint8_t*p,uint32_t n,char*o){ o[0]=0; for(uint32_t k=0;k<n;k++)sprintf(o+2*k,"%02x",p[k]); }
 static void audio_end(int d){ ARun*a=&arun[d]; if(!a->on)return; a->on=0;
   LOG("audio %s: run ended: %lu messages, %lu bytes in %.1f s, lengths %u-%u, loudest sample %d",adir(d),a->n,a->bytes,a->last-a->t0,a->lmin,a->lmax,a->peak); }
 static void audio_note(int d,const uint8_t*p,uint32_t n){ ARun*a=&arun[d]; char x[65];
-  if(n<=32){ audio_end(d); if(a_lines++<5000){ ahex(p,n,x); LOG("audio %s: short message len %u: %s",adir(d),n,x); } return; }
+  if(n<=32){ audio_end(d); if(!quiet()&&a_lines++<5000){ ahex(p,n,x); LOG("audio %s: short message len %u: %s",adir(d),n,x); } return; }
   if(a->on&&(memcmp(p,a->key,12)||now()-a->last>1.0))audio_end(d);
   if(!a->on){ memset(a,0,sizeof *a); a->on=1; memcpy(a->key,p,12); a->t0=now(); a->lmin=a->lmax=n;
-    if(a_lines++<5000){ ahex(p,32,x); LOG("audio %s: run started, len %u: %s",adir(d),n,x); } }
+    if(!quiet()&&a_lines++<5000){ ahex(p,32,x); LOG("audio %s: run started, len %u: %s",adir(d),n,x); } }
   a->n++; a->bytes+=n; a->last=now(); if(n<a->lmin)a->lmin=n; if(n>a->lmax)a->lmax=n;
   for(uint32_t i=12;i+1<n;i+=2){ int16_t s; memcpy(&s,p+i,2); int v=s<0?-s:s; if(v>a->peak)a->peak=v; }
   if(a->last-a->t0>=120){ audio_end(d); }                                          // a long run is summed up every 2 minutes
@@ -143,7 +146,7 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
     else { uint32_t take=need-got; if(take>(uint32_t)(r-i))take=r-i; memcpy(msg+16+got,b+i,take); got+=take; i+=take-1; if(got<need)continue; }
     hn=0; const uint8_t*pl=msg+16; int drop=0; uint32_t code=0; if(type==8&&need>=4)memcpy(&code,pl,4);
     if(type==7&&need)audio_note(1,pl,need);
-    if(type!=0xAA&&type!=7&&lines<20000&&!(type==0x28&&quiet_28(pl,need))){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
+    if(type!=0xAA&&type!=7&&lines<20000&&!quiet()&&!(type==0x28&&quiet_28(pl,need))){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
     if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
     if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
@@ -341,7 +344,7 @@ int main(int argc,char**argv){
         uint32_t len=hd[1],type=hd[2]; uint8_t*data=0; if(len){if(len>(64u<<20)){LOG("absurd len");break;} data=malloc(len); if(readn(h,data,len)){free(data);LOG("short payload");break;}}
         int drop=0;
         if(type==7&&len)audio_note(0,data,len);
-        if(type!=6&&type!=7&&!(type==0x28&&quiet_28(data,len))){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
+        if(type!=6&&type!=7&&!quiet()&&!(type==0x28&&quiet_28(data,len))){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
         if(type==0x10&&len==24){ memcpy(last10,data,24); have_last10=1; uint32_t sc; memcpy(&sc,data,4);
           if(sc==2&&car_screen)hub_car_owns=1;
           else if(sc==1&&car_screen&&hub_car_owns){ car_screen=0; hub_car_owns=0; LOG("the phone has the screen again"); } }
