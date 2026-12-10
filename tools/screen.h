@@ -43,6 +43,7 @@ typedef struct { uint16_t tx, did; const char *what; uint8_t mode; } XReq;
 extern XReq XREQ[X_COUNT];
 
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
+#define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */
 typedef struct {
   int have;                           // engine data is arriving
   double boost_psi;                   // manifold pressure minus barometric
@@ -59,6 +60,7 @@ typedef struct {
   uint64_t xdead;                     // bit i: XREQ[i] was refused 3 times and is not asked again this run
   uint32_t xkey[X_COUNT];             // tx<<16|did of the request that x[i] and xno[i] belong to (XREQ[i] can change)
   uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
+  int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
 } Car;
 
 void screen_init(uint8_t *y, uint8_t *u, uint8_t *v);  // I420 planes: SW*SH, then two of (SW/2)*(SH/2)

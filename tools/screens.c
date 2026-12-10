@@ -1326,6 +1326,80 @@ static void settings_draw(const Car*c){ int pg=st_sel/ST_PER, np=(st_n+ST_PER-1)
     if(nx)text_r(&FONT_SML,1040,y+48,"AT NEXT START",200); }
   header(c); }
 
+// ---------------------------------------------------------------- screen 12: acceleration timer
+// 0-30 and 0-60 mph, 60 ft, 1/8 and 1/4 mile from a standing start, from vehicle speed (01 0D, whole km/h) read as
+// often as the bus allows, every reading (Car.spd_*), not only the one a frame sees. Standing still for AC_ARM s arms
+// it; the first reading above 0 starts a run. The car moves before it reads 1 km/h, so the start is where the line
+// through the first two moving readings meets 0, but not before the last standing reading. Distance is speed
+// integrated reading to reading, and each mark is interpolated between the readings either side of it. A run ends at
+// the 1/4 mile, on a lift (AC_LIFT below its top speed), on a stop, or when readings stop; it becomes LAST only if it
+// reached 30 mph, so creeping in traffic does not wipe the last run. BEST is this drive's. No rollout: a drag strip
+// starts its clock about a foot in, which takes 0.2-0.3 s off a 0-60.
+#define AC_ARM 1.0
+#define AC_LIFT 5              /* km/h */
+#define AC_MAX 1024            /* readings in one run, 50 s at 20 a second */
+enum { AK_30, AK_60, AK_60FT, AK_8TH, AK_4TH, AK_N };
+static const char*AK_NAME[AK_N]={"0-30 MPH","0-60 MPH","60 FT","1/8 MILE","1/4 MILE"};
+static const double AK_MARK[AK_N]={30/0.621371,60/0.621371,18.288,201.168,402.336};    // km/h for the first two, metres for the rest
+typedef struct { double t[AK_N], mph[AK_N]; } Run;                                    // seconds, and speed at the mark; t < 0: not reached
+enum { AC_WAIT, AC_READY, AC_RUN };
+static int ac_state, ac_seen, ac_n; static double ac_t[AC_MAX], ac_v[AC_MAX], ac_still=-1, ac_ts, ac_vmax, ac_dist, ac_el;   // ac_t[0]: the last standing reading
+static Run ac_cur, ac_last={{-1,-1,-1,-1,-1}}, ac_best={{-1,-1,-1,-1,-1}};
+static void ac_compute(void){ Run*r=&ac_cur; for(int k=0;k<AK_N;k++)r->t[k]=-1;
+  double ts=(ac_t[0]+ac_t[1])/2;
+  if(ac_n>=3&&ac_v[2]>ac_v[1])ts=fmax(ac_t[0],ac_t[1]-ac_v[1]*(ac_t[2]-ac_t[1])/(ac_v[2]-ac_v[1]));
+  double pt=ts,pv=0,pd=0;
+  for(int i=1;i<ac_n;i++){ double t=ac_t[i],v=ac_v[i],d=pd+(pv+v)/2/3.6*(t-pt);
+    for(int k=0;k<AK_N;k++){ double a=k<AK_60FT?pv:pd, b=k<AK_60FT?v:d; if(r->t[k]>=0||b<AK_MARK[k]||b<=a)continue;
+      double f=(AK_MARK[k]-a)/(b-a); r->t[k]=pt+f*(t-pt)-ts; r->mph[k]=mi(pv+f*(v-pv)); }
+    pt=t; pv=v; pd=d; }
+  ac_ts=ts; ac_dist=pd; }
+static void ac_end(void){ ac_state=AC_WAIT; ac_still=-1; ac_el=ac_cur.t[AK_4TH]>=0?ac_cur.t[AK_4TH]:ac_t[ac_n-1]-ac_ts;
+  if(ac_cur.t[AK_30]<0)return; ac_last=ac_cur;
+  for(int k=0;k<AK_N;k++)if(ac_cur.t[k]>=0&&(ac_best.t[k]<0||ac_cur.t[k]<ac_best.t[k])){ ac_best.t[k]=ac_cur.t[k]; ac_best.mph[k]=ac_cur.mph[k]; } }
+static void ac_feed(double t,int kmh){
+  if(ac_state!=AC_RUN){
+    if(!kmh){ if(ac_still<0)ac_still=t; ac_t[0]=t; ac_v[0]=0; if(t-ac_still>=AC_ARM&&ac_state!=AC_READY){ ac_state=AC_READY; ac_el=0; } return; }
+    ac_still=-1; if(ac_state!=AC_READY)return;
+    ac_state=AC_RUN; ac_n=1; ac_vmax=0; }
+  ac_t[ac_n]=t; ac_v[ac_n]=kmh; ac_n++; if(kmh>ac_vmax)ac_vmax=kmh; ac_compute();
+  if(ac_cur.t[AK_4TH]>=0||!kmh||kmh<=ac_vmax-AC_LIFT||ac_n>=AC_MAX)ac_end(); }
+static void ac_update(const Car*c,int here){ int n=c->spd_n;
+  if(!here){ if(ac_state==AC_RUN)ac_end(); ac_state=AC_WAIT; ac_still=-1; ac_seen=n; return; }
+  if(n-ac_seen>SPD_N)ac_seen=n-SPD_N;
+  for(;ac_seen<n;ac_seen++){ int i=ac_seen%SPD_N; ac_feed(c->spd_t[i],c->spd_kmh[i]); }
+  if(T-ac_t[ac_state==AC_RUN?ac_n-1:0]>1.5){ if(ac_state==AC_RUN)ac_end(); ac_state=AC_WAIT; ac_still=-1; } }
+
+static char ac_k[16][64];
+static int ac_changed(int i,const char*s){ if(!strcmp(ac_k[i],s))return 0; snprintf(ac_k[i],sizeof ac_k[i],"%s",s); return 1; }
+#define AC_RY(k) (116+(k)*64)                                                          /* top of row k */
+static void accel_enter(void){ header_static("ACCELERATION"); for(int i=0;i<16;i++)strcpy(ac_k[i],"\1");
+  text_r(&FONT_SML,1206,100,"BEST",150);
+  for(int k=0;k<AK_N;k++){ rect(590,AC_RY(k),630,56,PANEL); text(&FONT_SML,606,AC_RY(k)+37,AK_NAME[k],150); }
+  text(&FONT_SML,60,470,"STOP UNTIL READY, THEN GO.   PRESS: CLEAR THE TIMES",110); }
+static int accel_input(int code){ if(code!=IN_PRESS)return 0;
+  for(int k=0;k<AK_N;k++)ac_last.t[k]=ac_best.t[k]=-1; return 1; }
+static int accel_wants(uint8_t*want,uint8_t*xw){ (void)xw; want[0x0D]=R_FAST; return 0; }
+static void ac_cell(int i,int xr,int k,const Run*r){ char a[16],b[16],key[40];
+  *b=0; if(r->t[k]<0)strcpy(a,"--"); else { snprintf(a,sizeof a,"%.2f",r->t[k]); if(k>AK_60FT)snprintf(b,sizeof b," @ %.0f",r->mph[k]); }
+  snprintf(key,sizeof key,"%s%s",a,b); if(!ac_changed(i,key))return;
+  int y=AC_RY(k)+44, wb=text_w(&FONT_SML,b); rect(xr-228,AC_RY(k)+4,228,48,PANEL);
+  text_r(&FONT_MED,xr-wb,y,a,r->t[k]<0?110:235); if(*b)text_r(&FONT_SML,xr,y,b,170); }
+static void accel_draw(const Car*c){ char b[48];
+  int n=c->spd_n, live=n&&T-c->spd_t[(n-1)%SPD_N]<=1.5, run=ac_state==AC_RUN;
+  const char*st=!live?"NO SPEED":run?"GO":ac_state==AC_READY?"READY":"STOP TO ARM";
+  if(ac_changed(0,st)){ rect(40,76,540,56,BG); Col bc=!live?OFF:run?AMB:ac_state==AC_READY?GRN:OFF;
+    int w=text_w(&FONT_MED,st)+32; rrect(60,80,w,50,10,bc); text(&FONT_MED,76,121,st,bc.y==OFF.y?200:16); }
+  snprintf(b,sizeof b,"%.1f",run?fmax(0,T-ac_ts):ac_el);
+  if(ac_changed(1,b)){ rect(40,140,540,150,BG); int x=text(&FONT_BIG,60,282,b,run?235:200); text(&FONT_MED,x+10,282,"S",150); }
+  if(live)snprintf(b,sizeof b,"%.0f MPH",mi(c->spd_kmh[(n-1)%SPD_N])); else strcpy(b,"-- MPH");
+  if(ac_changed(2,b)){ rect(40,320,300,60,BG); text(&FONT_MED,60,366,b,live?220:110); }
+  if(run||ac_el>0)snprintf(b,sizeof b,"%.0f FT",ac_dist*3.28084); else *b=0;
+  if(ac_changed(3,b)){ rect(340,320,240,60,BG); text_r(&FONT_MED,560,366,b,180); }
+  if(ac_changed(4,run?"THIS RUN":"LAST")){ rect(760,76,220,34,BG); text_r(&FONT_SML,975,100,run?"THIS RUN":"LAST",150); }
+  for(int k=0;k<AK_N;k++){ ac_cell(5+k,975,k,run?&ac_cur:&ac_last); ac_cell(10+k,1206,k,&ac_best); }
+  header(c); }
+
 // ---------------------------------------------------------------- icons
 // ---------------------------------------------------------------- TESTS > PROBE
 // Looks for OIL LEVEL and OIL LIFE among the identifiers a CX-5 2.5T (same generation) answered in a sweep but nobody has
@@ -1418,6 +1492,8 @@ static void icon_fuel(int cx,int cy){ rrect(cx-46,cy-42,56,80,8,GRN); rect(cx-38
   rect(cx+10,cy-20,22,6,GRN); rect(cx+28,cy-20,6,46,GRN); rect(cx+28,cy+20,20,6,GRN); rect(cx+42,cy-36,6,62,GRN); rect(cx+36,cy-40,18,10,GRN); }
 static void icon_car(int cx,int cy){ rect(cx-36,cy-30,10,22,WHT); rect(cx+26,cy-30,10,22,WHT); rect(cx-36,cy+14,10,22,WHT); rect(cx+26,cy+14,10,22,WHT);   // the car from above
   rrect(cx-28,cy-44,56,88,14,VAC); rect(cx-20,cy-22,40,14,PANEL); rect(cx-20,cy+18,40,10,PANEL); }
+static void icon_timer(int cx,int cy){ disc(cx,cy+6,40,WHT); disc(cx,cy+6,32,PANEL); rect(cx-9,cy-46,18,9,WHT); rect(cx-3,cy-38,6,6,WHT);   // a stopwatch
+  rect(cx+28,cy-36,9,9,WHT); line(cx,cy+6,cx+16,cy-14,6,GRN); disc(cx,cy+6,6,WHT); }
 static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,k&2?cy+18:cy-40,20,22,WHT);   // the car from above, front at the right
   rect(cx-42,cy-18,8,36,GRN); rect(cx+36,cy-18,8,36,GRN); rect(cx-40,cy-4,80,8,GRN); rect(cx+4,cy-34,28,26,AMB); rect(cx+4,cy+8,28,26,VAC); }
 
@@ -1426,7 +1502,7 @@ static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_PROBE };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_PROBE };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -1434,6 +1510,7 @@ static const App APPS[]={
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
   { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },
+  { "acceleration","0-60",     "0-30, 0-60, 60 FT, 1/8 AND 1/4 MILE FROM A STANDING START",       APP,    A_HOME,   0, icon_timer, accel_enter, accel_input, accel_draw, accel_wants },
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_TESTS,   0, icon_data, data_enter, data_input, data_draw, data_wants },
   { "doom",        "DOOM",     "TURN WITH THE KNOB OR THE WHEEL, FIRE WITH A PRESS OR THE BRAKE.  PARKED ONLY",  APP,  A_HOME,  0, icon_doom, doom_enter, doom_input, doom_draw, doom_wants },
   { "mirroring",   "MIRROR",   "SHOW THE PHONE'S OWN SCREEN (AIRPLAY SCREEN MIRRORING).  PARKED ONLY",  APP,  A_HOME,  0, icon_airplay, mm_enter, mm_input, mm_draw },
@@ -1522,7 +1599,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
 void screen_update(const Car*c){ T=c->t; controls_update(c);
   sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
-  tips_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); }
+  tips_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   hdr_temps=cur!=A_BOOST||bs_page;
   if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }

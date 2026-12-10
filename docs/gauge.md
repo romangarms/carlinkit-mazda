@@ -246,6 +246,23 @@ within 2-4 s rises to about 710 rpm against 750 engine rpm. Meanwhile torque (`1
 load from 26 to 18% and fuel from 0.34 to 0.22 g/s. The gear stays 1; line pressure sits at `00c8` (400 kPa as scaled here). In R
 with the brake held the turbine stays at 0.
 
+## 0-60
+
+**0-60** (tile on HOME) times 0-30 mph, 0-60 mph, 60 ft, 1/8 mile and 1/4 mile from a standing start, with the
+speed at the 1/8 and 1/4. It asks only for `01 0D` (whole km/h) as fast as the bus allows, at most 20 a second. The
+gauge keeps every answer with its time in `Car.spd_*` (32 deep), so readings between frames are not lost.
+
+- Standing still for 1 s arms it (READY); the first reading above 0 starts the clock. The car moves before it reads
+  1 km/h, so the start is put where the line through the first two moving readings meets 0.
+- Distance is speed integrated reading to reading. Each mark is interpolated between the readings either side.
+- A run ends at the 1/4 mile, on a lift (5 km/h below its top speed), on a stop, or after 1.5 s without readings.
+  It becomes LAST only if it got to 30 mph, so creeping in traffic keeps the last run. BEST is this drive's, not
+  stored. Press clears both.
+- No rollout. Drag strips and magazines start the clock about a foot in, which takes 0.2-0.3 s off a 0-60.
+- Against an exact launch curve at 10-20 readings a second, with timing jitter and either rounding of km/h, the
+  times come out within 0.05 s (desk test, 2026-12-09). On the car the bus rate, a slope and wheelspin (`01 0D`
+  follows the wheels) matter more.
+
 ## Screens and the commander
 
 What is drawn lives in `tools/screens.c`, shared with the desktop simulator (`docs/simulator.md`). While our

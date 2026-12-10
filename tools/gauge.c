@@ -92,12 +92,13 @@ static void obd_connect(void){ char ver[200];
 static void lost(void){ LOG("lost the adapter (USB); will look for it again"); close(fd); fd=-1; op_ok=ecu_ok=0; fmods_n=0; E.have=0; publish(); }
 // Every request to the car goes through here. Any answer, even a refusal, means the car is awake; only timeouts
 // count as misses. Every mode 01 answer from the engine computer is kept in E.pid, whoever asked for it.
+static void spd_note(int kmh,double t){ int i=E.spd_n%SPD_N; E.spd_t[i]=t; E.spd_kmh[i]=(uint8_t)kmh; E.spd_n++; }
 static int req(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int ms){
   if(!op_ok)return -9;
   int n=obd_to(tx,rx,q,qn,a,ms);
   if(n==-9){ lost(); return -9; }
   if(n>0||n==-3){ if(!ecu_ok)LOG("engine computer is answering"); ecu_ok=E.have=1; misses=0; samples++; rate_n++;
-    if(n>=2&&qn==2&&q[0]==0x01&&rx==0x7E8){ int p=q[1]; Pid*d=&E.pid[p]; d->n=n-2>(int)sizeof d->b?(int)sizeof d->b:n-2; memcpy(d->b,a+2,d->n); d->t=now()-t0;
+    if(n>=2&&qn==2&&q[0]==0x01&&rx==0x7E8){ int p=q[1]; Pid*d=&E.pid[p]; d->n=n-2>(int)sizeof d->b?(int)sizeof d->b:n-2; memcpy(d->b,a+2,d->n); d->t=now()-t0; if(p==0x0D)spd_note(d->b[0],d->t);
       if(want[p])due[p]=now()+interval(want[p]); }
     publish(); }
   else if(++misses>12&&ecu_ok){ LOG("engine computer stopped answering"); ecu_ok=E.have=0; }
@@ -311,6 +312,7 @@ static void demo_step(void){ double t=now()-t0;
   if(!E.sup_n){ static const uint8_t s[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
     memcpy(E.sup,s,sizeof s); E.sup_n=5; }
   for(int p=0;p<=0xA0;p++)if(has(p)){ Pid*d=&E.pid[p]; d->n=demo_pid(p,t,d->b); d->t=t; }
+  if(has(0x0D))spd_note(E.pid[0x0D].b[0],t);
   demo_x(t); }
 static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?1500000:800000);   // the real thing takes a second or more
   E.dtc_clear=r==2?1:0; if(r==2)demo_cleared=1; E.dtc_n=0;

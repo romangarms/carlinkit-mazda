@@ -15,6 +15,7 @@ its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle
 | Hold call-decline on the steering wheel: switch between CarPlay and our own screens | Working in the car |
 | Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car, about 10 frames/s |
 | Commander knob, Back, Home, NAV and MEDIA drive our screens while they show; calls and track skip still reach the phone | Working in the car |
+| 0-60, 60 ft, 1/8 and 1/4 mile timer from OBD speed (`docs/gauge.md`) | Simulator and desk test; **not yet run in the car** |
 | Desktop simulator for writing screens (`sim/index.html`) | Working |
 | DOOM, parked: commander knob, plus the steering wheel to turn and the brake to fire (`docs/doom.md`) | Runs in the car at about 9 frames/s; steering wheel and brake work |
 | AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Receiver works on the dongle and the car accepts such a stream; **the complete path has not run in the car yet** |

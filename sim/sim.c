@@ -133,6 +133,7 @@ static void fill(double t){
     case 0x9E: SETB(p,W16(maf*1.07*3.6*5)); break;
     default: SETB(p,0); break;
     } }
+  { static double st=-1; if(t<st)st=-1; if(st<0||t-st>=0.065){ int i=car.spd_n%SPD_N; car.spd_t[i]=t; car.spd_kmh[i]=car.pid[0x0D].b[0]; car.spd_n++; st=t; } }   // 15 a second; the car gives up to 20
   // mode 22 values (XREQ in screens.c), the way the car would answer
   if(odo_t>=0)odo_km+=ckph*(t-odo_t)/3600; odo_t=t;
   static const double tire_off[4]={0.2,-0.4,-1.0,-0.6};
