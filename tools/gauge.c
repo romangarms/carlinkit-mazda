@@ -139,16 +139,7 @@ static void survey(void){ uint8_t a[64],s[7][4]; int n,sn=0; surveyed=1; survey_
 }
 // The boost screen's set, 10 times a second (the frame rate; reading faster would only cost CPU): manifold
 // pressure, the wide one beside it, and one of the five slow values.
-static void boost_step(void){ uint8_t a[64]; int n; static double last;
-  if(now()-last<0.1)return; last=now();
-  { const uint8_t q[]={0x01,0x0B}; n=req(0x7E0,0x7E8,q,2,a,80); }
-  if(n>=3)map_kpa=a[2];
-  if(!ecu_ok)return;
-  if(ext_pid&&!ext_bad){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; int m=req(0x7E0,0x7E8,q,2,a,60); double v=-1;
-    if(m==-9)return;
-    if(ext_pid==0x87&&m>=5)v=(a[3]*256+a[4])/32.0; else if(ext_pid==0x70&&m>=7)v=(a[5]*256+a[6])/32.0;
-    if(v>=0){ static int disagree; if(map_kpa<245&&fabs(v-map_kpa)>12){ if(++disagree>5){ ext_bad=1; map_ext=-1; LOG("PID %02x disagrees with PID 0B (%.1f vs %d kPa); ignoring it",ext_pid,v,map_kpa); } } else { disagree=0; map_ext=v; } } }
-  { static int turn; int k=turn++%5;                                  // rotating: coolant, oil, trans, IAT2, barometer
+static void temp_read(void){ uint8_t a[64]; int n; static int turn; int k=turn++%5;   // rotating: coolant, oil, trans, IAT2, barometer
     if(k==0){ const uint8_t q[]={0x01,0x05}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3){ coolant_c=a[2]-40; set_tile(T_COOLANT,coolant_c); } }
     else if(k==1&&oil_src){ if(oil_src==1){ const uint8_t q[]={0x01,0x5C}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3)set_tile(T_OIL,a[2]-40); }
                             else { const uint8_t q[]={0x22,0x13,0x10}; n=req(0x7E0,0x7E8,q,3,a,60); if(n>=5)set_tile(T_OIL,(a[3]*256+a[4])/100.0-40); } }
@@ -158,6 +149,18 @@ static void boost_step(void){ uint8_t a[64]; int n; static double last;
         if(trans_div)set_tile(T_TRANS,trans_div==16?c16:c80); } }
     else if(k==3&&iat2_src){ const uint8_t q[]={0x01,(uint8_t)(iat2_src==3?0x68:0x77)}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=5&&iat2_src!=1)set_tile(T_IAT2,a[4]-40); else if(n>=4&&iat2_src==1)set_tile(T_IAT2,a[3]-40); }
     else if(k==4&&(turn/5)%20==1){ const uint8_t q[]={0x01,0x33}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3&&a[2]>60&&a[2]<110)baro=a[2]; } }
+// the four temperatures alone, for the header of every screen but BOOST: each about every 2 s
+static void temps_step(void){ static double last; if(now()-last<0.4)return; last=now(); temp_read(); }
+static void boost_step(void){ uint8_t a[64]; int n; static double last;
+  if(now()-last<0.1)return; last=now();
+  { const uint8_t q[]={0x01,0x0B}; n=req(0x7E0,0x7E8,q,2,a,80); }
+  if(n>=3)map_kpa=a[2];
+  if(!ecu_ok)return;
+  if(ext_pid&&!ext_bad){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; int m=req(0x7E0,0x7E8,q,2,a,60); double v=-1;
+    if(m==-9)return;
+    if(ext_pid==0x87&&m>=5)v=(a[3]*256+a[4])/32.0; else if(ext_pid==0x70&&m>=7)v=(a[5]*256+a[6])/32.0;
+    if(v>=0){ static int disagree; if(map_kpa<245&&fabs(v-map_kpa)>12){ if(++disagree>5){ ext_bad=1; map_ext=-1; LOG("PID %02x disagrees with PID 0B (%.1f vs %d kPa); ignoring it",ext_pid,v,map_kpa); } } else { disagree=0; map_ext=v; } } }
+  temp_read();
   E.boost_psi=((map_ext>=0?map_ext:map_kpa)-baro)*0.145038;
 }
 // The mode 01 values the screens want, most overdue first (relative to their interval), at most 6 per pass so the
@@ -327,7 +330,7 @@ static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: ask the car nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
-        if(ecu_ok&&(wflags&W_BOOST))boost_step();
+        if(ecu_ok&&(wflags&W_BOOST))boost_step(); else if(ecu_ok&&(wflags&W_TEMPS))temps_step();
         poll_wanted(); poll_xwanted(); }
       set_status(); publish(); }
     double left=ps+pass-now(); if(left>0)usleep((useconds_t)(left*1e6)); }

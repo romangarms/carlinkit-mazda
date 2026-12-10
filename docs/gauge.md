@@ -24,6 +24,18 @@ dongle's clock, which the phone sets when CarPlay connects), and four temperatur
 transmission, and IAT2 (charge air after the intercooler). Top right: OBD readings per second, or why
 there are none. A tile shows `--` when the car gives nothing usable for it.
 
+Every other screen shows the same four temperatures at the top right, each with an icon (thermometer, oil can, gear,
+intercooler fins) coloured by how warm it is; BOOST keeps OBD readings per second there instead. They are read
+about every 2 s while a screen other than BOOST shows (`W_TEMPS`). Colours, F, with 3 F of give so a value on a
+limit does not flicker (`TLIM` in `tools/screens.c`):
+
+| | Blue (too cold to work hard) | Grey | Amber (getting warm) | Red (stop) |
+|---|---|---|---|---|
+| Coolant | under 140 | | from 220 (the cluster's needle starts to move) | from 235 |
+| Oil | under 150 | | from 250 | from 270 |
+| Trans | under 110 | | from 220 (Mazda's runs hot) | from 235 |
+| IAT2 | never | | from 105 (timing starts to come out) | above 130 |
+
 | Value | Request | Status |
 |---|---|---|
 | Manifold pressure | `01 0B`; wide: `01 87` = (B*256+C)/32 kPa | verified. `0B` is one byte and clips at 255 kPa (~22 psi); the wide one is used while it agrees with `0B` below the clip |

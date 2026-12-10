@@ -83,11 +83,11 @@ int screen_setting(const char *key);
 // What to read from the car. The platform calls this often (also while CarPlay is showing, with shown = 0) and
 // asks only for what is wanted: want[pid] = R_SLOW / R_MED / R_FAST for mode 01 values, xwant[X_..] the same for
 // mode 22 values, and the return value adds whole sets (W_BOOST: the boost screen's pressure and four
-// temperatures, which need car-specific requests). Some values are wanted while hidden too: the fuel totals
+// temperatures, which need car-specific requests; W_TEMPS: only the four temperatures, slower, for the header). Some values are wanted while hidden too: the fuel totals
 // are kept the whole drive. Only ask for values the engine computer offers (Car.sup); every unanswered
 // request costs a timeout.
 enum { R_OFF, R_SLOW, R_MED, R_FAST };                 // about once a second, about 5 a second, as often as possible (up to 20)
-enum { W_BOOST=1 };
+enum { W_BOOST=1, W_TEMPS=2 };
 int screen_wants(uint8_t want[256], uint8_t xwant[X_COUNT], int shown);
 // Bookkeeping that runs whether or not a screen shows (the fuel totals). Call it with the latest Car every time
 // screen_wants is called, and before screen_draw.

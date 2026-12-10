@@ -30,6 +30,9 @@
 
 // ---------------------------------------------------------------- drawing primitives
 typedef struct { uint8_t y,u,v; } Col;
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 static Col rgb(int r,int g,int b){ Col c; c.y=(uint8_t)(16+0.257*r+0.504*g+0.098*b); c.u=(uint8_t)(128-0.148*r-0.291*g+0.439*b); c.v=(uint8_t)(128+0.439*r-0.368*g-0.071*b); return c; }
 static uint8_t *Y,*U,*V;
 static void rect(int x,int y,int w,int h,Col c){
@@ -48,15 +51,31 @@ static int text(const Font*f,int x,int y,const char*s,int luma){
 }
 static void text_r(const Font*f,int xr,int y,const char*s,int luma){ text(f,xr-text_w(f,s),y,s,luma); }
 static void text_c(const Font*f,int xc,int y,const char*s,int luma){ text(f,xc-text_w(f,s)/2,y,s,luma); }
-static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT;
-static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60); VAC=rgb(70,140,255); GRN=rgb(50,215,105); AMB=rgb(255,180,40); RED=rgb(255,60,50); WHT=rgb(255,255,255); }
+static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT,GRY;
+static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60); VAC=rgb(70,140,255); GRN=rgb(50,215,105); AMB=rgb(255,180,40); RED=rgb(255,60,50); WHT=rgb(255,255,255); GRY=rgb(120,128,142); }
 
 // top row shared by every screen: title left, clock centre, status right
-static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_SML,60,42,title,150); }
+static int hdr_temps=1; static char hdr_k[96];          // the header shows the four temperatures (all but BOOST); what it last drew
+static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_SML,60,42,title,150); hdr_k[0]=0; }
+static void hdr_icons(int k,int cx,int cy,Col c);       // further down, with the other shapes
+// Four temperatures, F: below the first figure too cold to work hard (blue), from the second getting warm (amber), from
+// the third stop (red); grey between. Coolant: the cluster's needle moves from about 220. Oil: a turbo engine runs
+// 200-230 driven hard. Trans: Mazda's runs hot, so late. IAT2: as POWERTRAIN's charge air (none is too cold).
+static const int TLIM[T_COUNT][3]={{140,220,235},{150,250,270},{110,220,235},{-999,105,131}};
+static int temp_state(int k,int f){ return f==NOVAL?-1:f<TLIM[k][0]?0:f>=TLIM[k][2]?3:f>=TLIM[k][1]?2:1; }
+// with 3 F of give, so a value sitting on a limit does not flicker between two colours
+static int temp_level(int k,int f){ static int st[T_COUNT]={1,1,1,1}; int n=temp_state(k,f); if(n<0)return -1;
+  if(n<st[k]&&temp_state(k,f+3)>=st[k])n=st[k]; else if(n>st[k]&&temp_state(k,f-3)<=st[k])n=st[k]; return st[k]=n; }
 static void header(const Car*c){ char b[32];
-  rect(470,8,340,50,BG);
+  rect(500,8,300,50,BG);                                                                // the clock; the temperatures start right of it
   if(c->clock_ok){ int h=c->hour%12; if(!h)h=12; snprintf(b,sizeof b,"%d:%02d %s",h,c->minute,c->hour<12?"AM":"PM"); text_c(&FONT_MED,640,50,b,200); }
-  rect(820,14,420,36,BG); text_r(&FONT_SML,1220,42,c->status,150);
+  if(!hdr_temps||!c->have){ rect(806,8,434,50,BG); text_r(&FONT_SML,1220,42,c->status,150); hdr_k[0]=0; return; }
+  char k[96]; int lv[T_COUNT], n=0; for(int i=0;i<T_COUNT;i++){ lv[i]=temp_level(i,c->tile[i]); n+=snprintf(k+n,sizeof k-n,"%d:%d|",c->tile[i],lv[i]); }
+  if(!strcmp(k,hdr_k))return; strcpy(hdr_k,k);
+  rect(806,8,434,50,BG); int x=1224;                                                   // right to left: IAT2, trans, oil, coolant
+  for(int i=T_COUNT-1;i>=0;i--){ if(c->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d",c->tile[i]);
+    x-=text_w(&FONT_SML,b); text(&FONT_SML,x,43,b,c->tile[i]==NOVAL?110:220);
+    hdr_icons(i,x-23,33,lv[i]<0?OFF:lv[i]==0?VAC:lv[i]==1?GRY:lv[i]==2?AMB:RED); x-=56; }
 }
 
 
@@ -70,6 +89,12 @@ static void tri(int x0,int y0,int x1,int y1,int x2,int y2,Col c){       // fille
     for(int e=0;e<3;e++){ int i=e,j=(e+1)%3; if(py[i]==py[j]){ if(y==py[i]){ if(px[i]<a)a=px[i]; if(px[j]<a)a=px[j]; if(px[i]>b)b=px[i]; if(px[j]>b)b=px[j]; } continue; }
       if((y<py[i]&&y<py[j])||(y>py[i]&&y>py[j]))continue; double x=px[i]+(double)(y-py[i])*(px[j]-px[i])/(py[j]-py[i]); if(x<a)a=x; if(x>b)b=x; }
     if(b>=a)rect((int)(a+0.5),y,(int)(b-a+0.5)+1,1,c); } }
+// the header's temperature icons, about 30 px: thermometer (coolant), oil can, gear (trans), intercooler fins (IAT2)
+static void hdr_icons(int k,int cx,int cy,Col c){
+  if(k==T_COOLANT){ rect(cx-3,cy-14,7,18,c); disc(cx,cy+7,7,c); for(int i=0;i<3;i++){ rect(cx-13,cy-11+i*6,6,3,c); rect(cx+8,cy-11+i*6,6,3,c); } }
+  else if(k==T_OIL){ rect(cx-11,cy-3,17,11,c); rect(cx-5,cy-7,6,4,c); rect(cx-15,cy-1,4,7,c); tri(cx+5,cy-3,cx+14,cy-9,cx+5,cy+3,c); disc(cx+13,cy+6,3,c); }
+  else if(k==T_TRANS){ for(int i=0;i<8;i++){ double a=i*M_PI/4; rect(cx+(int)(11*cos(a))-3,cy+(int)(11*sin(a))-3,7,7,c); } disc(cx,cy,10,c); disc(cx,cy,4,BG); }
+  else { rect(cx-13,cy-9,26,19,c); for(int i=0;i<4;i++)rect(cx-9+i*6,cy-6,2,13,BG); } }
 
 // ---------------------------------------------------------------- screen 1: boost
 #define BAR_X 60
@@ -897,9 +922,6 @@ static void doom_draw(const Car*c){ char b[48];
 #define LOCK_LAG 0.3
 #define LOCK_TAU 0.6
 #define LOCK_HOLD 1.0
-#ifndef M_PI
-#define M_PI 3.14159265358979323846
-#endif
 static int pw_page, pw_flip; static char pw_k[24][128];
 static int pw_changed(int i,const char*s){ if(!strcmp(pw_k[i],s))return 0; snprintf(pw_k[i],sizeof pw_k[i],"%s",s); return 1; }
 static int pok(const Car*c,int p,int n){ return fresh(c,p)&&c->pid[p].n>=n; }
@@ -1432,6 +1454,7 @@ void screen_input(int code){
 }
 int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*a=&APPS[cur]; int r=0; memset(want,0,256); memset(xwant,0,X_COUNT);
   if(shown&&a->kind==APP&&a->wants)r=a->wants(want,xwant);
+  if(shown&&cur!=A_BOOST)r|=W_TEMPS;                                                    // the header's four temperatures
   fuel_wants(want);                                                                      // the fuel totals, always
   tips_wants(want,xwant,shown&&cur==A_BOOST);                                            // the mpg tips, always
   pw_stop_wants(want,xwant);                                                             // the stop-light log, always
@@ -1444,5 +1467,6 @@ void screen_update(const Car*c){ T=c->t; controls_update(c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
   tips_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
+  hdr_temps=cur!=A_BOOST;
   if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car); }
