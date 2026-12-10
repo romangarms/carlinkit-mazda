@@ -6,6 +6,7 @@
 #   desk.sh pausetest                desk only: does borrowing the screen pause the phone's video, and what does it buy?
 #   desk.sh apply                     after settings.txt changed: start or stop the SSH server and the AirPlay receiver
 #   desk.sh tidy                      remove duplicate CarPlay launcher loops
+#   desk.sh logsync <stick car log>   (car mode starts it) copies the logs from RAM to the stick; read-only while quiet
 #   desk.sh stop                      stop the test and give the socket back to the real fakeiOSDevice
 #   desk.sh status
 T=/tmp
@@ -22,6 +23,7 @@ start_mirror() {
   [ -f /mnt/UPAN/tools/airmirror ] || return 1
   cp /mnt/UPAN/tools/airmirror $T/airmirror && chmod 755 $T/airmirror
   CL=`cat $T/car.logpath 2>/dev/null`; ML=$T/airmirror.log; [ -d /mnt/UPAN/logs ] && [ -n "$CL" ] && ML=${CL%.log}.mirror.log
+  [ -f $T/log/direct ] || { [ -d $T/log ] && ML=$T/log/mirror.log && CL=$T/log/car.log; }
   MK=$T/airmirror.pem; [ -d /mnt/UPAN/logs ] && MK=/mnt/UPAN/airmirror.pem
   # A stale binary that does not know a flag prints its usage and exits (logs/car54, car55): say so in the car log too
   (sleep $1; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t ${SECS:-3600} >> $ML 2>&1 &
@@ -57,6 +59,16 @@ car)
   AFTER=150; [ "$SHOW" = 0 ] && { AFTER=999999999; SHOW=1; }
   L=$T/car.log; [ -d /mnt/UPAN/logs ] && { n=1; while [ -e /mnt/UPAN/logs/car$n.log ]; do n=$((n+1)); done; L=/mnt/UPAN/logs/car$n.log; }
   echo $L > $T/car.logpath
+  # The programs log to RAM ($T/log) and logsync copies that to the stick: a file held open for writing would keep
+  # the stick from going read-only while the engine is off, and Linux marks a FAT stick "not properly unmounted" from
+  # mount until it is read-only or unmounted (Windows then offers to repair it). Straight to the stick, as before,
+  # if this BusyBox's tail cannot start at a byte offset.
+  GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log
+  mkdir -p $T/log; rm -f $T/log/direct; printf abc > $T/log/t
+  if [ "$L" != $T/car.log ] && [ "`tail -c +2 $T/log/t 2>/dev/null`" = bc ]; then
+    SL=$L; L=$T/log/car.log; GL=$T/log/gauge.log; : > $L; : > $GL; : > $T/log/mirror.log
+    (nohup $0 logsync $SL > /dev/null 2>&1 &)
+  else touch $T/log/direct; fi
   S=/var/run/phonemirror
   {
   echo "== car mode start `date` uptime=`cut -d' ' -f1 /proc/uptime` secs=$SECS show=$SHOW"
@@ -74,7 +86,6 @@ car)
   # live gauge screen (tools/gauge.c): shown by the toggle in place of the clip. gauge = off in settings.txt disables it.
   # gauge reads settings.txt itself too (fuel_background) and rewrites it from its SETTINGS screen.
   if [ -x $T/gauge ] && setting gauge on; then
-    GL=$T/gauge.log; [ -d /mnt/UPAN/logs ] && GL=${L%.log}.gauge.log
     NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
     (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} >> $GL 2>&1 &)
   fi
@@ -85,10 +96,37 @@ car)
   grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
   } >> $L 2>&1
   sync
-  # keep the stick copy of the log current, and save the dongle's own log next to it (its start-up; once.sh follows
-  # the rest in logs/N/ttyLog_live.txt). Not while /tmp/quiet exists: the engine is off and the stick may be pulled.
-  (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; sync; k=\$((k+1)); [ \$k = 15 ] && [ ! -e /tmp/quiet ] && tail -n 6000 /tmp/ttyLog > $L.ttylog; done; [ -e /tmp/quiet ] || tail -n 9000 /tmp/ttyLog > $L.ttylog; sync" >/dev/null 2>&1 &)
+  # save the dongle's own log next to ours (its start-up; once.sh follows the rest in logs/N/ttyLog_live.txt). Not
+  # while /tmp/quiet exists: the engine is off and the stick may be pulled.
+  TL=`cat $T/car.logpath`.ttylog
+  [ "$TL" = $T/car.log.ttylog ] || (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; k=\$((k+1)); [ \$k = 15 ] && [ ! -e /tmp/quiet ] && tail -n 6000 /tmp/ttyLog > $TL && sync; done; [ -e /tmp/quiet ] || { tail -n 9000 /tmp/ttyLog > $TL; sync; }" >/dev/null 2>&1 &)
   tail -n 4 $L ;;
+logsync)
+  # Every 3 s, what the programs added to their logs in RAM goes onto the stick (appended, then synced). Once gauge
+  # makes /tmp/quiet (the engine off for 5 s), a last copy, then the stick is remounted read-only, which also marks it
+  # cleanly unmounted: pulling it then is safe, and Windows does not ask to repair it. Read-write again when the
+  # engine runs. The RAM copies start over past 2 MB.
+  U=/mnt/UPAN; B=${2%.log}; ro=0; busy=0; o1=0; o2=0; o3=0
+  cp1() { [ -f $1 ] || return 0; eval o=\$$3; [ `wc -c < $1` -lt $o ] && o=0
+    tail -c +$((o+1)) $1 > $T/log/chunk; n=`wc -c < $T/log/chunk`
+    [ $n -gt 0 ] && { cat $T/log/chunk >> $2 || return 1; }
+    o=$((o+n)); [ $o -gt 2000000 ] && { : > $1; o=0; }; eval $3=$o; }
+  cpall() { cp1 $T/log/car.log $2 o1 && cp1 $T/log/gauge.log $B.gauge.log o2 && cp1 $T/log/mirror.log $B.mirror.log o3; }
+  while mount | grep -q " $U "; do
+    if [ -e /tmp/quiet ]; then
+      if [ $ro = 0 ]; then
+        cpall $2; sync
+        if mount -o remount,ro $U 2>/dev/null; then ro=1; busy=0; echo "[logsync] engine off: the stick is read-only (clean), safe to pull" >> $T/log/car.log
+        elif [ $busy = 0 ]; then busy=1; { echo "[logsync] the stick cannot go read-only; programs with files open on it:"
+          for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q "$U" && echo "  ${p#/proc/}: `tr '\0' ' ' < $p/cmdline`"; done; } >> $T/log/car.log
+        fi
+      fi
+    else
+      [ $ro = 1 ] && { mount -o remount,rw $U && ro=0 && echo "[logsync] engine running: the stick is writable again" >> $T/log/car.log; }
+      [ $ro = 0 ] && cpall $2 && sync
+    fi
+    sleep 3
+  done ;;
 pausetest)
   # DESK ONLY (it stops the car-facing program). Does "borrowing" the screen make the phone stop sending
   # video, and how much encoding speed does that buy? Connect the phone to CarPlay when it says so.
@@ -146,6 +184,7 @@ status)
   ls -l $T/hu_video.h264 2>/dev/null | awk '{print "recording:", $5, "bytes"}'
   grep -v 'data\[' $T/hu.log 2>/dev/null | grep -i 'session\|owner\|changeModes\|VideoFrame #[1-3] \|done' | tail -n 6 | cut -c1-110
   [ -f $T/mitm.log ] && tail -n 3 $T/mitm.log | cut -c1-110
-  [ -f $T/car.logpath ] && tail -n 8 `cat $T/car.logpath` | cut -c1-120 ;;
+  CL=`cat $T/car.logpath 2>/dev/null`; [ -f $T/log/car.log ] && [ ! -f $T/log/direct ] && CL=$T/log/car.log
+  [ -n "$CL" ] && tail -n 8 $CL | cut -c1-120 ;;
 *) sed -n '2,10p' $0 ;;
 esac

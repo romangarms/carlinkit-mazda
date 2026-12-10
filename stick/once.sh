@@ -127,12 +127,13 @@ mkdir -p $D
 } > $D/info.txt 2>&1
 sync
 # Paused while /tmp/quiet exists (gauge makes it 5 s after the engine stops): the stick may be pulled then, and a
-# write cut short damages its FAT.
+# write cut short damages its FAT. desk.sh logsync then makes it read-only, so this file must be closed; it restarts
+# once the stick is writable again.
 (
   T=
   while [ -d $D ] && mount | grep -q " $U "; do
     if [ -e /tmp/quiet ]; then [ -n "$T" ] && { kill $T; T=; sync; }
-    elif [ -z "$T" ]; then tail -n 0 -f /tmp/ttyLog >> $D/ttyLog_live.txt 2>/dev/null & T=$!
+    elif [ -z "$T" ] && touch $D/ttyLog_live.txt 2>/dev/null; then tail -n 0 -f /tmp/ttyLog >> $D/ttyLog_live.txt 2>/dev/null & T=$!
     fi
     sleep 2; [ -n "$T" ] && sync
   done

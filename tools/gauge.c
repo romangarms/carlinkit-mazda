@@ -389,10 +389,14 @@ static void settings_load(void){ char b[4096]; size_t n=0; FILE*f=fopen(settings
 static void settings_save(void){ char b[4096],tmp[300]; int n=screen_settings_save(b,sizeof b);
   nobg=nobg_arg||!screen_setting("fuel_background");
   if(!keep_settings)return; if(n<=0){ LOG("settings do not fit; not saved"); return; }
-  snprintf(tmp,sizeof tmp,"%s.new",settings); FILE*f=fopen(tmp,"w");
-  if(!f){ LOG("cannot write %s (%s); settings not saved",tmp,strerror(errno)); return; }
-  int ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
-  if(!ok||rename(tmp,settings)){ LOG("writing %s failed",settings); return; }
+  // engine off: desk.sh logsync has made the stick read-only; writable just for this, then read-only (clean) again
+  if(quiet&&system("mount -o remount,rw /mnt/UPAN 2>/dev/null"))LOG("stick read-only and could not be made writable");
+  snprintf(tmp,sizeof tmp,"%s.new",settings); FILE*f=fopen(tmp,"w"); int ok=0;
+  if(!f)LOG("cannot write %s (%s); settings not saved",tmp,strerror(errno));
+  else { ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
+    if(!ok||rename(tmp,settings)){ LOG("writing %s failed",settings); ok=0; } }
+  if(quiet){ sync(); if(system("mount -o remount,ro /mnt/UPAN 2>/dev/null"))LOG("stick could not be made read-only again"); }
+  if(!ok)return;
   LOG("settings saved to %s: ssh %d airplay %d fuel_background %d nav_fix %d",settings,screen_setting("ssh"),screen_setting("airplay"),screen_setting("fuel_background"),screen_setting("nav_fix"));
   // desk.sh apply runs detached (forked twice), so it never becomes a zombie and waitpid for doom stays exact
   pid_t p=fork(); if(p==0){ if(fork()==0){ execl("/bin/sh","sh",desk_sh,"apply",(char*)0); _exit(127); } _exit(0); } if(p>0)waitpid(p,0,0); }

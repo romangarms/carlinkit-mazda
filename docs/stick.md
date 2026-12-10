@@ -81,6 +81,15 @@ status lines and totals, `desk.sh` its log copies. Only events (a toggle, the ca
 still logged. Everything resumes when the engine runs. Wait about 10 s after switching off, then pull the stick.
 Without the Tactrix (or with `gauge = off`) there is no engine reading and no quiet mode.
 
+Stopping the writes was not enough: Linux marks a FAT stick "not properly unmounted" when it mounts it and clears
+the mark only on unmount or a switch to read-only, so Windows still offered to repair the stick (2026-12-10). So in
+car mode `mitm`, `gauge` and `airmirror` log to RAM (`/tmp/log`), and `desk.sh logsync` appends what is new to the
+stick every 3 s. With `/tmp/quiet` it makes a last copy and remounts the stick read-only, which clears the mark;
+`car.log` says "the stick is read-only (clean), safe to pull". If a program still has a file open on the stick it
+cannot, and `car.log` lists who. When the engine runs, the stick is made writable and the copies catch up. A
+SETTINGS change with the engine off makes it writable just for the save. If BusyBox's `tail` cannot start at a byte
+offset, the programs log straight to the stick as before (`/tmp/log/direct` exists).
+
 The logs hold the phone's name, Bluetooth address and GPS positions. Keep them out of the repository.
 `probe/` (flash backup, **contains this unit's activation data**) and `unpacked/` (vendor programs) exist only on a
 stick that was used for the one-time backup and unpack.
