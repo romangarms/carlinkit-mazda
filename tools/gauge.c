@@ -415,6 +415,26 @@ static void g_log(const Car*c,const uint8_t*xw){ static double next; char b[160]
   for(unsigned k=0;k<sizeof X/sizeof*X;k++){ const Pid*d=&c->x[X[k]]; n+=snprintf(b+n,sizeof b-n," %04x=",XREQ[X[k]].did);
     if(!d->n||c->t-d->t>2)n+=snprintf(b+n,sizeof b-n,"--"); else for(int j=0;j<d->n&&j<4;j++)n+=snprintf(b+n,sizeof b-n,"%02x",d->b[j]); }
   LOG("%s",b); }
+// Is the hp figure right? While a screen reads the engine computer's torque (01 62 x 01 63) and rpm, and the engine
+// is under load (over 200 Nm above 2000 rpm), also ask for airflow (01 10) and timing advance (01 0E) and log one line
+// per torque reading. Airflow gives an hp estimate that does not depend on the engine computer's torque model: a
+// turbo direct-injection petrol engine makes about 1.25-1.35 crank hp per g/s at full load.
+static double pull_until=-1;                          // asking for airflow and timing until then
+static void pull_log(const Car*c,uint8_t*w,int f){ static double last; char b[200]; int n;
+  const Pid*q=&c->pid[0x62],*r=&c->pid[0x63],*s=&c->pid[0x0C];
+  if(q->n<1||r->n<2||s->n<2||c->t-q->t>1||c->t-s->t>1)return;
+  double nm=(q->b[0]-125)/100.0*(r->b[0]*256+r->b[1]), rpm=(s->b[0]*256+s->b[1])/4.0;
+  if(nm>200&&rpm>2000){ if(pull_until<c->t)LOG("pull: under load, logging torque, airflow and timing"); pull_until=c->t+1.5; }
+  if(pull_until<c->t)return;
+  w[0x10]=w[0x0E]=R_MED; w[0x11]=R_SLOW;
+  if(q->t==last)return; last=q->t;
+  n=snprintf(b,sizeof b,"pull: rpm %4.0f tq %3.0f Nm %3.0f lb-ft %3.0f hp",rpm,nm,nm*0.737562,nm*rpm/7121);
+  const Pid*m=&c->pid[0x10],*a=&c->pid[0x0E],*t=&c->pid[0x11];
+  if(m->n>=2&&c->t-m->t<1){ double g=(m->b[0]*256+m->b[1])/100.0; n+=snprintf(b+n,sizeof b-n," | air %5.1f g/s (%3.0f-%3.0f hp)",g,g*1.25,g*1.35); }
+  if(a->n>=1&&c->t-a->t<1)n+=snprintf(b+n,sizeof b-n," | timing %+.1f",a->b[0]/2.0-64);
+  if(t->n>=1&&c->t-t->t<2)n+=snprintf(b+n,sizeof b-n," | throttle %d%%",t->b[0]*100/255);
+  if(f&W_BOOST&&!isnan(c->boost_psi))n+=snprintf(b+n,sizeof b-n," | boost %+.1f psi",c->boost_psi);
+  LOG("%s",b); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
@@ -422,7 +442,7 @@ static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
   screen_update(&view); stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
-  g_log(&view,x);
+  g_log(&view,x); pull_log(&view,w,f);
   pthread_mutex_lock(&mu); memcpy(sh_want,w,sizeof w); memcpy(sh_xwant,x,sizeof x); sh_flags=f; sh_shown=shown; pthread_mutex_unlock(&mu);
   totals_save(); }
 // ---------------------------------------------------------------- doom (main thread)

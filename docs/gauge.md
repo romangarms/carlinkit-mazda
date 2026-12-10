@@ -81,6 +81,12 @@ tunes leave the torque model alone, others lower it so the transmission does not
 330-340 hp at the crank for the tuner's ~280 at the wheels. A flat top while boost still climbs means the model is
 capped. The simulator's torque is a made-up model of this car (515 Nm at 22 psi, less above 4000 rpm), not data.
 
+First drive with the page (2026-12-09): peak 357 lb-ft but only 261 hp, where DRtuned's stock-boost tune alone gives
+232 whp (about 270 at the crank). To tell a low torque model from a real top-end fall-off, `gauge` logs a `pull:`
+line per torque reading whenever the model says over 200 Nm above 2000 rpm: rpm, torque, hp, airflow `01 10` with
+the hp it implies (1.25-1.35 hp per g/s at full load, independent of the torque model), timing `01 0E`, throttle
+`01 11`, and boost while the third gauge shows it. Do one pull in 3rd to redline on the BOOST page 2.
+
 The G meter's dot shows the force felt: up braking, down accelerating, right in a left turn; rings at 1, 2 and 3 g
 (3 g at the edge since 2026-12-09; it was 1.25). Along the car: the slope of the speed readings (`01 0D`, whole km/h, up to 20 a second) fitted over
 0.6 s. Across: yaw rate x speed, yaw from the ABS module 760 `22 2B0B` (signed / 5 deg/s, left positive, per OBDb's
@@ -326,3 +332,4 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - The second screen, and switching screens by tilting
 - G meter: yaw rate scale and sign, the two lateral g candidates (the `g:` log lines)
 - HP AND TORQUE: whether `01 62`/`01 63` answer, and how they compare with 1EE4 and the tuner's figures
+- HP AND TORQUE: a `pull:` log, torque-model hp against airflow hp across the rpm range
