@@ -29,11 +29,11 @@ intercooler fins) coloured by how warm it is; BOOST keeps OBD readings per secon
 about every 2 s while a screen other than BOOST shows (`W_TEMPS`). Colours, F, with 3 F of give so a value on a
 limit does not flicker (`TLIM` in `tools/screens.c`):
 
-| | Blue (too cold to work hard) | Grey | Amber (getting warm) | Red (stop) |
+| | Blue (too cold for a full-boost pull) | Grey (ready; all grey = go) | Amber (getting warm) | Red (stop) |
 |---|---|---|---|---|
-| Coolant | under 140 | | from 220 (the cluster's needle starts to move) | from 235 |
-| Oil | under 170 (grey from 170: warm enough for a full-boost pull to redline) | | from 250 | from 270 |
-| Trans | under 110 | | from 220 (Mazda's runs hot) | from 235 |
+| Coolant | under 160 (the thermostat opens about 180-195) | | from 220 (the cluster's needle starts to move) | from 235 |
+| Oil | under 170 | | from 250 | from 270 |
+| Trans | under 140 (fluid likes 150-200; the transmission computer may shift gently while cool) | | from 220 (Mazda's runs hot) | from 235 |
 | IAT2 | never | | from 105 (timing starts to come out) | above 130 |
 
 | Value | Request | Status |

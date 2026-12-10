@@ -58,10 +58,10 @@ static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60
 static int hdr_temps=1; static char hdr_k[96];          // the header shows the four temperatures (all but BOOST); what it last drew
 static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_SML,60,42,title,150); hdr_k[0]=0; }
 static void hdr_icons(int k,int cx,int cy,Col c);       // further down, with the other shapes
-// Four temperatures, F: below the first figure too cold to work hard (blue), from the second getting warm (amber), from
+// Four temperatures, F: below the first figure too cold for a full-boost pull (blue; all grey = go), from the second getting warm (amber), from
 // the third stop (red); grey between. Coolant: the cluster's needle moves from about 220. Oil: grey from 170 means
 // warm enough for a full-boost pull to redline; a turbo engine runs 200-230 driven hard. Trans: Mazda's runs hot, so late. IAT2: as POWERTRAIN's charge air (none is too cold).
-static const int TLIM[T_COUNT][3]={{140,220,235},{170,250,270},{110,220,235},{-999,105,131}};
+static const int TLIM[T_COUNT][3]={{160,220,235},{170,250,270},{140,220,235},{-999,105,131}};
 static int temp_state(int k,int f){ return f==NOVAL?-1:f<TLIM[k][0]?0:f>=TLIM[k][2]?3:f>=TLIM[k][1]?2:1; }
 // with 3 F of give, so a value sitting on a limit does not flicker between two colours
 static int temp_level(int k,int f){ static int st[T_COUNT]={1,1,1,1}; int n=temp_state(k,f); if(n<0)return -1;
