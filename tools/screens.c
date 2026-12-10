@@ -119,7 +119,8 @@ static void hdr_icons(int k,int cx,int cy,Col c){
 #define PX_PER_PSI (1160/(PSI_MAX-PSI_MIN))
 static const char*TILE[T_COUNT]={"COOLANT","OIL","TRANS","IAT2"};
 static double peak_psi;
-static int bs_page, bs_flip;                           // BOOST's pages: 0 the pressure, 1 hp and torque (turn or tilt to switch)
+static int bs_page, bs_flip;                           // BOOST's pages: 0 the pressure, 1 hp and torque (turn or tilt left/right to switch)
+enum { G3_G, G3_BOOST, G3_RPM, G3_N }; static int g3, g3_flip;   // page 1's third gauge (tilt up/down); tilted to another since the last frame
 static void hp_enter(void); static void hp_draw(const Car*c); static int hp_wants(uint8_t*want,uint8_t*xw); static void hp_reset(void);
 static void boost_enter(void){
   if(bs_page){ hp_enter(); return; }
@@ -130,6 +131,7 @@ static void boost_enter(void){
 }
 static int boost_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ bs_page^=1; bs_flip=1; return 1; }
+  if(bs_page&&(code==IN_TILT_UP||code==IN_TILT_DOWN)){ g3=(g3+(code==IN_TILT_DOWN?1:G3_N-1))%G3_N; g3_flip=1; return 1; }   // the third gauge
   if(code==IN_PRESS){ if(bs_page)hp_reset(); else peak_psi=0; return 1; } return 0; }       // press: reset the peak
 static int boost_wants(uint8_t*want,uint8_t*xw){ if(bs_page)return hp_wants(want,xw); return W_BOOST; }
 static void boost_draw(const Car*v){ char b[48];
@@ -1224,7 +1226,8 @@ static int power_wants(uint8_t*want,uint8_t*xw){
     static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW; xw[X_OUT_T]=R_SLOW;
     xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_FAN]=R_SLOW; xw[X_TIP]=R_MED; }
   return 0; }
-// ---- BOOST, second page: power and torque on two dials after BMW's sport displays, and a G meter. Torque is the
+// ---- BOOST, second page: power and torque on two dials after BMW's sport displays, and a third gauge (tilt up or
+// down): a G meter, boost or rpm. Torque is the
 // engine computer's own figure (01 62 x 01 63, else the transmission's 7E1 22 1EE4): its model of crank torque from the
 // air it meters, so it follows the extra boost, but a tune can bend it (docs/gauge.md). Crank, not wheel.
 #define HP_R 165                                       /* ring outer radius */
@@ -1246,7 +1249,16 @@ static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2]
 #define G_FIT 0.6
 #define G_TAU 0.3
 static double g_lat, g_lon, g_pk; static int g_ok, g_dx, g_dy, g_on=-1;     // g_dx..g_on: the dot as last drawn (g_on -1: not yet)
-static void hp_reset(void){ hp_pk[0]=hp_pk[1]=0; g_pk=0; }
+// The third gauge (g3): the G meter, boost (BOOST's own reading, W_BOOST) or rpm, on a dial like the other two but smaller
+static const char*G3_TITLE[G3_N]={"HP, TORQUE AND G","HP, TORQUE AND BOOST","HP, TORQUE AND RPM"};
+#define D3_R 125                                       /* ring outer radius */
+#define D3_T 12
+#define D3_SEGS 35                                     /* 1 psi or 200 rpm each */
+#define RPM_AMB 5000                                   /* the 2.5T's redline is about 6000 */
+#define RPM_RED 5800
+static const double D3_LO[G3_N]={0,-10,0}, D3_HI[G3_N]={1,25,7000}, D3_TICK[G3_N]={1,5,1000};
+static double d3_pk; static uint8_t d3_st[D3_SEGS];
+static void hp_reset(void){ hp_pk[0]=hp_pk[1]=0; g_pk=0; d3_pk=0; }
 static double hp_ang(int d,double v){ return (210-240*v/HP_MAX[d])*M_PI/180; }
 static void hp_pt(int d,double r,double a,int*x,int*y){ *x=HP_CX[d]+(int)lround(r*cos(a)); *y=HP_CY-(int)lround(r*sin(a)); }
 static void hp_seg(int d,int i,Col c){ double st=HP_MAX[d]/HP_SEGS, a0=hp_ang(d,i*st), a1=hp_ang(d,(i+0.8)*st); int x[4],y[4];
@@ -1266,16 +1278,42 @@ static double g_long(const Car*c){ int n=c->spd_n; if(n<4)return NAN; double tl=
     st+=t; sv+=v; stt+=t*t; stv+=t*v; m++; t0=t; }
   double den=m*stt-st*st; if(m<4||t0>-G_FIT/2||den<=0)return NAN;
   return (m*stv-st*sv)/den/3.6/9.81; }                                                  // km/h per s -> g
-static void hp_enter(void){ header_static("HP, TORQUE AND G"); memset(hp_st,255,sizeof hp_st); memset(hp_k,0,sizeof hp_k); g_on=-1;
+static double d3_ang(double v){ return (210-240*(v-D3_LO[g3])/(D3_HI[g3]-D3_LO[g3]))*M_PI/180; }
+static void d3_pt(double r,double a,int*x,int*y){ *x=G_CX+(int)lround(r*cos(a)); *y=G_CY-(int)lround(r*sin(a)); }
+static void d3_seg(int i,Col c){ double st=(D3_HI[g3]-D3_LO[g3])/D3_SEGS, a0=d3_ang(D3_LO[g3]+i*st), a1=d3_ang(D3_LO[g3]+(i+0.8)*st); int x[4],y[4];
+  d3_pt(D3_R,a0,&x[0],&y[0]); d3_pt(D3_R,a1,&x[1],&y[1]); d3_pt(D3_R-D3_T,a1,&x[2],&y[2]); d3_pt(D3_R-D3_T,a0,&x[3],&y[3]);
+  tri(x[0],y[0],x[1],y[1],x[2],y[2],c); tri(x[0],y[0],x[2],y[2],x[3],y[3],c); }
+// the third gauge's static part (and the page title, which names it); the rest of the page stays as it is
+static void g3_enter(void){ g3_flip=0; rect(40,8,450,50,BG); text(&FONT_SML,60,42,G3_TITLE[g3],150);
+  rect(880,66,400,414,BG); memset(hp_k[2],0,sizeof hp_k[2]); memset(d3_st,255,sizeof d3_st); d3_pk=0; g_ok=0; g_on=-1;
+  if(g3==G3_G){ text_c(&FONT_SML,G_CX,G_CY-G_R-12,"BRAKING",110); return; }
+  for(double v=D3_LO[g3];v<=D3_HI[g3]+1e-6;v+=D3_TICK[g3]/2){ int maj=fmod(v-D3_LO[g3],D3_TICK[g3])<1e-6, x0,y0,x1,y1; double a=d3_ang(v);
+    d3_pt(D3_R+4,a,&x0,&y0); d3_pt(D3_R+(maj?13:8),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
+    if(maj){ char b[8]; snprintf(b,sizeof b,"%.0f",g3==G3_RPM?v/1000:v); d3_pt(D3_R+38,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
+  text_c(&FONT_MED,G_CX,G_CY+62,g3==G3_RPM?"RPM":"PSI",150); }
+static void hp_enter(void){ header_static(G3_TITLE[g3]); memset(hp_st,255,sizeof hp_st); memset(hp_k,0,sizeof hp_k);
   for(int d=0;d<2;d++){ for(int v=0;v<=HP_MAX[d]+0.5;v+=40){ int maj=v%80==0, x0,y0,x1,y1; double a=hp_ang(d,v);
       hp_pt(d,HP_R+4,a,&x0,&y0); hp_pt(d,HP_R+(maj?14:9),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
       if(maj){ char b[8]; snprintf(b,sizeof b,"%d",v); hp_pt(d,HP_R+30,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
     text_c(&FONT_MED,HP_CX[d],HP_CY+72,HP_UNIT[d],150); }
-  text_c(&FONT_SML,G_CX,G_CY-G_R-12,"BRAKING",110);
-  text_c(&FONT_SML,640,472,"TURN: BOOST",110); }
+  g3_enter();
+  text(&FONT_SML,60,472,"TURN: BOOST     TILT UP OR DOWN: G, BOOST, RPM",110); }
 static void hp_text(int i,int j,int x,int y,int w,int h,const char*s,const Font*f,double k,int luma){ if(!strcmp(s,hp_k[i][j]))return;
   strcpy(hp_k[i][j],s); rect(x-w/2,y-h,w,h+(k<1?6:8),BG); if(k<1)text_kc(f,x,y,s,luma,k); else text_c(f,x,y,s,luma); }
+// boost or rpm on the third dial: segments lit from 0 to the value (boost: down to it in vacuum), the peak in white
+static void d3_draw(const Car*c,double rpm){ char b[24]; double lo=D3_LO[g3], sw=(D3_HI[g3]-lo)/D3_SEGS, v=g3==G3_BOOST?c->boost_psi:rpm;
+  int ok=c->have&&!isnan(v); if(ok&&v>d3_pk)d3_pk=v;
+  int pk=d3_pk>(g3==G3_BOOST?0.2:100)?(int)((d3_pk-lo)/sw-1e-9):-1;
+  for(int i=0;i<D3_SEGS;i++){ double p=lo+i*sw; int lit=ok&&((p>=0&&p<v)||(p<0&&p+sw>v));
+    int ci=g3==G3_BOOST?(p<0?0:p<18?1:p<22?2:3):(p<RPM_AMB?1:p<RPM_RED?2:3); const Col cl[6]={OFF,VAC,GRN,AMB,RED,WHT};
+    uint8_t st=lit?(uint8_t)(1+ci):i==pk?5:0; if(st==d3_st[i])continue; d3_st[i]=st;      // only segments that changed
+    d3_seg(i,cl[st]); }
+  if(!ok)strcpy(b,g3==G3_BOOST?"--.-":"--"); else if(g3==G3_BOOST)snprintf(b,sizeof b,"%.1f",v); else snprintf(b,sizeof b,"%.0f",round(v/50)*50);
+  hp_text(2,0,G_CX,G_CY+22,210,64,b,&FONT_BIG,g3==G3_RPM&&strlen(b)>3?0.44:0.5,ok?235:110);
+  if(d3_pk<=(g3==G3_BOOST?0.2:100))strcpy(b,"PEAK --"); else if(g3==G3_BOOST)snprintf(b,sizeof b,"PEAK %.1f",d3_pk); else snprintf(b,sizeof b,"PEAK %.0f",round(d3_pk/50)*50);
+  hp_text(2,1,G_CX,G_CY+104,200,20,b,&FONT_SML,1,170); }
 static void hp_draw(const Car*c){ char b[24];
+  if(g3_flip)g3_enter();
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
   int ok=c->have&&!isnan(nm)&&!isnan(rpm); double dt=c->t-hp_t, k=hp_ok&&dt>0&&dt<1?fmin(1,dt/HP_TAU):1, kg=g_ok&&dt>0&&dt<1?fmin(1,dt/G_TAU):1; hp_t=c->t;
@@ -1289,6 +1327,7 @@ static void hp_draw(const Car*c){ char b[24];
     hp_text(d,0,HP_CX[d],HP_CY+25,236,80,b,&FONT_BIG,HP_K,ok?235:110);
     if(hp_pk[d]>0.5)snprintf(b,sizeof b,"PEAK %.0f",hp_pk[d]); else strcpy(b,"PEAK --");
     hp_text(d,1,HP_CX[d],HP_CY+106,180,20,b,&FONT_SML,1,170); }
+  if(g3!=G3_G){ d3_draw(c,rpm); header(c); return; }
   // G: yaw rate (deg/s, left positive) x speed is the pull to the left; felt to the right, so the dot goes right
   double lon=g_long(c), kmh=c->spd_n?c->spd_kmh[(c->spd_n-1)%SPD_N]:NAN, yaw=xok(c,X_YAW,2)?xs16(c,X_YAW)/5.0:NAN;
   double lat=isnan(yaw)||isnan(kmh)?0:yaw*M_PI/180*kmh/3.6/9.81;
@@ -1303,10 +1342,10 @@ static void hp_draw(const Car*c){ char b[24];
   if(g_pk>0.005)snprintf(b,sizeof b,"PEAK %.2f",g_pk); else strcpy(b,"PEAK --");
   hp_text(2,1,G_CX,G_CY+G_R+80,220,20,b,&FONT_SML,1,170);
   header(c); }
-static int hp_wants(uint8_t*want,uint8_t*xw){ want[0x62]=want[0x0D]=R_FAST; want[0x0C]=R_MED; want[0x63]=R_SLOW;
+static int hp_wants(uint8_t*want,uint8_t*xw){ want[0x62]=R_FAST; want[0x0C]=g3==G3_RPM?R_FAST:R_MED; want[0x63]=R_SLOW;
   if(!offered(0x62)||!offered(0x63))xw[X_TQ_ACT]=R_FAST;
-  xw[X_YAW]=R_FAST; xw[X_LATG]=xw[X_LATG2]=R_SLOW;
-  return 0; }
+  if(g3==G3_G){ want[0x0D]=R_FAST; xw[X_YAW]=R_FAST; xw[X_LATG]=xw[X_LATG2]=R_SLOW; }
+  return g3==G3_BOOST?W_BOOST:0; }                                                       // boost: the pressure set BOOST reads
 
 // The stop-light question, in the background: for the first 3 minutes of each standstill (after the car has moved
 // this run), the transmission values at about 1 a second, which tools/gauge.c logs (stop_log).
@@ -1563,7 +1602,7 @@ enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRO
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
-  { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP, TORQUE AND G",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
+  { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP, TORQUE, G AND RPM",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
   { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },
@@ -1647,7 +1686,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
   if(shown&&a->kind==APP&&a->wants)r=a->wants(want,xwant);
   if(shown&&(cur!=A_BOOST||bs_page))r|=W_TEMPS;                                                    // the header's four temperatures
   fuel_wants(want);                                                                      // the fuel totals, always
-  tips_wants(want,xwant,shown&&cur==A_BOOST&&!bs_page);                                            // the mpg tips, always
+  tips_wants(want,xwant,shown&&cur==A_BOOST&&(!bs_page||g3==G3_BOOST));                                            // the mpg tips, always
   pw_stop_wants(want,xwant);                                                             // the stop-light log, always
   walk_wants(xwant);
   if(sup_cn)for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;                  // an unanswered request costs a timeout

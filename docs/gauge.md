@@ -63,10 +63,13 @@ source (for example the adapter was replugged and the first questions went unans
 every 6 seconds, up to 8 times, keeping what it already found. That block in `logs/carN.gauge.log` is what
 to check when a tile reads wrong or stays at `--`.
 
-### HP, TORQUE AND G (BOOST's second page)
+### HP, TORQUE AND G, BOOST or RPM (BOOST's second page)
 
 Turn the knob or tilt left/right on BOOST. Two dials after BMW's sport displays, hp 0-400 and lb-ft 0-480, 48 lit
-segments each, the peak as a white segment and a number below, and a G meter (press resets all three peaks). Torque is the engine computer's
+segments each, the peak as a white segment and a number below, and a third gauge that tilting up or down cycles
+through: the G meter, boost (-10 to 25 psi, the same reading and colours as the first page, 20 a second) and rpm
+(0-7000, amber from 5000, red from 5800, 20 a second). Only that gauge and the page title are redrawn on a tilt.
+Press resets all three peaks; boost's and rpm's start over when the gauge changes. Torque is the engine computer's
 own figure, `01 62` (actual, % of reference) x `01 63` (reference torque), else the transmission's 7E1 `22 1EE4`
 (/50 Nm); hp = Nm x rpm / 7121. Read as fast as the bus allows and smoothed over 0.25 s so one odd answer does not
 set the peak.
