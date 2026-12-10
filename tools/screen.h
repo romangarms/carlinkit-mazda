@@ -99,6 +99,7 @@ void screen_update(const Car *car);
 // and every half minute or so asks for new text to store: screen_save returns its length, or 0 if nothing changed.
 void screen_load(const char *text);
 int screen_save(char *buf, int max);
+const char *screen_event(void);                       // a line for the platform's log (a fuel fill-up), or NULL; once each
 int screen_select(const char *name);                   // jump to a screen by its name (the simulator uses this after a rebuild)
 // DOOM (tools/doom.h). The platform runs the doom process; screens.c turns commander input and the car (steering
 // wheel, brake) into DoomIn and draws the picture. Each frame the platform calls screen_doom_in: 1 means

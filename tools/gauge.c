@@ -462,7 +462,7 @@ static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
-  screen_update(&view); quiet_step(&view); if(!quiet)stop_log(&view);
+  screen_update(&view); { const char*e=screen_event(); if(e)LOG("%s",e); } quiet_step(&view); if(!quiet)stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
   if(!w[0x0C])w[0x0C]=R_SLOW;                                                   // rpm at least once a second: is the engine running (quiet_step)
   if(!quiet){ g_log(&view,x); pull_log(&view,w,f); }

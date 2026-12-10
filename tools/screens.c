@@ -509,33 +509,44 @@ static void go(int a); static int eat_release;          // the shell, further do
 // own figure), or where that is not offered from airflow and commanded lambda (01 10, 01 44). Both are integrated
 // sample to sample, so the totals do not depend on how often this runs. Three sets of totals: TRIP (since the car,
 // and so the dongle, started), LAST (the trip before) and TANK (since the last fill-up). A fill-up is the smoothed
-// fuel level standing 10 points (about 1.3 gallons) above the lowest it has been since the last one, while the car
-// is stopped, for 20 s: at start against the level stored when the car was switched off, or at the pump with the
-// ignition on. TANK can also be reset by hand. LAST, TANK and the fuel level are kept on the stick.
+// fuel level 10 points (about 1.3 gallons) above the level when the engine stopped: at start against the level
+// stored at switch-off, or with the engine off and the car standing, for 20 s (at the pump with the ignition on).
+// Never with the engine running: standing at a light on a slope tips the fuel to the sender, and on 2026-12-10 that
+// read as a fill-up 1.1 miles into a drive. TANK can also be reset by hand. LAST, TANK, RECENT and the fuel level
+// are kept on the stick.
 #define G_PER_GAL 2820.0       /* gasoline, 0.745 kg per litre */
 #define FUEL_CAL 1.10          /* gallons times this: 9D reads low. Trip 25.1 mpg here, 22.8 on the car (2026-12-08) */
 #define TANK_GAL 12.7          /* 2019+ Mazda 3 with all-wheel drive (every US 2.5 Turbo); front-wheel drive: 13.2 */
-#define EPA_MPG 26.0           /* for the range until a trip or tank has 20 miles of its own */
+#define USUAL_MPG 24.0         /* for the range until RECENT has 20 miles: this car's usual average (owner, 2026-12-10) */
+#define RECENT_MI 200.0        /* RECENT: the last this many miles, about two thirds of a tank */
 typedef struct { double mi, gal, s, idle_gal, coast_mi; } Trip;   // miles, gallons, seconds with fuel data, gallons burnt standing, miles with no fuel
-enum { TR_TRIP, TR_LAST, TR_TANK, TR_N };
+enum { TR_TRIP, TR_LAST, TR_TANK, TR_RECENT, TR_N };   // RECENT: the range's mpg, scaled down to RECENT_MI as it grows
 static Trip trip[TR_N];
 static double fs_t=-1, fs_mph, ff_t=-1, ff_gps;        // the last speed and fuel samples integrated
 static double inst_mph, inst_gps, inst_t=-1; static int f_live;   // smoothed over about a second, for the instant figure
-static double lvl=-1, lvl_saved=-1, lvl_t=-1, lvl_low=-1; static int lvl_n;   // fuel level %, smoothed; as stored last time; lowest since the last fill-up
+static double lvl=-1, lvl_saved=-1, lvl_t=-1, lvl_base=-1; static int lvl_n;   // fuel level %, smoothed; as stored last time; when the engine stopped
 #define FILL_PTS 10
-static double fill_t=-1;                               // since when the level has stood FILL_PTS above lvl_low, stopped
+static double fill_t=-1;                               // since when the level has stood FILL_PTS above lvl_base, engine off and standing
+static char f_event[120];                              // a line for the platform's log (screen_event)
 #define HIST 30
 static double hist[HIST], hb_mi, hb_gal, hb_s; static int hist_n, hist_seq;     // mpg for each minute with fuel data, newest first; -1: standing
 static int fuel_src(void){ if(!sup_cn||offered(0x9D))return 1; if(offered(0x10))return 2; return 0; }
 static void fuel_wants(uint8_t*want){ int s=fuel_src(); if(!s)return;
-  if(want[0x0D]<R_MED)want[0x0D]=R_MED; if(want[0x2F]<R_SLOW)want[0x2F]=R_SLOW;
+  if(want[0x0D]<R_MED)want[0x0D]=R_MED; if(want[0x2F]<R_SLOW)want[0x2F]=R_SLOW; if(want[0x0C]<R_SLOW)want[0x0C]=R_SLOW;   // rpm: the engine off, for a fill-up
   if(s==1){ if(want[0x9D]<R_MED)want[0x9D]=R_MED; } else { if(want[0x10]<R_MED)want[0x10]=R_MED; if(want[0x44]<R_SLOW)want[0x44]=R_SLOW; } }
 static void add_all(double mi_,double gal,double s,int standing,int coast){ for(int i=0;i<TR_N;i++){ Trip*t=&trip[i]; if(i==TR_LAST)continue; t->mi+=mi_; t->gal+=gal; t->s+=s; if(standing)t->idle_gal+=gal; if(coast)t->coast_mi+=mi_; }
+  Trip*r=&trip[TR_RECENT]; if(r->mi>RECENT_MI){ double k=RECENT_MI/r->mi; r->mi*=k; r->gal*=k; r->s*=k; r->idle_gal*=k; r->coast_mi*=k; }
   if(mi_>0||gal>0)f_dirty=1; }
 static double trip_mpg(const Trip*t){ return t->gal>0.005&&t->mi>0.05?fmin(t->mi/t->gal,99.9):-1; }
-static double range_mi(void){ if(lvl<0)return -1; double m=EPA_MPG;
-  for(int i=TR_N-1;i>=0;i--)if(trip[i].mi>=20&&trip_mpg(&trip[i])>0){ m=trip_mpg(&trip[i]); break; }    // TANK, else LAST, else TRIP
-  return lvl/100*TANK_GAL*m; }
+// Range: the fuel left times the mpg of the last 200 miles, which spans fill-ups (TANK right after one is a few miles,
+// and a few miles downhill read 40 mpg). Before RECENT has 20 miles: TANK, LAST or TRIP with 20, else USUAL_MPG.
+static double range_mpg(void){ static const int ORD[]={TR_RECENT,TR_TANK,TR_LAST,TR_TRIP};
+  for(int i=0;i<4;i++){ const Trip*t=&trip[ORD[i]]; if(t->mi>=20&&trip_mpg(t)>0)return trip_mpg(t); } return USUAL_MPG; }
+static double range_mi(void){ return lvl<0?-1:lvl/100*TANK_GAL*range_mpg(); }
+static void tank_reset(const char*why,double from,double to){ const Trip*t=&trip[TR_TANK];
+  snprintf(f_event,sizeof f_event,"fuel: TANK reset (%s), level %.0f%% -> %.0f%%; it had %.1f mi, %.2f gal",why,from,to,t->mi,t->gal);
+  memset(&trip[TR_TANK],0,sizeof(Trip)); fill_t=-1; f_dirty=1; }
+const char*screen_event(void){ static char b[sizeof f_event]; if(!*f_event)return 0; strcpy(b,f_event); *f_event=0; return b; }
 // ---------------------------------------------------------------- tips for better mpg (run shown or not)
 // Kept per drive, not stored. Each tip has a condition from live values and, where it can, a figure measured on this
 // drive. FUEL's second page (TIPS) shows the active ones one at a time, 10 s each, in this order: engine still cold,
@@ -623,26 +634,30 @@ static void fuel_update(const Car*c){ int s=fuel_src();
   int live=fs_t>=0&&ff_t>=0&&c->t-fs_t<3&&c->t-ff_t<3;
   if(live){ if(!f_live){ inst_mph=fs_mph; inst_gps=ff_gps; } else { double a=1-exp(-(c->t-inst_t)); inst_mph+=(fs_mph-inst_mph)*a; inst_gps+=(ff_gps-inst_gps)*a; } }
   f_live=live; inst_t=c->t;
-  const Pid*L=&c->pid[0x2F];
+  const Pid*L=&c->pid[0x2F],*R=&c->pid[0x0C];
+  int eng=R->n>=2&&c->t-R->t<3?(R->b[0]<<8|R->b[1])>0:-1;                                   // engine running: 1, off: 0, not known: -1
   if(L->n&&L->t!=lvl_t){ double p=L->b[0]*100/255.0; lvl=lvl<0?p:lvl+(p-lvl)*(1-exp(-(L->t-lvl_t)/20)); lvl_t=L->t;
-    if(++lvl_n==10){ if(lvl_low<0||lvl_saved<lvl_low)lvl_low=lvl_saved; f_dirty=1; }               // 10 readings in: the smoothing has settled
+    if(++lvl_n==10){ f_dirty=1;                                                                   // 10 readings in: the smoothing has settled
+      if(lvl_saved>=0&&lvl-lvl_saved>=FILL_PTS)tank_reset("filled while off",lvl_saved,lvl);       // against the level at switch-off
+      lvl_base=lvl_saved>=0&&lvl_saved<lvl?lvl_saved:lvl; }
     if(lvl_n>=10){ int stopped=fs_t>=0&&c->t-fs_t<3&&fs_mph<1;
-      if(lvl_low<0||lvl<lvl_low)lvl_low=lvl;
-      else if(!stopped||lvl-lvl_low<FILL_PTS)fill_t=-1;
+      if(eng!=0||!stopped){ fill_t=-1; if(eng==1)lvl_base=-1; }                                   // running, or rolling: no fill-up
+      else if(lvl_base<0||lvl<lvl_base){ lvl_base=lvl; fill_t=-1; }                              // the engine just stopped: the level to beat
+      else if(lvl-lvl_base<FILL_PTS)fill_t=-1;
       else if(fill_t<0)fill_t=L->t;
-      else if(L->t-fill_t>=20){ memset(&trip[TR_TANK],0,sizeof(Trip)); lvl_low=lvl; fill_t=-1; f_dirty=1; } } } }   // up for 20 s, standing: not a hill
+      else if(L->t-fill_t>=20){ tank_reset("filled with the ignition on",lvl_base,lvl); lvl_base=lvl; } } } }   // up for 20 s
 static void put_trip(char*b,int n,int*k,const char*name,const Trip*t){ if(*k<n)*k+=snprintf(b+*k,n-*k,"%s %.4f %.5f %.0f %.5f %.4f\n",name,t->mi,t->gal,t->s,t->idle_gal,t->coast_mi); }
 // "last" is this trip once it has half a mile (so switching on to sit in the car keeps the real last trip), else
 // the one read at start; it shows as LAST after the next start.
 int screen_save(char*buf,int max){ if(!f_dirty)return 0; f_dirty=0; if(lvl_n>=10&&lvl>=0)lvl_saved=lvl;
   int k=snprintf(buf,max,"# fuel totals (tools/screens.c): miles gallons seconds standing-gallons coasting-miles\n");
-  put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]);
+  put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]); put_trip(buf,max,&k,"recent",&trip[TR_RECENT]);
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
   for(int i=0;i<NWALKS;i++)if(WALKS[i].found&&k<max)k+=snprintf(buf+k,max-k,"found %s %03x %04x\n",WALKS[i].key,XREQ[WALKS[i].x].tx,XREQ[WALKS[i].x].did);
   return k<max?k:0; }
 void screen_load(const char*s){
   while(s&&*s){ Trip t; char nm[8]; double l; memset(&t,0,sizeof t);
-    if(sscanf(s,"%7s %lf %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal,&t.coast_mi)==6){ if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; }
+    if(sscanf(s,"%7s %lf %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal,&t.coast_mi)==6){ if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else if(!strcmp(nm,"recent"))trip[TR_RECENT]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;                 // an old "steer" line (WHEEL FINDER, removed) is ignored
     else { char key[16]; unsigned tx,did; if(sscanf(s,"found %15s %x %x",key,&tx,&did)==3)for(int i=0;i<NWALKS;i++){ Walk*w=&WALKS[i];
       if(!strcmp(key,w->key))for(int j=0;j<w->n;j++)if(w->c[j][0]==tx&&w->c[j][1]==did){ walk_set(w,j); w->found=1; } } }
@@ -650,7 +665,7 @@ void screen_load(const char*s){
 
 // ---------------------------------------------------------------- screen 6: fuel
 // Two pages; turning the knob flips between them. TOTALS: instant mpg (gallons an hour while standing) with a bar
-// against the trip's average, TRIP and TANK totals (LAST is still kept, for the range, but not shown), the range
+// against the trip's average, TRIP and TANK totals (LAST and RECENT are kept for the range, not shown), the range
 // left in the tank and a bar for every minute of the trip; press twice to reset TANK by hand. TIPS: where this
 // drive's fuel went and mpg by speed on the left, one tip on the right; press shows the next tip.
 static int fu_armed, fu_dsel, fu_bar, fu_hist, fu_page, fu_flip; static char fu_k[32][192];   // fu_k: text drawn per slot
@@ -685,7 +700,7 @@ static int fuel_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=code==IN_RIGHT||code==IN_TILT_RIGHT;
     fu_armed=0; if(p!=fu_page){ fu_page=p; fu_flip=1; } return 1; }
   if(code==IN_PRESS&&fu_page){ if(tp_n){ tp_sel=(tp_sel+1)%tp_n; tp_sel_t=T; } return 1; }      // TIPS: the next tip
-  if(code==IN_PRESS){ if(!fu_armed)fu_armed=1; else { fu_armed=0; memset(&trip[TR_TANK],0,sizeof(Trip)); f_dirty=1; } return 1; }
+  if(code==IN_PRESS){ if(!fu_armed)fu_armed=1; else { fu_armed=0; tank_reset("by hand",lvl,lvl); } return 1; }
   if(code==IN_RELEASE)return 1;
   if(code==IN_BACK&&fu_armed){ fu_armed=0; return 1; }
   return 0; }

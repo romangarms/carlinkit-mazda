@@ -114,14 +114,18 @@ two columns, TRIP and TANK, with mpg, miles, gallons and coasting miles. Three s
 - TRIP: since the car started. The dongle starts with the car, so this restarts by itself.
 - LAST: the trip before (once it had half a mile, so switching on to sit in the car does not replace it). Not
   shown since 2026-12-08; it still feeds the range when TANK has under 20 miles.
-- TANK: since the last fill-up. A fill-up is the smoothed fuel level (`01 2F`, 20 s smoothing) standing 10
-  points (about 1.3 gal) above the lowest it has been since the last fill-up, for 20 s while stopped. That
-  catches a fill-up with the car off (against the level stored at switch-off) and one with the ignition on.
-  Smaller top-ups are missed; press twice to reset by hand.
+- TANK: since the last fill-up. A fill-up is the smoothed fuel level (`01 2F`, 20 s smoothing) 10 points
+  (about 1.3 gal) above the level when the engine stopped: at start against the level stored at switch-off, or
+  with the ignition on, engine off and the car standing, for 20 s. Never with the engine running: on 2026-12-10 a
+  stop at a light on a slope tipped the fuel to the sender and reset TANK 1.1 miles into a drive. Smaller
+  top-ups are missed; press twice to reset by hand. Each reset puts a `fuel: TANK reset` line in the gauge log.
+- RECENT: the last 200 miles, across fill-ups. Not shown; it is the range's mpg.
 
-LAST, TANK and the last fuel level go to `trips.txt` on the stick every 30 s while they change (new
+LAST, TANK, RECENT and the last fuel level go to `trips.txt` on the stick every 30 s while they change (new
 file, sync, rename). If the dongle restarts mid-drive, TRIP starts over and the part before becomes LAST. Range is the fuel level times 12.7 gal (the AWD tank; front-wheel drive is 13.2, `TANK_GAL`)
-times the tank's mpg, or the trip's, or 26 until one has 20 miles. Speed and fuel rate are read 5 times a second
+times RECENT's mpg. Until RECENT has 20 miles: TANK, LAST or TRIP, whichever has 20, else 24 (`USUAL_MPG`, this
+car's usual average). Until 2026-12-10 it used TANK's mpg, else 26: right after a reset TANK has a few miles, so
+the range read 168 miles at half a tank against about 120 at the 19 mpg being driven. Speed and fuel rate are read 5 times a second
 and fuel level once a second **also while CarPlay shows**, so the totals cover the whole drive. That is the
 first time the gauge asks the car anything while hidden; `fuel_background = off` (SETTINGS, or `settings.txt`) stops it.
 

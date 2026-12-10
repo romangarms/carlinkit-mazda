@@ -96,6 +96,10 @@ Kept because the dead ends save time.
     (`0496`, A kPa, 201 with 169 in the manifold). `033F`, guessed for that pressure, is the barometer. The lock-up
     flag 7E1 `1E24` is 1 whenever rpm and turbine agree, and looked right in the car, so it now decides LOCKED. The
     hunt is removed, the MANIFOLD line (the same as boost) dropped, and the wheels roll instead of showing mph.
+28. **False fill-up (2026-12-10, logs/car67)**: TANK reset itself 1.1 miles into a drive, with no press: a stop at a
+    light on a slope read as a 10-point rise. TANK then showed 40 mpg on a downhill few miles, and with TANK under 20
+    miles the range fell back to 26 mpg: 168 miles at half a tank. A fill-up now needs the engine off, and the range
+    uses the last 200 miles (RECENT) across fill-ups.
 
 ## Open questions
 
