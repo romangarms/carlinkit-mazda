@@ -1249,10 +1249,11 @@ static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2]
 #define G_FIT 0.6
 #define G_TAU 0.3
 static double g_lat, g_lon, g_pk; static int g_ok, g_dx, g_dy, g_on=-1;     // g_dx..g_on: the dot as last drawn (g_on -1: not yet)
-// The third gauge (g3): the G meter, boost (BOOST's own reading, W_BOOST) or rpm, on a dial like the other two but smaller
+// The third gauge (g3): the G meter, boost (BOOST's own reading, W_BOOST) or rpm, on a dial the size of the other two
 static const char*G3_TITLE[G3_N]={"HP, TORQUE AND G","HP, TORQUE AND BOOST","HP, TORQUE AND RPM"};
-#define D3_R 125                                       /* ring outer radius */
-#define D3_T 12
+#define D3_CX 1065                                     /* the same spacing, size and height as the hp and torque dials */
+#define D3_R HP_R
+#define D3_T HP_T
 #define D3_SEGS 35                                     /* 1 psi or 200 rpm each */
 #define RPM_AMB 5000                                   /* the 2.5T's redline is about 6000 */
 #define RPM_RED 5800
@@ -1279,18 +1280,18 @@ static double g_long(const Car*c){ int n=c->spd_n; if(n<4)return NAN; double tl=
   double den=m*stt-st*st; if(m<4||t0>-G_FIT/2||den<=0)return NAN;
   return (m*stv-st*sv)/den/3.6/9.81; }                                                  // km/h per s -> g
 static double d3_ang(double v){ return (210-240*(v-D3_LO[g3])/(D3_HI[g3]-D3_LO[g3]))*M_PI/180; }
-static void d3_pt(double r,double a,int*x,int*y){ *x=G_CX+(int)lround(r*cos(a)); *y=G_CY-(int)lround(r*sin(a)); }
+static void d3_pt(double r,double a,int*x,int*y){ *x=D3_CX+(int)lround(r*cos(a)); *y=HP_CY-(int)lround(r*sin(a)); }
 static void d3_seg(int i,Col c){ double st=(D3_HI[g3]-D3_LO[g3])/D3_SEGS, a0=d3_ang(D3_LO[g3]+i*st), a1=d3_ang(D3_LO[g3]+(i+0.8)*st); int x[4],y[4];
   d3_pt(D3_R,a0,&x[0],&y[0]); d3_pt(D3_R,a1,&x[1],&y[1]); d3_pt(D3_R-D3_T,a1,&x[2],&y[2]); d3_pt(D3_R-D3_T,a0,&x[3],&y[3]);
   tri(x[0],y[0],x[1],y[1],x[2],y[2],c); tri(x[0],y[0],x[2],y[2],x[3],y[3],c); }
 // the third gauge's static part (and the page title, which names it); the rest of the page stays as it is
 static void g3_enter(void){ g3_flip=0; rect(40,8,450,50,BG); text(&FONT_SML,60,42,G3_TITLE[g3],150);
-  rect(880,66,400,414,BG); memset(hp_k[2],0,sizeof hp_k[2]); memset(d3_st,255,sizeof d3_st); d3_pk=0; g_ok=0; g_on=-1;
+  rect(853,66,427,414,BG); memset(hp_k[2],0,sizeof hp_k[2]); memset(d3_st,255,sizeof d3_st); d3_pk=0; g_ok=0; g_on=-1;
   if(g3==G3_G){ text_c(&FONT_SML,G_CX,G_CY-G_R-12,"BRAKING",110); return; }
   for(double v=D3_LO[g3];v<=D3_HI[g3]+1e-6;v+=D3_TICK[g3]/2){ int maj=fmod(v-D3_LO[g3],D3_TICK[g3])<1e-6, x0,y0,x1,y1; double a=d3_ang(v);
-    d3_pt(D3_R+4,a,&x0,&y0); d3_pt(D3_R+(maj?13:8),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
-    if(maj){ char b[8]; snprintf(b,sizeof b,"%.0f",g3==G3_RPM?v/1000:v); d3_pt(D3_R+38,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
-  text_c(&FONT_MED,G_CX,G_CY+62,g3==G3_RPM?"RPM":"PSI",150); }
+    d3_pt(D3_R+4,a,&x0,&y0); d3_pt(D3_R+(maj?14:9),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
+    if(maj){ char b[8]; snprintf(b,sizeof b,"%.0f",g3==G3_RPM?v/1000:v); d3_pt(D3_R+30,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
+  text_c(&FONT_MED,D3_CX,HP_CY+72,g3==G3_RPM?"RPM":"PSI",150); }
 static void hp_enter(void){ header_static(G3_TITLE[g3]); memset(hp_st,255,sizeof hp_st); memset(hp_k,0,sizeof hp_k);
   for(int d=0;d<2;d++){ for(int v=0;v<=HP_MAX[d]+0.5;v+=40){ int maj=v%80==0, x0,y0,x1,y1; double a=hp_ang(d,v);
       hp_pt(d,HP_R+4,a,&x0,&y0); hp_pt(d,HP_R+(maj?14:9),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
@@ -1309,9 +1310,9 @@ static void d3_draw(const Car*c,double rpm){ char b[24]; double lo=D3_LO[g3], sw
     uint8_t st=lit?(uint8_t)(1+ci):i==pk?5:0; if(st==d3_st[i])continue; d3_st[i]=st;      // only segments that changed
     d3_seg(i,cl[st]); }
   if(!ok)strcpy(b,g3==G3_BOOST?"--.-":"--"); else if(g3==G3_BOOST)snprintf(b,sizeof b,"%.1f",v); else snprintf(b,sizeof b,"%.0f",round(v/50)*50);
-  hp_text(2,0,G_CX,G_CY+22,210,64,b,&FONT_BIG,g3==G3_RPM&&strlen(b)>3?0.44:0.5,ok?235:110);
+  hp_text(2,0,D3_CX,HP_CY+25,236,80,b,&FONT_BIG,strlen(b)>3?0.56:HP_K,ok?235:110);
   if(d3_pk<=(g3==G3_BOOST?0.2:100))strcpy(b,"PEAK --"); else if(g3==G3_BOOST)snprintf(b,sizeof b,"PEAK %.1f",d3_pk); else snprintf(b,sizeof b,"PEAK %.0f",round(d3_pk/50)*50);
-  hp_text(2,1,G_CX,G_CY+104,200,20,b,&FONT_SML,1,170); }
+  hp_text(2,1,D3_CX,HP_CY+106,180,20,b,&FONT_SML,1,170); }
 static void hp_draw(const Car*c){ char b[24];
   if(g3_flip)g3_enter();
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
