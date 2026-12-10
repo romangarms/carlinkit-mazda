@@ -952,6 +952,12 @@ static int pok(const Car*c,int p,int n){ return fresh(c,p)&&c->pid[p].n>=n; }
 static int xok(const Car*c,int i,int n){ return !(c->xdead>>i&1)&&xfresh(c,i)&&c->x[i].n>=n; }
 static int xu16(const Car*c,int i){ return c->x[i].b[0]<<8|c->x[i].b[1]; }
 static int xs16(const Car*c,int i){ return (int16_t)(c->x[i].b[0]<<8|c->x[i].b[1]); }
+// Engine torque in Nm, the one place hp and torque come from. The engine computer's figure reads low against the dyno;
+// TQ_CAL scales it up. fb: fall back to the transmission's torque (X_TQ_ACT) when 01 62/63 are not offered.
+#define TQ_CAL 1.05
+static double engine_nm(const Car*c,int fb){
+  double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):fb&&xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
+  return nm*TQ_CAL; }
 static Col TYRE, BODY, METAL, DARK, FIN;
 static double kmh_mph(double k){ return k*0.621371; }
 static int ckey(Col c){ return c.y<<16|c.u<<8|c.v; }
@@ -1009,7 +1015,7 @@ static double rpm_at(double t){ if(!rpm_hn)return NAN; int n=rpm_hn<8?rpm_hn:8;
   const double*l=rpm_h[(rpm_hn-1)%8]; return fabs(t-l[0])<0.3?l[1]:NAN; }
 static void dv_read(const Car*c,Dv*d){
   d->rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
-  d->nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
+  d->nm=engine_nm(c,1);
   d->hp=!isnan(d->nm)&&!isnan(d->rpm)?d->nm*d->rpm/7121:NAN;
   rpm_note(c);
   d->slip=xok(c,X_TURBINE,2)?rpm_at(c->x[X_TURBINE].t)-xu16(c,X_TURBINE)/4.0:NAN;
@@ -1130,7 +1136,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   double baro=pok(c,0x33,1)?c->pid[0x33].b[0]:101;
   double map=pok(c,0x87,3)&&(c->pid[0x87].b[0]&1)?(c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0:pok(c,0x0B,1)?c->pid[0x0B].b[0]:NAN;
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
-  double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):NAN;
+  double nm=engine_nm(c,0);
   double t_in=pok(c,0x0F,1)?degf(c->pid[0x0F].b[0]-40):NAN, t_amb=degf(outside_c(c,5));
   double t_comp=xok(c,X_BOOST_AIR_T,1)?degf(c->x[X_BOOST_AIR_T].b[0]-40.0):NAN;
   double tip=xok(c,X_TIP,1)?c->x[X_TIP].b[0]:NAN;                                       // kPa absolute
@@ -1316,7 +1322,7 @@ static void d3_draw(const Car*c,double rpm){ char b[24]; double lo=D3_LO[g3], sw
 static void hp_draw(const Car*c){ char b[24];
   if(g3_flip)g3_enter();
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
-  double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
+  double nm=engine_nm(c,1);
   int ok=c->have&&!isnan(nm)&&!isnan(rpm); double dt=c->t-hp_t, k=hp_ok&&dt>0&&dt<1?fmin(1,dt/HP_TAU):1, kg=g_ok&&dt>0&&dt<1?fmin(1,dt/G_TAU):1; hp_t=c->t;
   if(ok){ double v[2]={fmax(0,nm*rpm/7121),fmax(0,nm*0.737562)};
     for(int d=0;d<2;d++){ hp_v[d]+=(v[d]-hp_v[d])*k; if(hp_v[d]>hp_pk[d])hp_pk[d]=hp_v[d]; } }
