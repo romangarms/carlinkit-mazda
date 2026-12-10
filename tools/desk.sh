@@ -85,8 +85,11 @@ car)
   grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
   } >> $L 2>&1
   sync
-  # keep the stick copy of the log current, and save the dongle's own log next to it
-  (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; sync; k=\$((k+1)); [ \$k = 15 ] && tail -n 6000 /tmp/ttyLog > $L.ttylog; done; tail -n 9000 /tmp/ttyLog > $L.ttylog; sync" >/dev/null 2>&1 &)
+  # keep the stick copy of the log current, and save the dongle's own log next to it: its start-up in .ttylog
+  # (first 4 minutes), then its last 3000 lines in .ttytail every 10 s for the rest of the drive, so a crash or
+  # reboot leaves the dongle's side of the story (car59: rebooted in reverse with no dongle log past 4 minutes)
+  (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; sync; k=\$((k+1)); [ \$k = 15 ] && tail -n 6000 /tmp/ttyLog > $L.ttylog; done; tail -n 9000 /tmp/ttyLog > $L.ttylog; sync
+    while true; do sleep 10; tail -n 3000 /tmp/ttyLog > $L.ttytmp && mv $L.ttytmp $L.ttytail; sync; done" >/dev/null 2>&1 &)
   tail -n 4 $L ;;
 pausetest)
   # DESK ONLY (it stops the car-facing program). Does "borrowing" the screen make the phone stop sending
