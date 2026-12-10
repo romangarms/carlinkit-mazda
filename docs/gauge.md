@@ -32,7 +32,7 @@ limit does not flicker (`TLIM` in `tools/screens.c`):
 | | Blue (too cold to work hard) | Grey | Amber (getting warm) | Red (stop) |
 |---|---|---|---|---|
 | Coolant | under 140 | | from 220 (the cluster's needle starts to move) | from 235 |
-| Oil | under 150 | | from 250 | from 270 |
+| Oil | under 170 (grey from 170: warm enough for a full-boost pull to redline) | | from 250 | from 270 |
 | Trans | under 110 | | from 220 (Mazda's runs hot) | from 235 |
 | IAT2 | never | | from 105 (timing starts to come out) | above 130 |
 
