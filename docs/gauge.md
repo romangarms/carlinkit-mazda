@@ -78,10 +78,10 @@ tunes leave the torque model alone, others lower it so the transmission does not
 330-340 hp at the crank for the tuner's ~280 at the wheels. A flat top while boost still climbs means the model is
 capped. The simulator's torque is a made-up model of this car (515 Nm at 22 psi, less above 4000 rpm), not data.
 
-The G meter's dot shows the force felt: up braking, down accelerating, right in a left turn; rings at 0.5 and 1 g,
-the edge 1.25 g. Along the car: the slope of the speed readings (`01 0D`, whole km/h, up to 20 a second) fitted over
+The G meter's dot shows the force felt: up braking, down accelerating, right in a left turn; rings at 1, 2 and 3 g
+(3 g at the edge since 2026-12-09; it was 1.25). Along the car: the slope of the speed readings (`01 0D`, whole km/h, up to 20 a second) fitted over
 0.6 s. Across: yaw rate x speed, yaw from the ABS module 760 `22 2B0B` (signed / 5 deg/s, left positive, per OBDb's
-other Mazdas). Both smoothed over 0.3 s; over 2 g is dropped as a bad reading. Not checked on this car: the yaw
+other Mazdas). Both smoothed over 0.3 s; over 3.5 g is dropped as a bad reading. Not checked on this car: the yaw
 rate's scale and sign, and 760 `22 2B11` / `22 3A51`, the module's own lateral g. `gauge` logs all three raw with the
 speed every 0.5 s while the page shows and the car moves (`g:` lines), to check against: a steady 90-degree turn
 at a known speed and radius, or the two lateral g candidates against yaw x speed.

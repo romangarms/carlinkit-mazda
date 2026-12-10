@@ -1240,8 +1240,9 @@ static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2]
 // speed readings (Car.spd_*, whole km/h, so fitted over the last G_FIT s); across from yaw rate x speed.
 #define G_CX 1060
 #define G_CY 255
-#define G_R 130                                        /* the panel: 1.25 g */
-#define G_PX 104                                       /* px per g: the 1 g ring */
+#define G_R 130                                        /* the panel: 3.4 g */
+#define G_PX 38                                        /* px per g: rings at 1, 2 and 3 g; the dot stops at 3.05 */
+#define G_BAD 3.5                                      /* more than this is a bad reading, not the car */
 #define G_FIT 0.6
 #define G_TAU 0.3
 static double g_lat, g_lon, g_pk; static int g_ok, g_dx, g_dy, g_on=-1;     // g_dx..g_on: the dot as last drawn (g_on -1: not yet)
@@ -1254,9 +1255,9 @@ static void hp_seg(int d,int i,Col c){ double st=HP_MAX[d]/HP_SEGS, a0=hp_ang(d,
 static void ring(int cx,int cy,int r,Col c){ int n=(int)(2*M_PI*r);
   for(int k=0;k<n;k++){ double a=2*M_PI*k/n; rect(cx+(int)lround(r*cos(a))-1,cy+(int)lround(r*sin(a))-1,2,2,c); } }
 // the G panel, redrawn whole when the dot moves: the same pixels everywhere else, so the encoder sees only the dot
-static void g_panel(int dx,int dy,int on){ disc(G_CX,G_CY,G_R,PANEL); ring(G_CX,G_CY,G_PX/2,OFF); ring(G_CX,G_CY,G_PX,OFF);
+static void g_panel(int dx,int dy,int on){ disc(G_CX,G_CY,G_R,PANEL);
   rect(G_CX-G_R+8,G_CY-1,2*G_R-16,2,OFF); rect(G_CX-1,G_CY-G_R+8,2,2*G_R-16,OFF);
-  text(&FONT_SML,G_CX+G_PX/2+5,G_CY-6,".5",110); text(&FONT_SML,G_CX+G_PX+5,G_CY-6,"1",110);
+  for(int k=1;k<=3;k++){ char b[4]; snprintf(b,sizeof b,"%d",k); ring(G_CX,G_CY,k*G_PX,OFF); text(&FONT_SML,G_CX+k*G_PX+4,G_CY-5,b,110); }
   disc(G_CX+dx,G_CY+dy,12,on?RED:OFF); }
 static double g_long(const Car*c){ int n=c->spd_n; if(n<4)return NAN; double tl=c->spd_t[(n-1)%SPD_N], t0=0;
   if(c->t-tl>1)return NAN;                                                              // speed not being read
@@ -1291,7 +1292,7 @@ static void hp_draw(const Car*c){ char b[24];
   // G: yaw rate (deg/s, left positive) x speed is the pull to the left; felt to the right, so the dot goes right
   double lon=g_long(c), kmh=c->spd_n?c->spd_kmh[(c->spd_n-1)%SPD_N]:NAN, yaw=xok(c,X_YAW,2)?xs16(c,X_YAW)/5.0:NAN;
   double lat=isnan(yaw)||isnan(kmh)?0:yaw*M_PI/180*kmh/3.6/9.81;
-  int gok=c->have&&!isnan(lon)&&fabs(lon)<2&&fabs(lat)<2;                                // more than 2 g is a bad reading, not the car
+  int gok=c->have&&!isnan(lon)&&fabs(lon)<G_BAD&&fabs(lat)<G_BAD;
   if(gok){ g_lat+=(lat-g_lat)*kg; g_lon+=(lon-g_lon)*kg; double m=hypot(g_lat,g_lon); if(m>g_pk)g_pk=m; } else g_lat=g_lon=0;
   g_ok=gok;
   { double x=g_lat*G_PX, y=g_lon*G_PX, m=hypot(x,y), lim=G_R-14; if(m>lim){ x*=lim/m; y*=lim/m; }      // accelerating pushes you back: down
