@@ -25,7 +25,8 @@ transmission, and IAT2 (charge air after the intercooler). Top right: OBD readin
 there are none. A tile shows `--` when the car gives nothing usable for it.
 
 Every other screen shows the same four temperatures at the top right, each with an icon (thermometer, oil can, gear,
-intercooler fins) coloured by how warm it is; BOOST keeps OBD readings per second there instead. They are read
+intercooler fins) coloured by how warm it is (`temps` in settings.txt turns them off; `clock` the time). BOOST keeps
+the top right for OBD readings per second, shown only in developer mode; why there is no data always shows. They are read
 about every 2 s while a screen other than BOOST shows (`W_TEMPS`). Colours, F, with 3 F of give so a value on a
 limit does not flicker (`TLIM` in `tools/screens.c`):
 

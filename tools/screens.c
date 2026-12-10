@@ -4,7 +4,7 @@
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt up/down to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test, and DATA, every value the engine
-// computer offers), CARPLAY and, on the second page, SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
+// computer offers; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home or Back on HOME
 // returns to the last app.
@@ -68,8 +68,10 @@ static int temp_level(int k,int f){ static int st[T_COUNT]={1,1,1,1}; int n=temp
   if(n<st[k]&&temp_state(k,f+3)>=st[k])n=st[k]; else if(n>st[k]&&temp_state(k,f-3)<=st[k])n=st[k]; return st[k]=n; }
 static void header(const Car*c){ char b[32];
   rect(500,8,300,50,BG);                                                                // the clock; the temperatures start right of it
-  if(c->clock_ok){ int h=c->hour%12; if(!h)h=12; snprintf(b,sizeof b,"%d:%02d %s",h,c->minute,c->hour<12?"AM":"PM"); text_c(&FONT_MED,640,50,b,200); }
-  if(!hdr_temps||!c->have){ rect(806,8,434,50,BG); text_r(&FONT_SML,1220,42,c->status,150); hdr_k[0]=0; return; }
+  if(c->clock_ok&&screen_setting("clock")!=0){ int h=c->hour%12; if(!h)h=12; snprintf(b,sizeof b,"%d:%02d %s",h,c->minute,c->hour<12?"AM":"PM"); text_c(&FONT_MED,640,50,b,200); }
+  if(!hdr_temps||!c->have||screen_setting("temps")==0){ const char*st=c->status;           // why there is no data always; the rate only in developer mode
+    if(c->have&&!strncmp(st,"OBD ",4)&&screen_setting("developer")!=1){ const char*p=strstr(st,"  "); st=p?p+2:""; }
+    rect(806,8,434,50,BG); text_r(&FONT_SML,1220,42,st,150); hdr_k[0]=0; return; }
   char k[96]; int lv[T_COUNT], n=0; for(int i=0;i<T_COUNT;i++){ lv[i]=temp_level(i,c->tile[i]); n+=snprintf(k+n,sizeof k-n,"%d:%d|",c->tile[i],lv[i]); }
   if(!strcmp(k,hdr_k))return; strcpy(hdr_k,k);
   rect(806,8,434,50,BG); int x=1224;                                                   // right to left: IAT2, trans, oil, coolant
@@ -1221,6 +1223,9 @@ static const Setting SET[]={
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 1, 1 },
   { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 1, 1 },
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 1, 0 },
+  { "temps",           "TEMPERATURES AT THE TOP",   "COOLANT, OIL, TRANS AND IAT2 ON EVERY SCREEN BUT BOOST",              "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
+  { "clock",           "CLOCK",                     "THE TIME AT THE TOP OF EVERY SCREEN",                                  "The time at the top of every screen",                                     1, 1, 1 },
+  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA, PROBE) AND OBD READINGS PER SECOND",           "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 1, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1251,17 +1256,20 @@ int screen_settings_save(char*b,int max){ int n=0, seen[NSET]={0}; set_defaults(
   if(n>=max)return 0; snprintf(set_txt,sizeof set_txt,"%s",b); return n; }
 int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))return set_val[i]; return -1; }
 // the screen: one row a setting, the knob picks, a press switches. A change that only counts from the next start says so.
-static int st_row[NSET], st_n, st_sel, st_drawn[NSET];
+#define ST_PER 4                                               /* rows a page */
+static int st_row[NSET], st_n, st_sel, st_drawn[NSET], st_page;
 static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_n=0; for(int i=0;i<NSET;i++)if(SET[i].shown)st_row[st_n++]=i;
-  for(int r=0;r<NSET;r++)st_drawn[r]=-1;
-  text(&FONT_SML,60,470,"PRESS TO SWITCH.   KEPT IN settings.txt ON THE STICK, WHICH A COMPUTER CAN EDIT.",150); }
+  for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_page=-1;
+  text(&FONT_SML,60,470,"PRESS TO SWITCH.   KEPT IN settings.txt ON THE STICK.",150); }
 static int settings_input(int code){
   if(code==IN_LEFT||code==IN_TILT_UP){ if(st_sel>0)st_sel--; return 1; }
   if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<st_n-1)st_sel++; return 1; }
   if(code==IN_PRESS){ int i=st_row[st_sel]; set_val[i]^=1; pending_action=ACT_SETTINGS; return 1; }
   return code==IN_RELEASE||code==IN_TILT_LEFT||code==IN_TILT_RIGHT; }
-static void settings_draw(const Car*c){
-  for(int r=0;r<st_n;r++){ int i=st_row[r], nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]|(r==st_sel)<<1|nx<<2, y=86+r*88;
+static void settings_draw(const Car*c){ int pg=st_sel/ST_PER, np=(st_n+ST_PER-1)/ST_PER;
+  if(pg!=st_page){ st_page=pg; rect(0,78,W,358,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
+    rect(1000,446,240,34,BG); if(np>1){ char b[16]; snprintf(b,sizeof b,"PAGE %d/%d",pg+1,np); text_r(&FONT_SML,1220,470,b,150); } }
+  for(int r=pg*ST_PER;r<st_n&&r<(pg+1)*ST_PER;r++){ int i=st_row[r], nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]|(r==st_sel)<<1|nx<<2, y=86+(r-pg*ST_PER)*88;
     if(k==st_drawn[r])continue; st_drawn[r]=k;
     rect(54,y-6,W-108,92,BG); if(r==st_sel)rrect(54,y-6,W-108,92,14,VAC); rrect(60,y,W-120,80,10,PANEL);
     text(&FONT_MED,90,y+40,SET[i].label,r==st_sel?235:190); text(&FONT_SML,90,y+70,SET[i].desc,140);
@@ -1400,7 +1408,7 @@ static int th, ty0;                                            // tile height an
 #define TX(i) (60+((i)%COLS)*(TW+30))
 #define TY(i) (ty0+((i)/COLS%ROWS)*(th+20))
 static void layout(int n){ if(n<=COLS){ th=240; ty0=135; } else { th=160; ty0=88; } }
-static int kids(int m,int*out){ int n=0; for(int i=0;i<NAPPS;i++)if(APPS[i].parent==m)out[n++]=i; return n; }
+static int kids(int m,int*out){ int n=0; for(int i=0;i<NAPPS;i++)if(APPS[i].parent==m&&(i!=A_TESTS||screen_setting("developer")==1))out[n++]=i; return n; }
 static int slot(int m,int a){ int k[NAPPS],n=kids(m,k); for(int i=0;i<n;i++)if(k[i]==a)return i; return 0; }
 static int drawn_sel, drawn_page;                              // what the grid on screen shows; -1: redraw all
 static void tile(int a,int i,int sel){ int x=TX(i),y=TY(i); const App*p=&APPS[a];

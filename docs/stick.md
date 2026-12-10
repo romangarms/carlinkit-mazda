@@ -34,8 +34,8 @@ The dongle mounts the stick at `/mnt/UPAN`.
 ## Settings
 
 `settings.txt` on the stick holds one `name = on` or `name = off` a line. Lines starting with `#` are notes.
-A setting that is missing, or the whole file missing, counts as on. `make_stick.sh` puts the default file there
-and never overwrites it. In the car, the SETTINGS app (second page of Home) switches the first four and rewrites
+A setting that is missing, or the whole file missing, counts as on, except `developer`, which counts as off. `make_stick.sh` puts the default file there
+and never overwrites it. In the car, the SETTINGS app switches all but `gauge` and rewrites
 the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
 
 | Setting | Off means | Takes effect |
@@ -44,6 +44,9 @@ the file; it keeps notes and lines it does not know. If a setting breaks somethi
 | `airplay` | No AirPlay receiver ("Mazda Mirror" is not advertised) | At once from SETTINGS |
 | `fuel_background` | Ask the car nothing while CarPlay shows. FUEL then only counts while our screens show | At once |
 | `nav_fix` | Pass the car's turn-by-turn claim through unchanged (see `docs/protocol.md`) | Next start |
+| `temps` | No coolant/oil/trans/IAT2 at the top of the screens (BOOST still shows them) | At once |
+| `clock` | No time at the top of the screens | At once |
+| `developer` | Off by default. On: the TESTS folder (KNOB, DATA, PROBE) on Home, and OBD readings per second at the top right where the temperatures are not shown | At once |
 | `gauge` | No gauge program; the toggle shows the test clip instead. File only: off, SETTINGS is gone too | Next start |
 
 `stick/once.sh` and `tools/desk.sh` read the file with the same small `setting` function; `gauge` reads it at start

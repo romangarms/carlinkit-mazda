@@ -14,5 +14,14 @@ fuel_background = on
 # Hold back the car's turn-by-turn claim (docs/protocol.md)
 nav_fix = on
 
+# Coolant, oil, trans and IAT2 at the top of every screen but BOOST
+temps = on
+
+# The time at the top of every screen
+clock = on
+
+# Developer mode: the TESTS apps and OBD readings per second (default off)
+developer = off
+
 # Our screens and the gauges (off: call decline shows a test clip instead)
 gauge = on
