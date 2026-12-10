@@ -167,7 +167,15 @@ static void boost_step(void){ uint8_t a[64]; int n; static double last;
 }
 // The mode 01 values the screens want, most overdue first (relative to their interval), at most 6 per pass so the
 // boost set and new wants are not starved. A value that times out is left alone for 2 s: each miss costs 80 ms.
+// Torque and rpm in one request (01 62 0C, answer 41 62 A 0C B C) whenever both are wanted: hp is their product, and
+// read apart they are 25-50 ms out of step during a pull. If the engine computer will not answer the pair, they are
+// asked apart for the rest of the run (3 misses before it ever worked; a timeout counts).
+static int pair_fail; static void pid_store(int p,const uint8_t*b,int n){ Pid*d=&E.pid[p]; d->n=n; memcpy(d->b,b,n); d->t=now()-t0; due[p]=now()+interval(want[p]); }
 static void poll_wanted(void){ uint8_t a[64];
+  if(pair_fail<3&&want[0x62]&&want[0x0C]&&(!E.sup_n||(has(0x62)&&has(0x0C)))&&ecu_ok&&now()>=due[0x62]-0.01&&now()>=due[0x0C]-0.01){
+    const uint8_t q[]={0x01,0x62,0x0C}; int n=req(0x7E0,0x7E8,q,3,a,80); if(n==-9)return;
+    if(n>=6&&a[1]==0x62&&a[3]==0x0C){ if(pair_fail>=0){ LOG("torque and rpm in one request: works"); pair_fail=-1; } pid_store(0x62,a+2,1); pid_store(0x0C,a+4,2); publish(); }
+    else if(pair_fail>=0&&++pair_fail>=3){ char hx[60]; hexs(hx,a,n>0?n:1); LOG("torque and rpm in one request: not answered as a pair (%d: %s); asking apart",n,hx); } }
   for(int k=0;k<6&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
     for(int p=0;p<256;p++){ if(!want[p]||(E.sup_n&&!has(p)))continue; double l=(t-due[p])/interval(want[p]); if(l>=0&&(best<0||l>bl)){ best=p; bl=l; } }
     if(best<0)return;
@@ -417,22 +425,24 @@ static void g_log(const Car*c,const uint8_t*xw){ static double next; char b[160]
   LOG("%s",b); }
 // Is the hp figure right? While a screen reads the engine computer's torque (01 62 x 01 63) and rpm, and the engine
 // is under load (over 200 Nm above 2000 rpm), also ask for airflow (01 10) and timing advance (01 0E) and log one line
-// per torque reading. Airflow gives an hp estimate that does not depend on the engine computer's torque model: a
+// per torque reading, with IAT2 (timing is pulled above about 105 F). Airflow gives an hp estimate that does not depend on the engine computer's torque model: a
 // turbo direct-injection petrol engine makes about 1.25-1.35 crank hp per g/s at full load.
 static double pull_until=-1;                          // asking for airflow and timing until then
-static void pull_log(const Car*c,uint8_t*w,int f){ static double last; char b[200]; int n;
+static void pull_log(const Car*c,uint8_t*w,int f){ static double last; char b[300]; int n;
   const Pid*q=&c->pid[0x62],*r=&c->pid[0x63],*s=&c->pid[0x0C];
   if(q->n<1||r->n<2||s->n<2||c->t-q->t>1||c->t-s->t>1)return;
   double nm=(q->b[0]-125)/100.0*(r->b[0]*256+r->b[1]), rpm=(s->b[0]*256+s->b[1])/4.0;
   if(nm>200&&rpm>2000){ if(pull_until<c->t)LOG("pull: under load, logging torque, airflow and timing"); pull_until=c->t+1.5; }
   if(pull_until<c->t)return;
-  w[0x10]=w[0x0E]=R_MED; w[0x11]=R_SLOW;
+  w[0x10]=w[0x0E]=R_MED; w[0x11]=R_SLOW; if(iat2_src)w[iat2_src==3?0x68:0x77]=R_SLOW;
   if(q->t==last)return; last=q->t;
   n=snprintf(b,sizeof b,"pull: rpm %4.0f tq %3.0f Nm %3.0f lb-ft %3.0f hp",rpm,nm,nm*0.737562,nm*rpm/7121);
   const Pid*m=&c->pid[0x10],*a=&c->pid[0x0E],*t=&c->pid[0x11];
   if(m->n>=2&&c->t-m->t<1){ double g=(m->b[0]*256+m->b[1])/100.0; n+=snprintf(b+n,sizeof b-n," | air %5.1f g/s (%3.0f-%3.0f hp)",g,g*1.25,g*1.35); }
   if(a->n>=1&&c->t-a->t<1)n+=snprintf(b+n,sizeof b-n," | timing %+.1f",a->b[0]/2.0-64);
   if(t->n>=1&&c->t-t->t<2)n+=snprintf(b+n,sizeof b-n," | throttle %d%%",t->b[0]*100/255);
+  const Pid*ia=&c->pid[iat2_src==3?0x68:0x77]; int ib=iat2_src==1?1:2;                       // charge air after the intercooler
+  if(iat2_src&&ia->n>ib&&c->t-ia->t<3)n+=snprintf(b+n,sizeof b-n," | iat2 %d F",f_from_c(ia->b[ib]-40));
   if(f&W_BOOST&&!isnan(c->boost_psi))n+=snprintf(b+n,sizeof b-n," | boost %+.1f psi",c->boost_psi);
   LOG("%s",b); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel

@@ -1342,7 +1342,7 @@ static void hp_draw(const Car*c){ char b[24];
   if(g_pk>0.005)snprintf(b,sizeof b,"PEAK %.2f",g_pk); else strcpy(b,"PEAK --");
   hp_text(2,1,G_CX,G_CY+G_R+80,220,20,b,&FONT_SML,1,170);
   header(c); }
-static int hp_wants(uint8_t*want,uint8_t*xw){ want[0x62]=R_FAST; want[0x0C]=g3==G3_RPM?R_FAST:R_MED; want[0x63]=R_SLOW;
+static int hp_wants(uint8_t*want,uint8_t*xw){ want[0x62]=R_FAST; want[0x0C]=R_FAST; want[0x63]=R_SLOW;
   if(!offered(0x62)||!offered(0x63))xw[X_TQ_ACT]=R_FAST;
   if(g3==G3_G){ want[0x0D]=R_FAST; xw[X_YAW]=R_FAST; xw[X_LATG]=xw[X_LATG2]=R_SLOW; }
   return g3==G3_BOOST?W_BOOST:0; }                                                       // boost: the pressure set BOOST reads
