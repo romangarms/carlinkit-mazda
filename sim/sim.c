@@ -38,9 +38,14 @@ static int codes_now(void){ return has_codes&&!cleared; }
 // POWER's values (X_GEAR..X_FAN), made up from the sliders: a six-speed shifting on road speed, the converter locked
 // from 3rd gear above 25 mph, the rear coupling at 60% pulling away hard (a front wheel spinning then), the fan above 212 F
 static void w16(uint8_t*b,int v){ b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; }
+// Crank torque, Nm, roughly this tuned 2.5T: in step with manifold pressure, 515 Nm (380 lb-ft) at 22 psi, falling
+// off above 4000 rpm as the turbo runs out (about 290 hp at 5500); a little engine braking with the throttle shut
+#define SIM_REF_NM 434                                 /* 01 63, the stock 320 lb-ft */
+static double sim_nm(double kpa){ if(rpm<=0)return 0; double nm=(kpa-32)*515/(253-32);
+  if(rpm>4000)nm*=1-0.35*fmin(1,(rpm-4000)/2000); return fmax(-25,nm); }
 static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   int g=mph<12?1:mph<22?2:mph<35?3:mph<45?4:mph<55?5:6, lock=g>=3&&mph>25, hard=rpm>0&&mph<20&&load>50;
-  double slip=rpm<=0?0:mph<1?rpm:lock?4:80+load*3, nm=load*0.9/100*420, boost=car.boost_psi, kmh=mph*1.609;
+  double slip=rpm<=0?0:mph<1?rpm:lock?4:80+load*3, nm=sim_nm(kpa), boost=car.boost_psi, kmh=mph*1.609;
   double cpl=rpm<=0?0:hard?95:load>60?15:0,                          // on demand: nothing while cruising
          comp=(out_f-32)*5/9+10+fmax(0,boost)*4;
   d->n=2;
@@ -115,8 +120,8 @@ static void fill(double t){
     case 0x55: SETB(p,clampi(128+2*w2,0,255),128); break;
     case 0x56: SETB(p,126,128); break;
     case 0x59: SETB(p,W16(rail)); break;
-    case 0x62: SETB(p,clampi(125+load*0.9,0,255)); break;
-    case 0x63: SETB(p,W16(420)); break;
+    case 0x62: SETB(p,clampi(125+sim_nm(kpa)*100/SIM_REF_NM+0.5,0,255)); break;
+    case 0x63: SETB(p,W16(SIM_REF_NM)); break;
     case 0x66: SETB(p,0x01,W16(maf*32),0,0); break;
     case 0x67: SETB(p,0x01,clampi(cool+40,0,255),0); break;
     case 0x68: SETB(p,0x03,clampi(iat+28,0,255),clampi(iat+40,0,255),0,0,0,0); break;   // before and after the intercooler

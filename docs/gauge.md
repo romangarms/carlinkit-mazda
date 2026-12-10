@@ -63,6 +63,21 @@ source (for example the adapter was replugged and the first questions went unans
 every 6 seconds, up to 8 times, keeping what it already found. That block in `logs/carN.gauge.log` is what
 to check when a tile reads wrong or stays at `--`.
 
+### HP AND TORQUE (BOOST's second page)
+
+Turn the knob or tilt left/right on BOOST. Two dials after BMW's sport displays: hp 0-400 and lb-ft 0-480, 48 lit
+segments each, the peak as a white segment and a number below (press resets both). Torque is the engine computer's
+own figure, `01 62` (actual, % of reference) x `01 63` (reference torque), else the transmission's 7E1 `22 1EE4`
+(/50 Nm); hp = Nm x rpm / 7121. Read as fast as the bus allows and smoothed over 0.25 s so one odd answer does not
+set the peak.
+
+How far to trust it: the figure is the engine computer's model of crank torque from the air it meters, so it rises
+with boost, and it is crank, not wheel (AWD and the 6-speed automatic take roughly 15-20%). A tune can bend it: many
+tunes leave the torque model alone, others lower it so the transmission does not limit torque. car57 read 356 Nm
+(262 lb-ft) at 10 psi and 2100 rpm through 1EE4. Expected on this tune at 22 psi: about 515 Nm (380 lb-ft) and
+330-340 hp at the crank for the tuner's ~280 at the wheels. A flat top while boost still climbs means the model is
+capped. The simulator's torque is a made-up model of this car (515 Nm at 22 psi, less above 4000 rpm), not data.
+
 ## FUEL and CAR
 
 **FUEL** works out mpg from `01 0D` (speed) and `01 9D` (engine fuel rate, grams a second, the engine
@@ -281,3 +296,4 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug
 - The second screen, and switching screens by tilting
+- HP AND TORQUE: whether `01 62`/`01 63` answer, and how they compare with 1EE4 and the tuner's figures
