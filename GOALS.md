@@ -60,7 +60,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] POWER: lock-up flag 7E1 `22 1E24` (1 locked) drives LOCKED (logs/car57, right in the car)
 - [x] POWER: rear coupling 7E0 `22 070C`, compressor outlet `0520`, pre-throttle pressure `0496` (logs/car57)
 - [ ] POWER: check the three new readings on a drive: coupling % on launches, FROM THE TURBO after boost, PRE-THROTTLE above BOOST
-- [ ] POWER: rear diff temperature: still nothing answers
+- [x] POWER: rear diff temperature: nothing answered (761 silent, 7E0 `070D` refused); CAR shows trans fluid instead (2026-12-09)
 - [ ] Outside air: which of 726 / 7E0 / 733 `22 DD05` answers (gauge log `first answer, outside air temp`), and does it match the cluster
 - [x] POWER: the transmission lets go at a standstill in D: turbine rises to ~710 of 750 rpm within 2-4 s, torque and fuel drop (logs/car55, 2026-12-09)
 - [ ] POWER: measure the rear share instead of guessing it (coupling duty x 0.5)

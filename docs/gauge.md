@@ -146,7 +146,7 @@ car. The first answer to each is logged
 | Oil pressure | `22 0415` at 7E0 = (A*256+B)/100 bar, shown in psi under the oil temperature | not tried; answers on the CX-5 |
 | Battery | volts `22 402A` at 726 = (A*256+B)/1000, else `01 42`; charge `22 4028` at 726 = A %; current `22 402B` at 726 = (A<<16\|B<<8\|C)/1000 - 2000 A | not tried; 4027-402B answer at the body module on the CX-5 (4028 was asked at 7E0 before). Which sign is charging: see the first log |
 | Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
-| Rear diff | searched for: 761 `22 1943` = (A*256+B) - 32768 C (CX-5 sweep; 761 is silent on this car), then 7E0 `22 070D` = signed (A*256+B)/16 C (OBDb CX-30, CX-5, Mazda 6: transfer case fluid) | See *Searched-for values* below |
+| Trans fluid | the header's transmission temperature (W_TEMPS: 7E1 `22 1E1C`) | works. It replaced the rear diff temperature on 2026-12-09: 761 `22 1943` (CX-5) is silent and 7E0 `22 070D` refused on this car, so that is no longer asked |
 | Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
 
 **TESTS > PROBE** looks for oil level and oil life among the identifiers the CX-5 answered that nobody has named:
@@ -171,9 +171,9 @@ identifier a CX-5 2.5T (same generation) answered, which a Havne developer share
 None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
 answer to each, or that it was refused.
 
-**Searched-for values.** The rear diff temperature and the outside air sit at different modules on different Mazdas,
-so each has a list of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3 times (about 30 s) is
-given up and the next is asked. Until one answers each is asked about once a second in the background, whatever screen
+**Searched-for values.** The outside air sits at different modules on different Mazdas,
+so it has a list of places to ask (`WALKS` in `tools/screens.c`). A place that stays silent 6 times or refuses 3 times (about 30 s) is
+given up and the next is asked. Until one answers it is asked about once a second in the background, whatever screen
 shows. The one that answers is written to `trips.txt` on the stick as a `found` line, so the next start asks it first.
 
 **How the coupling, compressor outlet and pre-throttle requests were found** (2026-12-09). Every published request

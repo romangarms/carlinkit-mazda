@@ -411,7 +411,7 @@ XReq XREQ[X_COUNT]={
   [X_BATT_V]   ={0x726,0x402A,"battery voltage"},    // (A*256+B)/1000 V
   [X_BATT_I]   ={0x726,0x402B,"battery current"},    // (A<<16|B<<8|C)/1000 - 2000 A; which sign is charging is not known yet
   [X_ODO]      ={0x7E0,0xDD01,"odometer"},           // A B C = km
-  [X_RDIFF_T]  ={0x761,0x1943,"rear diff oil temp"}, // AWD module. (A*256+B) - 32768 C (CX-5 sweep); searched for (WALKS)
+  [X_RDIFF_T]  ={0,0,"rear diff oil temp"},         // not found on this car: 761 1943 (CX-5) silent, 7E0 070D refused (logs/car54-55). Not asked
   [X_TIRE_FL]  ={0x726,0xD922,"tire pressure FL"},   // body module. A/5 psi; 254 and 255: no reading. The CX-5's body module does not
                                                      // answer D922-D929 (sweep), so these may stay at --
   [X_TIRE_FR]  ={0x726,0xD923,"tire pressure FR"},
@@ -484,11 +484,9 @@ static int f_dirty;                                    // fuel totals changed si
 // Values whose module differs between Mazdas: each request moves down its list whenever the one it is on is given up
 // (Car.xdead: silent 6 times or refused 3 times), and is asked in the background until one answers. The one that
 // answered is kept with the fuel totals ("found" lines), so the next start asks it first.
-// logs/car54-55 (2026-12-09): 761 silent; 7E0 070D refused.
-static const uint16_t W_RDT[][2]={{0x761,0x1943},{0x7E0,0x070D}};                               // CX-5 sweep; OBDb CX-30 (transfer case fluid)
 static const uint16_t W_OUT[][2]={{0x726,0xDD05},{0x7E0,0xDD05},{0x733,0xDD05}};               // body module, engine computer, climate control (Ford's address)
 typedef struct { int x; const char*key; const uint16_t(*c)[2]; int n, i, tried, found, gone; } Walk;
-static Walk WALKS[]={{X_RDIFF_T,"rear-diff",W_RDT,2},{X_OUT_T,"outside",W_OUT,3}};
+static Walk WALKS[]={{X_OUT_T,"outside",W_OUT,3}};
 #define NWALKS (int)(sizeof WALKS/sizeof*WALKS)
 static void walk_set(Walk*w,int i){ w->i=i; XREQ[w->x].tx=w->c[i][0]; XREQ[w->x].did=w->c[i][1]; }
 static int walk_now(const Car*c,const Walk*w){ return c->xkey[w->x]==((uint32_t)XREQ[w->x].tx<<16|XREQ[w->x].did); }
@@ -750,19 +748,19 @@ static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
 
 // ---------------------------------------------------------------- screen 7: car
 // The car's health on one page: tire pressures and temperatures, oil level, life, temperature and pressure, coolant,
-// battery, fuel, odometer, rear diff, outside, and the check engine light with the trouble codes (read once, on the
+// battery, fuel, odometer, transmission fluid, outside, and the check engine light with the trouble codes (read once, on the
 // first visit). Press opens CODES. A tile whose request is not known yet (OIL LEVEL, did 0 in XREQ[]) is left out
 // and the tiles after it close up; there are 8 slots, so once OIL LEVEL is found the last tile (OUTSIDE) drops off.
 static char ca_k[16][48]; static int car_read;
 static int ca_changed(int i,const char*s){ if(!strcmp(ca_k[i],s))return 0; snprintf(ca_k[i],sizeof ca_k[i],"%s",s); return 1; }
-enum { CV_OIL_LEVEL, CV_OIL_LIFE, CV_OIL_TEMP, CV_COOLANT, CV_BATTERY, CV_FUEL, CV_MILEAGE, CV_RDIFF, CV_OUTSIDE, CV_N };
-static const int CV_NEED[CV_N]={X_OIL_LEVEL,X_OIL_LIFE,X_OIL_TEMP,-1,-1,-1,X_ODO,X_RDIFF_T,-1};   // the mode 22 value each tile needs
+enum { CV_OIL_LEVEL, CV_OIL_LIFE, CV_OIL_TEMP, CV_COOLANT, CV_BATTERY, CV_FUEL, CV_MILEAGE, CV_TRANS, CV_OUTSIDE, CV_N };
+static const int CV_NEED[CV_N]={X_OIL_LEVEL,X_OIL_LIFE,X_OIL_TEMP,-1,-1,-1,X_ODO,-1,-1};   // the mode 22 value each tile needs
 static int ct_pos[CV_N];                                                              // slot of each tile; -1: left out
 #define CT_X(i) (520+ct_pos[i]%2*355)
 #define CT_Y(i) (72+ct_pos[i]/2*78)
 #define CT_W 345
 #define CT_H 70
-static const char*CT_NAME[CV_N]={"OIL LEVEL","OIL LIFE","OIL","COOLANT","BATTERY","FUEL","MILEAGE","REAR DIFF","OUTSIDE"};
+static const char*CT_NAME[CV_N]={"OIL LEVEL","OIL LIFE","OIL","COOLANT","BATTERY","FUEL","MILEAGE","TRANS FLUID","OUTSIDE"};
 static const int TIRE_X[4]={205,335,205,335}, TIRE_Y[4]={140,140,280,280};
 #define OIL_MIN 55
 #define OIL_MAX 78
@@ -816,8 +814,7 @@ static void car_draw(const Car*c){ char b[64],u[24];
   { double r=range_mi(); if(r>=0)snprintf(u,sizeof u,"RANGE %.0f MI",r); else *u=0;                       // fuel: level, range
     if(lvl>=0){ snprintf(b,sizeof b,"%.0f",lvl); car_val(CV_FUEL,b,"%",u,235); } else car_val(CV_FUEL,"--","",u,110); }
   if(xfresh(c,X_ODO)&&c->x[X_ODO].n>=3){ const uint8_t*o=c->x[X_ODO].b; snprintf(b,sizeof b,"%.0f",mi(o[0]<<16|o[1]<<8|o[2])); car_val(CV_MILEAGE,b,"","",235); } else car_val(CV_MILEAGE,"--","","",110);
-  if(xfresh(c,X_RDIFF_T)&&c->x[X_RDIFF_T].n>=2){ const uint8_t*r=c->x[X_RDIFF_T].b; double dc=XREQ[X_RDIFF_T].did==0x070D?(int16_t)(r[0]<<8|r[1])/16.0:(r[0]*256+r[1])-32768.0;
-    snprintf(b,sizeof b,"%.0f",degf(dc)); car_val(CV_RDIFF,b,"~F","",235); } else car_val(CV_RDIFF,"--","","",110);
+  if(c->tile[T_TRANS]!=NOVAL){ snprintf(b,sizeof b,"%d",c->tile[T_TRANS]); car_val(CV_TRANS,b,"~F","",235); } else car_val(CV_TRANS,"--","","",110);   // the header's (W_TEMPS)
   { double o=outside_c(c,5); if(!isnan(o)){ snprintf(b,sizeof b,"%.0f",degf(o)); car_val(CV_OUTSIDE,b,"~F","",235); } else car_val(CV_OUTSIDE,"--","","",110); }
   { int l=fresh(c,0x01)?c->pid[0x01].b[0]:-1; char cs[48];                                     // check engine light and codes
     if(dtc_busy)strcpy(cs,"READING CODES...");
