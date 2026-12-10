@@ -208,7 +208,7 @@ Green driving, blue and backwards when engine braking. Icons: engine, a gear for
 | Wheels | FR, FL, RR, RL, A km/h each, shown as tread rolling forward, faster with speed (no numbers) | ABS module 760 `22 2B06`-`2B09` (OBDb CX-30 and CX-5; all four answer 00 parked on this car). 7B0 `21 03` (older Mazdas) is silent here (logs/car52) |
 | Rear coupling | 7E0 `22 070C` = A*256+B, unit unknown; shown as % of 1500 | about 4 at idle, 46-52 cruising, 150-550 pulling away, 1000-1480 on hard pulls (logs/car57). NO ANSWER if it is given up |
 | Engine | torque (`01 62` x `01 63`, else 7E1 `22 1EE4`), hp from torque x rpm | mode 01 |
-| Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0. Lever is refused here; `1E12` itself gives `3C` in R and `46` in P (the lever's codes), shown as R and P |
+| Transmission | gear 7E1 `22 1E12` (else `01 A4`), lever 7E0 `22 1E23` | the CX-5 answers gear at 7E1, not 7E0. Lever is refused here; `1E12` itself gives `3C` in R, `46` in P and the N code in N (the lever's codes; N checked in the car 2026-12-09), shown as R, N and P |
 | Converter | slip = rpm minus turbine speed 7E1 `22 1E13` = (A*256+B)/4 rpm, both about 5 a second, rpm interpolated to the moment of the turbine reading. Smoothed (0.6 s); LOCKED once the smoothed slip stays under 150 rpm or 6% of rpm, whichever is more, plus 0.3 s of the rpm's rate of change, for 1 s; OPEN again above 1.5 times that. On the road the lock-up holds hard (it feels locked while up to 200 rpm showed, 2026-12-09); that 200 rpm is the two modules sampling at different moments, so the deadzone grows with how fast rpm moves. An open converter slips 500+ rpm. LOCKED comes from the lock-up flag 7E1 `22 1E24` (1 locked, 0 open; in logs/car57 it is 1 whenever rpm and turbine agree on the move, and looked right in the car); the slip rule above is used only without it. Standing still it is never LOCKED; in D with the turbine near engine speed the line says IN D: LET GO. The bottom line shows the transmission's own slip 7E1 `22 11B8` = (A*256+B)/1.6385 rpm as TCM, to compare. | `22 1E14` (slip) does not answer on the CX-5; `11B8` answers at the CX-5's 7E1 (OBDb says 7E0) |
 | Split | rear share = coupling % x 0.5 (`COUPLING_SHARE`), 0 under 10%, times engine hp | i-ACTIV sends at most about half to the rear, so a full coupling shows 50%. A guess until measured |
 
@@ -330,6 +330,6 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug
 - The second screen, and switching screens by tilting
-- G meter: yaw rate scale and sign, the two lateral g candidates (the `g:` log lines)
+- G meter: looks right in the car (2026-12-09); the `g:` lines can still check the yaw scale exactly
 - HP AND TORQUE: whether `01 62`/`01 63` answer, and how they compare with 1EE4 and the tuner's figures
 - HP AND TORQUE: a `pull:` log, torque-model hp against airflow hp across the rpm range
