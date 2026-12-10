@@ -404,6 +404,16 @@ static void stop_log(const Car*c){ static double since=-1, next; char b[512]; in
   for(unsigned k=0;k<sizeof X/sizeof*X;k++){ const Pid*d=&c->x[X[k]]; n+=snprintf(b+n,sizeof b-n," %04x=",XREQ[X[k]].did);
     if(!d->n||c->t-d->t>3)n+=snprintf(b+n,sizeof b-n,"--"); else for(int j=0;j<d->n&&j<4;j++)n+=snprintf(b+n,sizeof b-n,"%02x",d->b[j]); }
   LOG("%s",b); }
+// BOOST's G meter (screens.c) takes yaw rate x speed for lateral g on scales from OBDb. While it reads them and the
+// car moves, the raw yaw rate and the ABS module's two lateral g candidates every 0.5 s, to check the scales against.
+static void g_log(const Car*c,const uint8_t*xw){ static double next; char b[160]; int n;
+  if(!xw[X_YAW]||!c->spd_n||c->t<next)return;
+  int kmh=c->spd_kmh[(c->spd_n-1)%SPD_N]; if(!kmh)return; next=c->t+0.5;
+  n=snprintf(b,sizeof b,"g: %d km/h",kmh);
+  static const int X[]={X_YAW,X_LATG,X_LATG2};
+  for(unsigned k=0;k<sizeof X/sizeof*X;k++){ const Pid*d=&c->x[X[k]]; n+=snprintf(b+n,sizeof b-n," %04x=",XREQ[X[k]].did);
+    if(!d->n||c->t-d->t>2)n+=snprintf(b+n,sizeof b-n,"--"); else for(int j=0;j<d->n&&j<4;j++)n+=snprintf(b+n,sizeof b-n,"%02x",d->b[j]); }
+  LOG("%s",b); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
@@ -411,6 +421,7 @@ static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
   screen_update(&view); stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
+  g_log(&view,x);
   pthread_mutex_lock(&mu); memcpy(sh_want,w,sizeof w); memcpy(sh_xwant,x,sizeof x); sh_flags=f; sh_shown=shown; pthread_mutex_unlock(&mu);
   totals_save(); }
 // ---------------------------------------------------------------- doom (main thread)

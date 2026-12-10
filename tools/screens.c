@@ -51,6 +51,17 @@ static int text(const Font*f,int x,int y,const char*s,int luma){
 }
 static void text_r(const Font*f,int xr,int y,const char*s,int luma){ text(f,xr-text_w(f,s),y,s,luma); }
 static void text_c(const Font*f,int xc,int y,const char*s,int luma){ text(f,xc-text_w(f,s)/2,y,s,luma); }
+// text shrunk by k (< 1), each output pixel the area average of the glyph pixels under it: FONT_BIG at 2/3 where the
+// full size does not fit, without another font in font.h. Centred on xc.
+static void text_kc(const Font*f,int xc,int y,const char*s,int luma,double k){ double fx=xc-text_w(f,s)*k/2;
+  for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off;
+    double gx=fx+g->xo*k, gy=y+g->yo*k; int x0=(int)floor(gx), y0=(int)floor(gy), ow=(int)ceil(g->w*k)+2, oh=(int)ceil(g->h*k)+2;
+    for(int j=0;j<oh;j++){ int py=y0+j; if(py<0||py>=H)continue; double sy0=(py-gy)/k, sy1=(py+1-gy)/k;
+      for(int i=0;i<ow;i++){ int px=x0+i; if(px<0||px>=W)continue; double sx0=(px-gx)/k, sx1=(px+1-gx)/k, sum=0;
+        for(int sy=(int)floor(sy0);sy<sy1;sy++){ if(sy<0||sy>=g->h)continue; double wy=fmin(sy+1,sy1)-fmax(sy,sy0);
+          for(int sx=(int)floor(sx0);sx<sx1;sx++){ if(sx<0||sx>=g->w)continue; sum+=a[sy*g->w+sx]*wy*(fmin(sx+1,sx1)-fmax(sx,sx0)); } }
+        int al=(int)(sum*k*k+0.5); if(al<=0)continue; if(al>255)al=255; uint8_t*p=Y+py*W+px; *p=(uint8_t)(*p+((luma-*p)*al)/255); } }
+    fx+=g->adv*k; } }
 static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT,GRY;
 static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60); VAC=rgb(70,140,255); GRN=rgb(50,215,105); AMB=rgb(255,180,40); RED=rgb(255,60,50); WHT=rgb(255,255,255); GRY=rgb(120,128,142); }
 
@@ -452,6 +463,11 @@ XReq XREQ[X_COUNT]={
                                                      // bumper sensor is wired to the body module 726. 01 46 reads near the intake temperature,
                                                      // far warmer than the cluster's outside figure (2026-12-09); the cluster 720 refuses DD05
   [X_FAN]      ={0x7E0,0x03B9,"cooling fan"},        // (A*256+B)*40/13107 % duty
+  // G meter. OBDb lists these at the ABS module 760 for the CX-30, CX-90 and MX-30 (scales from there); not checked
+  // on this car. 760 answers here (wheel speeds). gauge.c logs all three raw while they are read (g_log)
+  [X_YAW]      ={0x760,0x2B0B,"yaw rate"},           // signed 16 bit / 5 deg/s, left positive (unchecked)
+  [X_LATG]     ={0x760,0x2B11,"lateral g"},          // signed 16 bit, raw count, scale unknown
+  [X_LATG2]    ={0x760,0x3A51,"lateral g, ABS"},     // 16 bit / 50 g (OBDb MX-30; unsigned there, which cannot be all of it)
   [X_PROBE]    ={0x7E0,0x0000,"probe"},              // set by TESTS > PROBE
 };
 static int xfresh(const Car*c,int i){ const Pid*d=&c->x[i]; return d->n&&c->t-d->t<=10; }
@@ -1209,33 +1225,60 @@ static int power_wants(uint8_t*want,uint8_t*xw){
     static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW; xw[X_OUT_T]=R_SLOW;
     xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_FAN]=R_SLOW; xw[X_TIP]=R_MED; }
   return 0; }
-// ---- BOOST, second page: power and torque on two dials, after BMW's sport displays. Torque is the engine computer's
-// own figure (01 62 x 01 63, else the transmission's 7E1 22 1EE4): its model of crank torque from the air it meters,
-// so it follows the extra boost, but a tune can bend it (docs/gauge.md). Crank, not wheel: AWD and the 6-speed
-// automatic take roughly 15-20% before the wheels.
-#define HP_R 200                                       /* ring outer radius; the ring is 16 px thick */
-#define HP_CY 310
+// ---- BOOST, second page: power and torque on two dials after BMW's sport displays, and a G meter. Torque is the
+// engine computer's own figure (01 62 x 01 63, else the transmission's 7E1 22 1EE4): its model of crank torque from the
+// air it meters, so it follows the extra boost, but a tune can bend it (docs/gauge.md). Crank, not wheel.
+#define HP_R 165                                       /* ring outer radius */
+#define HP_T 14                                        /* ring thickness */
+#define HP_CY 290
 #define HP_SEGS 48                                     /* over a 240 degree sweep, 5 degrees each */
 #define HP_TAU 0.25                                    /* smoothing, s: one odd reading should not set the peak */
-static const int HP_CX[2]={320,960}; static const double HP_MAX[2]={400,480};
+#define HP_K 0.66                                      /* the numbers: FONT_BIG at two thirds */
+static const int HP_CX[2]={215,640}; static const double HP_MAX[2]={400,480};
 static const char*HP_UNIT[2]={"HP","LB-FT"};
-static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2][HP_SEGS]; static char hp_k[2][2][24];
-static void hp_reset(void){ hp_pk[0]=hp_pk[1]=0; }
+static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2][HP_SEGS]; static char hp_k[3][2][24];
+// G: the dot shows the force felt, right in a left turn and up under braking. Along the car from the slope of the
+// speed readings (Car.spd_*, whole km/h, so fitted over the last G_FIT s); across from yaw rate x speed.
+#define G_CX 1060
+#define G_CY 255
+#define G_R 130                                        /* the panel: 1.25 g */
+#define G_PX 104                                       /* px per g: the 1 g ring */
+#define G_FIT 0.6
+#define G_TAU 0.3
+static double g_lat, g_lon, g_pk; static int g_ok, g_dx, g_dy, g_on=-1;     // g_dx..g_on: the dot as last drawn (g_on -1: not yet)
+static void hp_reset(void){ hp_pk[0]=hp_pk[1]=0; g_pk=0; }
 static double hp_ang(int d,double v){ return (210-240*v/HP_MAX[d])*M_PI/180; }
 static void hp_pt(int d,double r,double a,int*x,int*y){ *x=HP_CX[d]+(int)lround(r*cos(a)); *y=HP_CY-(int)lround(r*sin(a)); }
 static void hp_seg(int d,int i,Col c){ double st=HP_MAX[d]/HP_SEGS, a0=hp_ang(d,i*st), a1=hp_ang(d,(i+0.8)*st); int x[4],y[4];
-  hp_pt(d,HP_R,a0,&x[0],&y[0]); hp_pt(d,HP_R,a1,&x[1],&y[1]); hp_pt(d,HP_R-16,a1,&x[2],&y[2]); hp_pt(d,HP_R-16,a0,&x[3],&y[3]);
+  hp_pt(d,HP_R,a0,&x[0],&y[0]); hp_pt(d,HP_R,a1,&x[1],&y[1]); hp_pt(d,HP_R-HP_T,a1,&x[2],&y[2]); hp_pt(d,HP_R-HP_T,a0,&x[3],&y[3]);
   tri(x[0],y[0],x[1],y[1],x[2],y[2],c); tri(x[0],y[0],x[2],y[2],x[3],y[3],c); }
-static void hp_enter(void){ header_static("HP AND TORQUE"); memset(hp_st,255,sizeof hp_st); memset(hp_k,0,sizeof hp_k);
+static void ring(int cx,int cy,int r,Col c){ int n=(int)(2*M_PI*r);
+  for(int k=0;k<n;k++){ double a=2*M_PI*k/n; rect(cx+(int)lround(r*cos(a))-1,cy+(int)lround(r*sin(a))-1,2,2,c); } }
+// the G panel, redrawn whole when the dot moves: the same pixels everywhere else, so the encoder sees only the dot
+static void g_panel(int dx,int dy,int on){ disc(G_CX,G_CY,G_R,PANEL); ring(G_CX,G_CY,G_PX/2,OFF); ring(G_CX,G_CY,G_PX,OFF);
+  rect(G_CX-G_R+8,G_CY-1,2*G_R-16,2,OFF); rect(G_CX-1,G_CY-G_R+8,2,2*G_R-16,OFF);
+  text(&FONT_SML,G_CX+G_PX/2+5,G_CY-6,".5",110); text(&FONT_SML,G_CX+G_PX+5,G_CY-6,"1",110);
+  disc(G_CX+dx,G_CY+dy,12,on?RED:OFF); }
+static double g_long(const Car*c){ int n=c->spd_n; if(n<4)return NAN; double tl=c->spd_t[(n-1)%SPD_N], t0=0;
+  if(c->t-tl>1)return NAN;                                                              // speed not being read
+  double st=0,sv=0,stt=0,stv=0; int m=0;
+  for(int k=0;k<n&&k<SPD_N;k++){ int i=(n-1-k)%SPD_N; double t=c->spd_t[i]-tl; if(t<-G_FIT)break; double v=c->spd_kmh[i];
+    st+=t; sv+=v; stt+=t*t; stv+=t*v; m++; t0=t; }
+  double den=m*stt-st*st; if(m<4||t0>-G_FIT/2||den<=0)return NAN;
+  return (m*stv-st*sv)/den/3.6/9.81; }                                                  // km/h per s -> g
+static void hp_enter(void){ header_static("HP, TORQUE AND G"); memset(hp_st,255,sizeof hp_st); memset(hp_k,0,sizeof hp_k); g_on=-1;
   for(int d=0;d<2;d++){ for(int v=0;v<=HP_MAX[d]+0.5;v+=40){ int maj=v%80==0, x0,y0,x1,y1; double a=hp_ang(d,v);
-      hp_pt(d,HP_R+4,a,&x0,&y0); hp_pt(d,HP_R+(maj?16:10),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
-      if(maj){ char b[8]; snprintf(b,sizeof b,"%d",v); hp_pt(d,HP_R+36,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
-    text_c(&FONT_MED,HP_CX[d],HP_CY+80,HP_UNIT[d],150); }
+      hp_pt(d,HP_R+4,a,&x0,&y0); hp_pt(d,HP_R+(maj?14:9),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
+      if(maj){ char b[8]; snprintf(b,sizeof b,"%d",v); hp_pt(d,HP_R+30,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
+    text_c(&FONT_MED,HP_CX[d],HP_CY+72,HP_UNIT[d],150); }
+  text_c(&FONT_SML,G_CX,G_CY-G_R-12,"BRAKING",110);
   text_c(&FONT_SML,640,472,"TURN: BOOST",110); }
+static void hp_text(int i,int j,int x,int y,int w,int h,const char*s,const Font*f,double k,int luma){ if(!strcmp(s,hp_k[i][j]))return;
+  strcpy(hp_k[i][j],s); rect(x-w/2,y-h,w,h+(k<1?6:8),BG); if(k<1)text_kc(f,x,y,s,luma,k); else text_c(f,x,y,s,luma); }
 static void hp_draw(const Car*c){ char b[24];
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN;
   double nm=pok(c,0x62,1)&&pok(c,0x63,2)?(c->pid[0x62].b[0]-125)/100.0*(c->pid[0x63].b[0]*256+c->pid[0x63].b[1]):xok(c,X_TQ_ACT,2)?xs16(c,X_TQ_ACT)/50.0:NAN;
-  int ok=c->have&&!isnan(nm)&&!isnan(rpm); double dt=c->t-hp_t, k=hp_ok&&dt>0&&dt<1?fmin(1,dt/HP_TAU):1; hp_t=c->t;
+  int ok=c->have&&!isnan(nm)&&!isnan(rpm); double dt=c->t-hp_t, k=hp_ok&&dt>0&&dt<1?fmin(1,dt/HP_TAU):1, kg=g_ok&&dt>0&&dt<1?fmin(1,dt/G_TAU):1; hp_t=c->t;
   if(ok){ double v[2]={fmax(0,nm*rpm/7121),fmax(0,nm*0.737562)};
     for(int d=0;d<2;d++){ hp_v[d]+=(v[d]-hp_v[d])*k; if(hp_v[d]>hp_pk[d])hp_pk[d]=hp_v[d]; } }
   hp_ok=ok;
@@ -1243,12 +1286,26 @@ static void hp_draw(const Car*c){ char b[24];
     for(int i=0;i<HP_SEGS;i++){ uint8_t s=i<n?1:i==pk?2:0; if(s==hp_st[d][i])continue; hp_st[d][i]=s;      // only segments that changed
       hp_seg(d,i,s==1?RED:s==2?WHT:rgb(58,20,20)); }
     if(ok)snprintf(b,sizeof b,"%.0f",hp_v[d]); else strcpy(b,"--");
-    if(strcmp(b,hp_k[d][0])){ strcpy(hp_k[d][0],b); rect(HP_CX[d]-160,HP_CY-88,320,122,BG); text_c(&FONT_BIG,HP_CX[d],HP_CY+30,b,ok?235:110); }
+    hp_text(d,0,HP_CX[d],HP_CY+25,236,80,b,&FONT_BIG,HP_K,ok?235:110);
     if(hp_pk[d]>0.5)snprintf(b,sizeof b,"PEAK %.0f",hp_pk[d]); else strcpy(b,"PEAK --");
-    if(strcmp(b,hp_k[d][1])){ strcpy(hp_k[d][1],b); rect(HP_CX[d]-110,HP_CY+98,220,28,BG); text_c(&FONT_SML,HP_CX[d],HP_CY+118,b,170); } }
+    hp_text(d,1,HP_CX[d],HP_CY+106,180,20,b,&FONT_SML,1,170); }
+  // G: yaw rate (deg/s, left positive) x speed is the pull to the left; felt to the right, so the dot goes right
+  double lon=g_long(c), kmh=c->spd_n?c->spd_kmh[(c->spd_n-1)%SPD_N]:NAN, yaw=xok(c,X_YAW,2)?xs16(c,X_YAW)/5.0:NAN;
+  double lat=isnan(yaw)||isnan(kmh)?0:yaw*M_PI/180*kmh/3.6/9.81;
+  int gok=c->have&&!isnan(lon)&&fabs(lon)<2&&fabs(lat)<2;                                // more than 2 g is a bad reading, not the car
+  if(gok){ g_lat+=(lat-g_lat)*kg; g_lon+=(lon-g_lon)*kg; double m=hypot(g_lat,g_lon); if(m>g_pk)g_pk=m; } else g_lat=g_lon=0;
+  g_ok=gok;
+  { double x=g_lat*G_PX, y=g_lon*G_PX, m=hypot(x,y), lim=G_R-14; if(m>lim){ x*=lim/m; y*=lim/m; }      // accelerating pushes you back: down
+    int dx=(int)lround(x), dy=(int)lround(y);
+    if(dx!=g_dx||dy!=g_dy||gok!=g_on){ g_dx=dx; g_dy=dy; g_on=gok; g_panel(dx,dy,gok); } }
+  if(gok)snprintf(b,sizeof b,"%.2f G",hypot(g_lat,g_lon)); else strcpy(b,"-- G");
+  hp_text(2,0,G_CX,G_CY+G_R+46,300,36,b,&FONT_MED,1,gok?235:110);
+  if(g_pk>0.005)snprintf(b,sizeof b,"PEAK %.2f",g_pk); else strcpy(b,"PEAK --");
+  hp_text(2,1,G_CX,G_CY+G_R+80,220,20,b,&FONT_SML,1,170);
   header(c); }
-static int hp_wants(uint8_t*want,uint8_t*xw){ want[0x0C]=want[0x62]=R_FAST; want[0x63]=R_SLOW;
+static int hp_wants(uint8_t*want,uint8_t*xw){ want[0x62]=want[0x0D]=R_FAST; want[0x0C]=R_MED; want[0x63]=R_SLOW;
   if(!offered(0x62)||!offered(0x63))xw[X_TQ_ACT]=R_FAST;
+  xw[X_YAW]=R_FAST; xw[X_LATG]=xw[X_LATG2]=R_SLOW;
   return 0; }
 
 // The stop-light question, in the background: for the first 3 minutes of each standstill (after the car has moved
@@ -1506,7 +1563,7 @@ enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRO
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
-  { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP AND TORQUE",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
+  { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP, TORQUE AND G",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
   { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },

@@ -35,6 +35,7 @@ enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_OIL_P, X_BATT_SOC, X_BATT_V, X_BAT
        X_COUPLING, X_WH_FR, X_WH_FL, X_WH_RR, X_WH_RL,               //   rear coupling, the four wheel speeds
        X_BOOST_AIR_T, X_CAC_T, X_TIP, X_MCT, X_FAN,                 // POWER, powertrain: the air path and the radiator fan
        X_OUT_T,                                                      // outside air from the bumper sensor (01 46 follows the intake)
+       X_YAW, X_LATG, X_LATG2,                                       // BOOST's G meter: ABS module yaw rate, and its lateral g (two candidates)
        X_PROBE,                                                      // TESTS > PROBE rewrites this one's module and identifier as it goes
        X_COUNT };
 // module (it answers on tx + 8), identifier (0: not known yet), name for logs, mode: 0 is 22 (two-byte identifier),

@@ -63,10 +63,10 @@ source (for example the adapter was replugged and the first questions went unans
 every 6 seconds, up to 8 times, keeping what it already found. That block in `logs/carN.gauge.log` is what
 to check when a tile reads wrong or stays at `--`.
 
-### HP AND TORQUE (BOOST's second page)
+### HP, TORQUE AND G (BOOST's second page)
 
-Turn the knob or tilt left/right on BOOST. Two dials after BMW's sport displays: hp 0-400 and lb-ft 0-480, 48 lit
-segments each, the peak as a white segment and a number below (press resets both). Torque is the engine computer's
+Turn the knob or tilt left/right on BOOST. Two dials after BMW's sport displays, hp 0-400 and lb-ft 0-480, 48 lit
+segments each, the peak as a white segment and a number below, and a G meter (press resets all three peaks). Torque is the engine computer's
 own figure, `01 62` (actual, % of reference) x `01 63` (reference torque), else the transmission's 7E1 `22 1EE4`
 (/50 Nm); hp = Nm x rpm / 7121. Read as fast as the bus allows and smoothed over 0.25 s so one odd answer does not
 set the peak.
@@ -77,6 +77,14 @@ tunes leave the torque model alone, others lower it so the transmission does not
 (262 lb-ft) at 10 psi and 2100 rpm through 1EE4. Expected on this tune at 22 psi: about 515 Nm (380 lb-ft) and
 330-340 hp at the crank for the tuner's ~280 at the wheels. A flat top while boost still climbs means the model is
 capped. The simulator's torque is a made-up model of this car (515 Nm at 22 psi, less above 4000 rpm), not data.
+
+The G meter's dot shows the force felt: up braking, down accelerating, right in a left turn; rings at 0.5 and 1 g,
+the edge 1.25 g. Along the car: the slope of the speed readings (`01 0D`, whole km/h, up to 20 a second) fitted over
+0.6 s. Across: yaw rate x speed, yaw from the ABS module 760 `22 2B0B` (signed / 5 deg/s, left positive, per OBDb's
+other Mazdas). Both smoothed over 0.3 s; over 2 g is dropped as a bad reading. Not checked on this car: the yaw
+rate's scale and sign, and 760 `22 2B11` / `22 3A51`, the module's own lateral g. `gauge` logs all three raw with the
+speed every 0.5 s while the page shows and the car moves (`g:` lines), to check against: a steady 90-degree turn
+at a known speed and radius, or the two lateral g candidates against yaw x speed.
 
 ## FUEL and CAR
 
@@ -313,4 +321,5 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug
 - The second screen, and switching screens by tilting
+- G meter: yaw rate scale and sign, the two lateral g candidates (the `g:` log lines)
 - HP AND TORQUE: whether `01 62`/`01 63` answer, and how they compare with 1EE4 and the tuner's figures

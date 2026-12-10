@@ -144,6 +144,8 @@ static void fill(double t){
     if(i==X_STEER){ int v=0x1ED7+(int)(wheel_deg*(0x2221-0x1ED7)/180); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }   // as the car: 180 degrees left = 2221
     if(i==X_BRAKE_P){ int v=brake?1800:40+(int)(3*w); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }
     if(i==X_AC){ d->b[0]=(uint8_t)ac; continue; }
+    if(i==X_YAW||i==X_LATG||i==X_LATG2){ double v=mph*0.447, yaw=v*tan(wheel_deg/15.5*M_PI/180)/2.7*180/M_PI, g=yaw*M_PI/180*v/9.81;   // a bicycle model: steering ratio 15.5, wheelbase 2.7 m
+      int r=i==X_YAW?(int)lround(yaw*5):i==X_LATG?(int)lround(g*4096):(int)lround(fabs(g)*50); d->b[0]=(uint8_t)(r>>8); d->b[1]=(uint8_t)r; d->n=2; continue; }
     if(i>=X_GEAR){ if(rpm>0||i==X_LEVER||(i>=X_WH_FR&&i<=X_WH_RL))power_x(i,d,kpa,load,iat,cool); else d->n=0; continue; }
     if(i>X_STEER){ d->n=0; car.xdead|=1ull<<i; continue; }               // the other candidates: refused, as most will be on the car
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=clampi((tire_psi+tire_off[i-X_TIRE_FL]+0.05*w2)*5,0,253);
