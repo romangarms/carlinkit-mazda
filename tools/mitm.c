@@ -39,6 +39,10 @@ static int toggle_on, toggle_req; static double last301, last_toggle;
 // and the toggle is ignored until the car gives the screen back (type 2 or 4). It does not come back by itself.
 // Holding the car's Home button takes the screen (type 1) and the car never sends the untake: going back to CarPlay
 // shows only as the hub's mode state turning from "car owns the screen" to "phone owns it" (2026-12-09, logs/car54).
+// It rebooted once more (2026-12-09, logs/car59, our screen up 18 s, reverse) with nothing after the borrow in the log.
+// Since then, while the car has the screen: no frame of ours is written, even one already read in the same pass; no key
+// frame is asked of the phone (the hub was handling that request while it tore the screen stream down, car52 ttyLog),
+// only 1 s after the screen is back if the phone has not sent one by itself; and the mirroring switch waits.
 static int car_screen, car_took, hub_car_owns;
 static void ask_toggle(const char*why){ if(now()-last_toggle<1.0)return; last_toggle=now(); toggle_req=1; LOG("toggle gesture: %s",why); }
 static void follow_ttylog(void){ static int fd=-1; static off_t pos; static char ln[400]; static int n; static double down; static int fired; static double lastopen;
@@ -92,7 +96,7 @@ static void pup_commands(int u){ FILE*f=fopen("/tmp/mitm.cmd","r"); if(!f)return
     else if(!strcmp(ln,"stopclip")){ pf_on=0; LOG("puppet: clip stopped after %lu frames",pf_sent); }
     else LOG("puppet: did not understand '%s'",ln); }
   fclose(f); unlink("/tmp/mitm.cmd"); }
-static void pup_clip(int u,const uint8_t*vh,int have_vh){ if(!pf_on||now()<pf_next)return; if(now()>=pf_end){ pf_on=0; LOG("puppet: clip finished after %lu frames",pf_sent); return; }
+static void pup_clip(int u,const uint8_t*vh,int have_vh){ if(!pf_on||car_screen||now()<pf_next)return; if(now()>=pf_end){ pf_on=0; LOG("puppet: clip finished after %lu frames",pf_sent); return; }
   const uint8_t*p=pf[pfi].p; uint32_t n=pf[pfi].n; if(pf_sent){ p+=pf[pfi].skip; n-=pf[pfi].skip; }      // parameter sets only the first time round
   uint32_t v[5]={pf_w,pf_h,0,n,1}; if(have_vh){ memcpy(v,vh,20); v[0]=pf_w; v[1]=pf_h; v[3]=n; }
   uint32_t hd[4]={0x55aa55aa,20+n,6,~6u}; if(writen(u,hd,16)||writen(u,v,20)||writen(u,p,n)){ LOG("puppet: video write failed"); pf_on=0; return; }
@@ -244,11 +248,14 @@ static int mir_video(int u,const uint8_t*vh,int have_vh,const uint8_t*p,uint32_t
   uint32_t hd[4]={0x55aa55aa,20+n,6,~6u}; mir_sent++; return writen(u,hd,16)||writen(u,v,20)||writen(u,p,n); }
 static uint32_t ps_len(const uint8_t*p,uint32_t n){ for(uint32_t i=0;i+4<n;i++) if(p[i]==0&&p[i+1]==0&&p[i+2]==1){ int t=p[i+3]&0x1f; if(t==1||t==5)return i>0&&p[i-1]==0?i-1:i; } return n; }
 static int has_nal(const uint8_t*p,uint32_t n,int want){ for(uint32_t i=0;i+4<n;i++) if(p[i]==0&&p[i+1]==0&&p[i+2]==1){ if((p[i+3]&0x1f)==want)return 1; i+=3; } return 0; }
-static void mir_begin(int to,int u){ if(to==MIR_TO_PHONE&&(mir_real_gone||mir_phone_off)){ // CarPlay is not running behind us: just end it
+// The switch itself runs in mir_tick, and not while the car has the screen (reverse camera): telling the car side "phone left,
+// phone back" then is the kind of surprise that rebooted the dongle. pup_hold is let go here so that a switch started
+// halfway through another one never keeps everything from passing while it waits.
+static void mir_begin(int to,int u){ (void)u; pup_hold=0; mir_state=to; mir_step=0; mir_at=now(); }
+static void mir_tick(int u,int h,const uint8_t*vh,int have_vh){ if((mir_state!=MIR_TO_MIRROR&&mir_state!=MIR_TO_PHONE)||now()<mir_at||car_screen)return;
+  if(mir_step==0&&mir_state==MIR_TO_PHONE&&(mir_real_gone||mir_phone_off)){ // CarPlay is not running behind us: just end it
     pup_hold=0; mir_block=0; mir_real_gone=0; pup_send(u,4,0,0); mir_state=MIR_IDLE; LOG("mirror: ended; the phone's CarPlay was not running, so the car side is told the phone left");
     if(mir_phone_off)phone_carplay_on("mirroring ended"); return; }
-  mir_state=to; mir_step=0; mir_at=now(); }
-static void mir_tick(int u,int h,const uint8_t*vh,int have_vh){ if((mir_state!=MIR_TO_MIRROR&&mir_state!=MIR_TO_PHONE)||now()<mir_at)return;
   if(mir_step==0){ pup_hold=1; mir_block=1; pup_send(u,4,0,0); LOG("mirror: switching to %s: told the car side the phone left",mir_state==MIR_TO_MIRROR?"the mirrored screen":"CarPlay"); mir_at=now()+0.6; }
   else if(mir_step==1){ uint8_t a[8]={3,0,0,0,1,0,0,0}, b[4]={7,0,0,0}; pup_send(u,2,a,8); pup_send(u,3,b,4); mir_at=now()+1.0; }
   else if(mir_step==2){ uint8_t b[4]={8,0,0,0}; if(have_snap10)pup_send(u,0x10,snap10,24); pup_send(u,3,b,4); mir_at=now()+0.3; }
@@ -307,7 +314,7 @@ int main(int argc,char**argv){
     struct pollfd pl={ls,POLLIN,0}; if(poll(&pl,1,500)<=0)continue;
     int h=accept(ls,0,0); if(h<0)continue; int u=uconnect(upath); if(u<0){LOG("upstream connect failed");close(h);continue;}
     LOG("hub connected; upstream connected");
-    uint8_t vh[20]; int have_vh=0; unsigned long phonevid=0; int injecting=0, fi=0, donecycle=0, waitkey=0, askedkey=0, manual=0, src_live=0, live_wait_key=0, fail=0; unsigned long livesent=0; double nextf=0, injstart=0; phone_sps.n=phone_pps.n=0;
+    uint8_t vh[20]; int have_vh=0; unsigned long phonevid=0; int injecting=0, fi=0, donecycle=0, waitkey=0, askedkey=0, manual=0, src_live=0, live_wait_key=0, fail=0; unsigned long livesent=0; double nextf=0, injstart=0, key_after_car=0; int car_screen_was=car_screen; phone_sps.n=phone_pps.n=0;
     while(now()<end&&!stopflag){
       int tmo=toggle_on?80:250; if(injecting&&!src_live){double d=nextf-now(); tmo=d<=0?0:(int)(d*1000);} 
       pup_commands(u); pup_clip(u,vh,have_vh); if(pf_on){ double d=pf_next-now(); int m=d<=0?0:(int)(d*1000); if(m<tmo)tmo=m; }
@@ -319,6 +326,11 @@ int main(int argc,char**argv){
       else if(mir_fd>=0&&(p[5].revents&(POLLIN|POLLHUP|POLLERR)))mir_read(u,vh,have_vh);
       if(p[1].revents&POLLIN){ uint8_t b[65536]; ssize_t r=read(u,b,sizeof b); if(r<=0){LOG("upstream closed");break;} if(relay_up(h,b,r)){LOG("hub write failed");break;} up2hub+=r; }
       else if(p[1].revents&(POLLHUP|POLLERR)){LOG("upstream hung up");break;}
+      // the car taking the screen is acted on here, before a live frame read later in this same pass could still be sent
+      if(car_took){ car_took=0;
+        if(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR){ mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("the car took the screen: mirroring put away, the switch back waits until the car gives it back"); }
+        if(injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } src_live=0;
+          injecting=0; manual=0; donecycle=1; waitkey=1; key_after_car=0; LOG("the car took the screen: back to the phone's video once it sends a key frame, toggle again to return"); } }
       if(p[0].revents&POLLIN){ uint32_t hd[4]; if(readn(h,hd,16)){LOG("hub closed");break;}
         if((hd[0]!=0x55aa55aa&&hd[0]!=0x55bb55bb)||hd[3]!=~hd[2]){LOG("bad header from hub %08x %08x %08x - stopping",hd[0],hd[1],hd[2]);break;}
         uint32_t len=hd[1],type=hd[2]; uint8_t*data=0; if(len){if(len>(64u<<20)){LOG("absurd len");break;} data=malloc(len); if(readn(h,data,len)){free(data);LOG("short payload");break;}}
@@ -361,7 +373,7 @@ int main(int argc,char**argv){
           else if(mir_phone_off||mir_state!=MIR_IDLE){ stop=injecting&&src_live; LOG("live source asked for mirroring: already on"); }
           else { stop=injecting&&src_live; phone_carplay_off(); } }
         else if(ctl){ LOG("live source asked for CarPlay"); stop=injecting&&src_live; }   // length 0 + 'C': the CARPLAY tile
-        else if(injecting&&src_live&&have_vh){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);
+        else if(injecting&&src_live&&have_vh&&!car_screen){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);
           if(lp.n&&!force&&!ps_same(&lp,&phone_pps)){ char a[210],b[210]; ps_hex(&lp,a); ps_hex(&phone_pps,b); LOG("live source PPS %s differs from the phone's %s: not showing it",a,b); stop=1; }
           else if(on&&(!live_wait_key||key)){ live_wait_key=0; uint32_t hd[4]={0x55aa55aa,20+on,6,~6u}; uint8_t v[20]; memcpy(v,vh,20); memcpy(v+12,&on,4);
             if(writen(u,hd,16)||writen(u,v,20)||writen(u,o,on)){ LOG("inject write failed"); fail=1; }
@@ -370,10 +382,9 @@ int main(int argc,char**argv){
         free(au); if(fail)break;
         if(stop){ if(live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } injecting=0; manual=0; src_live=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("back to the phone's video (asked it for a key frame)"); } }
       if(mir_phone_off&&mir_state==MIR_IDLE&&now()>mir_off_until)phone_carplay_on("no mirroring started");
-      if(car_took){ car_took=0;
-        if(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR){ mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("the car took the screen: mirroring put away"); }
-        if(injecting){ if(src_live&&live_fd>=0){ uint8_t c='P'; if(write(live_fd,&c,1)<0){} } src_live=0;
-          injecting=0; manual=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("the car took the screen: back to the phone's video, toggle again to return"); } }
+      if(car_screen!=car_screen_was){ car_screen_was=car_screen; if(!car_screen&&waitkey)key_after_car=now()+1.0; }
+      if(key_after_car&&now()>=key_after_car){ key_after_car=0;
+        if(waitkey&&!car_screen){ uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("the screen is back but the phone sent no key frame: asked it for one"); } }
       if(toggle_on){ follow_ttylog();
         if(toggle_req&&car_screen){ toggle_req=0; LOG("toggle ignored: the car has the screen"); }
         if(toggle_req&&mir_phone_off&&mir_state==MIR_IDLE){ toggle_req=0; phone_carplay_on("call decline held while waiting for mirroring"); }
@@ -390,7 +401,7 @@ int main(int argc,char**argv){
           else { injecting=1; manual=1; waitkey=0; fi=0; nextf=now(); injstart=now(); LOG("toggle: showing injected video until toggled back"); } } }
       if(injecting&&!manual&&dur>0&&now()-injstart>=dur){ injecting=0; donecycle=1; waitkey=1; uint32_t k[5]={0x55aa55aa,4,8,~8u,12};
         writen(h,k,20); LOG("injection window over after %lu frames; asked the phone for a key frame and resumed pass-through",sent); }
-      if(injecting&&!src_live&&have_vh&&now()>=nextf){ Frame*f=&frames[fi]; uint32_t hd[4]={0x55aa55aa,20+f->n,6,~6u}; uint8_t v[20]; memcpy(v,vh,20); memcpy(v+12,&f->n,4);
+      if(injecting&&!src_live&&have_vh&&!car_screen&&now()>=nextf){ Frame*f=&frames[fi]; uint32_t hd[4]={0x55aa55aa,20+f->n,6,~6u}; uint8_t v[20]; memcpy(v,vh,20); memcpy(v+12,&f->n,4);
         if(writen(u,hd,16)||writen(u,v,20)||writen(u,f->p,f->n)){LOG("inject write failed");break;}
         sent++; if(sent<=3||sent%150==0)LOG("-> injected frame #%lu (%u bytes%s)",sent,f->n,f->key?", key":"");
         fi=(fi+1)%nframes; nextf+=1.0/fps; if(nextf<now()-0.5)nextf=now(); }

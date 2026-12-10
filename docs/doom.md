@@ -91,4 +91,8 @@ a turn right. `730 22 3302` was the only value that moved one way for left and t
 Shifting into reverse while DOOM (or any of our screens) showed rebooted the dongle (2026-12-08, `logs/car42`). The
 car borrows the screen for the camera (AirPlayModeChanges screen type 3), and `mitm` kept sending our frames.
 With CarPlay showing, reverse works (car19). `mitm` now hands the screen back to the phone the moment the car
-borrows or takes it, and ignores the toggle until the car gives it back. Not yet tried in the car.
+borrows or takes it, and ignores the toggle until the car gives it back. That worked in car52, car55 and car57,
+but reverse after 18 s of our screen rebooted the dongle once more (2026-12-09, car59). Since then `mitm` also writes no
+frame of ours while the car has the screen, and no longer asks the phone for a key frame at the moment of the borrow (the
+hub was still handling that request while it tore its screen stream down); it asks only if none has come 1 s after the
+screen is back. Not yet tried in the car.
