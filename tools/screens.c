@@ -68,7 +68,7 @@ static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60
 // top row shared by every screen: title left, clock centre, status right
 static int hdr_temps=1; static char hdr_k[96];          // the header shows the four temperatures (all but BOOST); what it last drew
 static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_SML,60,42,title,150); hdr_k[0]=0; }
-static void hdr_icons(int k,int cx,int cy,Col c);       // further down, with the other shapes
+static void hdr_icons(int k,int cx,int cy,Col c,Col bg);       // further down, with the other shapes
 // Four temperatures, F: below the first figure too cold for a full-boost pull (blue; all grey = go), from the second getting warm (amber), from
 // the third stop (red); grey between. Coolant: the cluster's needle moves from about 220. Oil: grey from 170 means
 // warm enough for a full-boost pull to redline; a turbo engine runs 200-230 driven hard. Trans: Mazda's runs hot, so late. IAT2: as POWERTRAIN's charge air (none is too cold).
@@ -88,7 +88,7 @@ static void header(const Car*c){ char b[32];
   rect(806,8,434,50,BG); int x=1224;                                                   // right to left: IAT2, trans, oil, coolant
   for(int i=T_COUNT-1;i>=0;i--){ if(c->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d",c->tile[i]);
     x-=text_w(&FONT_SML,b); text(&FONT_SML,x,43,b,c->tile[i]==NOVAL?110:220);
-    hdr_icons(i,x-23,33,lv[i]<0?OFF:lv[i]==0?VAC:lv[i]==1?GRY:lv[i]==2?AMB:RED); x-=56; }
+    hdr_icons(i,x-23,33,lv[i]<0?OFF:lv[i]==0?VAC:lv[i]==1?GRY:lv[i]==2?AMB:RED,BG); x-=56; }
 }
 
 
@@ -103,11 +103,11 @@ static void tri(int x0,int y0,int x1,int y1,int x2,int y2,Col c){       // fille
       if((y<py[i]&&y<py[j])||(y>py[i]&&y>py[j]))continue; double x=px[i]+(double)(y-py[i])*(px[j]-px[i])/(py[j]-py[i]); if(x<a)a=x; if(x>b)b=x; }
     if(b>=a)rect((int)(a+0.5),y,(int)(b-a+0.5)+1,1,c); } }
 // the header's temperature icons, about 30 px: thermometer (coolant), oil can, gear (trans), intercooler fins (IAT2)
-static void hdr_icons(int k,int cx,int cy,Col c){
+static void hdr_icons(int k,int cx,int cy,Col c,Col bg){   // bg: what the holes show
   if(k==T_COOLANT){ rect(cx-3,cy-14,7,18,c); disc(cx,cy+7,7,c); for(int i=0;i<3;i++){ rect(cx-13,cy-11+i*6,6,3,c); rect(cx+8,cy-11+i*6,6,3,c); } }
   else if(k==T_OIL){ rect(cx-11,cy-3,17,11,c); rect(cx-5,cy-7,6,4,c); rect(cx-15,cy-1,4,7,c); tri(cx+5,cy-3,cx+14,cy-9,cx+5,cy+3,c); disc(cx+13,cy+6,3,c); }
-  else if(k==T_TRANS){ for(int i=0;i<8;i++){ double a=i*M_PI/4; rect(cx+(int)(11*cos(a))-3,cy+(int)(11*sin(a))-3,7,7,c); } disc(cx,cy,10,c); disc(cx,cy,4,BG); }
-  else { rect(cx-13,cy-9,26,19,c); for(int i=0;i<4;i++)rect(cx-9+i*6,cy-6,2,13,BG); } }
+  else if(k==T_TRANS){ for(int i=0;i<8;i++){ double a=i*M_PI/4; rect(cx+(int)(11*cos(a))-3,cy+(int)(11*sin(a))-3,7,7,c); } disc(cx,cy,10,c); disc(cx,cy,4,bg); }
+  else { rect(cx-13,cy-9,26,19,c); for(int i=0;i<4;i++)rect(cx-9+i*6,cy-6,2,13,bg); } }
 
 // ---------------------------------------------------------------- screen 1: boost
 #define BAR_X 60
@@ -119,6 +119,7 @@ static void hdr_icons(int k,int cx,int cy,Col c){
 #define PX_PER_PSI (1160/(PSI_MAX-PSI_MIN))
 static const char*TILE[T_COUNT]={"COOLANT","OIL","TRANS","IAT2"};
 static double peak_psi;
+static int bs_lv[T_COUNT];                              // the colour level each tile's icon was last drawn in
 static int bs_page, bs_flip;                           // BOOST's pages: 0 the pressure, 1 hp and torque (turn or tilt left/right to switch)
 enum { G3_G, G3_BOOST, G3_RPM, G3_N }; static int g3, g3_flip;   // page 1's third gauge (tilt up/down); tilted to another since the last frame
 static void hp_enter(void); static void hp_draw(const Car*c); static int hp_wants(uint8_t*want,uint8_t*xw); static void hp_reset(void);
@@ -127,7 +128,7 @@ static void boost_enter(void){
   header_static("BOOST");
   text(&FONT_MED,612,215,"PSI",150);
   for(int p=-10;p<=25;p+=5){ char b[8]; snprintf(b,sizeof b,"%d",p); int x=BAR_X+(int)((p-PSI_MIN)*PX_PER_PSI); rect(x-1,BAR_Y+BAR_H+4,2,8,OFF); text_c(&FONT_SML,x,BAR_Y+BAR_H+36,b,150); }
-  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); }
+  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); bs_lv[i]=-2; }
 }
 static int boost_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ bs_page^=1; bs_flip=1; return 1; }
@@ -149,9 +150,11 @@ static void boost_draw(const Car*v){ char b[48];
   rect(BAR_X+(int)((0-PSI_MIN)*PX_PER_PSI)-3,BAR_Y-6,3,BAR_H+12,WHT);                       // zero line
   rect(BAR_X-6,BAR_Y-18,1176,10,BG);                                                       // peak marker strip
   if(v->have&&peak_psi>0.2){ int x=BAR_X+(int)((peak_psi-PSI_MIN)*PX_PER_PSI); if(x>BAR_X+1160)x=BAR_X+1160; rect(x-4,BAR_Y-18,8,10,WHT); }
-  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x+10,414,255,48,PANEL);                 // tiles
+  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x+10,414,205,48,PANEL);                 // tiles
     if(v->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d~F",v->tile[i]);
-    text(&FONT_MED,x+14,456,b,v->tile[i]==NOVAL?110:235); }
+    text(&FONT_MED,x+14,456,b,v->tile[i]==NOVAL?110:235);
+    int lv=temp_level(i,v->tile[i]); if(lv!=bs_lv[i]){ bs_lv[i]=lv; rect(x+222,400,48,48,PANEL);   // the header's icon and colours, redrawn on a change
+      hdr_icons(i,x+245,424,lv<0?OFF:lv==0?VAC:lv==1?GRY:lv==2?AMB:RED,PANEL); } }
   header(v);
 }
 
