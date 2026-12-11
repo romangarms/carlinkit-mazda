@@ -4,7 +4,7 @@
 //
 //   gauge [-s socket, default /tmp/gauge.sock] [-f frames per second, default 10]
 //         [-demo  made-up values instead of OBD]  [-o file.h264 -n frames  write a stream to a file and exit]
-//         [-t file  where the fuel totals are kept, default /mnt/UPAN/trips.txt]  [-nobg  ask the car nothing while hidden]
+//         [-t file  where the fuel totals are kept, default /mnt/UPAN/trips.txt]  [-tw file  write them there instead (car mode: RAM, desk.sh logsync copies them)]  [-nobg  ask the car nothing while hidden]
 //         [-c file  settings, default /mnt/UPAN/settings.txt]
 //         [-screen name  start on that screen]  [-parked  demo: the car stands still]
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
@@ -398,7 +398,7 @@ static int wr(int s,const void*b,size_t n){ const char*p=b; while(n){ ssize_t r=
 
 // ---------------------------------------------------------------- main thread: screens, encoder, injector
 static Car view;                                      // the main thread's copy of pub (static: 8 KB is a lot for the stack of a small machine)
-static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt"; static double save_at;
+static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt",*trips_w; static double save_at;
 // The fuel totals on the stick: written to a new file, synced, then renamed over the old one, so pulling the power
 // mid-write leaves the previous copy.
 static void totals_load(void){ char b[2048]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); return; }
@@ -407,10 +407,18 @@ static int quiet;                                     // the engine is off: writ
 static void totals_save(void){ char b[2048],tmp[300]; static int logged;
   if(!keep_totals||quiet||now()<save_at)return; save_at=now()+30;
   int n=screen_save(b,sizeof b); if(n<=0)return;
-  snprintf(tmp,sizeof tmp,"%s.new",trips); FILE*f=fopen(tmp,"w");
+  const char*to=trips_w?trips_w:trips; snprintf(tmp,sizeof tmp,"%s.new",to); FILE*f=fopen(tmp,"w");
   if(!f){ if(!logged++)LOG("cannot write %s (%s); fuel totals are not kept",tmp,strerror(errno)); return; }
   int ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
-  if(ok&&!rename(tmp,trips)){ if(!logged++)LOG("fuel totals saved to %s (every 30 s while they change)",trips); } else if(!logged++)LOG("writing %s failed",trips); }
+  if(ok&&!rename(tmp,to)){ if(!logged++)LOG("fuel totals saved to %s (every 30 s while they change)",to); } else if(!logged++)LOG("writing %s failed",to); }
+// In car mode the stick is read-only except for a moment once a minute (desk.sh logsync, docs/stick.md). Writing
+// anything else takes logsync's lock (/tmp/stick.lock, a directory) and makes the stick writable just for that.
+static int stick_ro(void){ char b[4096]; int n=-1; FILE*f=fopen("/proc/mounts","r"); if(f){ n=(int)fread(b,1,sizeof b-1,f); fclose(f); } if(n<0)n=0; b[n]=0;
+  char*m=strstr(b," /mnt/UPAN "); if(!m)return -1; m=strchr(m+11,' '); return m&&!strncmp(m+1,"ro",2)&&(m[3]==','||m[3]==' '); }
+static int stick_open(void){ int i; for(i=0;i<20&&mkdir("/tmp/stick.lock",0755);i++)usleep(500000);   // -2: no lock; else was it read-only
+  if(i==20){ LOG("the stick is busy (no lock in 10 s)"); return -2; }
+  int was=stick_ro(); if(was==1&&system("mount -o remount,rw /mnt/UPAN 2>/dev/null"))LOG("stick read-only and could not be made writable"); return was; }
+static void stick_close(int was){ if(was==-2)return; sync(); if(was==1&&system("mount -o remount,ro /mnt/UPAN 2>/dev/null"))LOG("stick could not be made read-only again"); rmdir("/tmp/stick.lock"); }
 // settings.txt on the stick: read once at start, rewritten (the same safe way) when the SETTINGS screen changes one
 static const char*settings="/mnt/UPAN/settings.txt", *desk_sh; static int keep_settings;
 static void settings_load(void){ char b[4096]; size_t n=0; FILE*f=fopen(settings,"r");
@@ -419,13 +427,12 @@ static void settings_load(void){ char b[4096]; size_t n=0; FILE*f=fopen(settings
 static void settings_save(void){ char b[4096],tmp[300]; int n=screen_settings_save(b,sizeof b);
   nobg=nobg_arg||!screen_setting("fuel_background");
   if(!keep_settings)return; if(n<=0){ LOG("settings do not fit; not saved"); return; }
-  // engine off: desk.sh logsync has made the stick read-only; writable just for this, then read-only (clean) again
-  if(quiet&&system("mount -o remount,rw /mnt/UPAN 2>/dev/null"))LOG("stick read-only and could not be made writable");
+  int was=stick_open(); if(was==-2)return;
   snprintf(tmp,sizeof tmp,"%s.new",settings); FILE*f=fopen(tmp,"w"); int ok=0;
   if(!f)LOG("cannot write %s (%s); settings not saved",tmp,strerror(errno));
   else { ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
     if(!ok||rename(tmp,settings)){ LOG("writing %s failed",settings); ok=0; } }
-  if(quiet){ sync(); if(system("mount -o remount,ro /mnt/UPAN 2>/dev/null"))LOG("stick could not be made read-only again"); }
+  stick_close(was);
   if(!ok)return;
   LOG("settings saved to %s: ssh %d airplay %d fuel_background %d nav_fix %d",settings,screen_setting("ssh"),screen_setting("airplay"),screen_setting("fuel_background"),screen_setting("nav_fix"));
   // desk.sh apply runs detached (forked twice), so it never becomes a zombie and waitpid for doom stays exact
@@ -487,14 +494,13 @@ static void pull_log(const Car*c,uint8_t*w,int f){ static double last; char b[30
 static int eject; static double eject_at;              // EJECT asked (ACT_EJECT): quiet whatever the engine does, until ACT_EJECT_CANCEL
 static void quiet_enter(const char*why){ if(quiet)return; save_at=0; totals_save(); LOG("%s",why);
   FILE*q=fopen("/tmp/quiet","w"); if(q)fclose(q); quiet=1; sync(); }
-// EJECT: how far the stick is from safe to pull, from /proc/mounts once a second (desk.sh logsync remounts it)
+// EJECT: how far the stick is from safe to pull, once a second: safe once desk.sh logsync has made its last copy
+// (/tmp/stick_safe) and /proc/mounts shows the stick read-only
 static int stick_state(void){ static double next, for_at; static int st, logged=-1; if(!eject)return STICK_IN_USE;
   if(for_at!=eject_at){ for_at=eject_at; next=0; logged=-1; }                     // a new EJECT: nothing cached from the last one
   if(now()<next)return st; next=now()+1;
-  char b[4096]; int n=-1; FILE*f=fopen("/proc/mounts","r"); if(f){ n=(int)fread(b,1,sizeof b-1,f); fclose(f); } if(n<0)n=0; b[n]=0;
-  char*m=strstr(b," /mnt/UPAN "); if(!m)st=STICK_NONE;
-  else { m=strchr(m+11,' '); st=m&&!strncmp(m+1,"ro",2)&&(m[3]==','||m[3]==' ')?STICK_SAFE:now()-eject_at>10?STICK_BUSY:STICK_WAIT; }
-  { if(st!=logged){ logged=st; if(st==STICK_SAFE)LOG("eject: the stick is read-only, safe to pull"); else if(st==STICK_BUSY)LOG("eject: the stick is still writable after 10 s (car.log lists programs with files open on it)"); else if(st==STICK_NONE)LOG("eject: no stick mounted"); } }
+  int ro=stick_ro(); st=ro<0?STICK_NONE:ro==1&&!access("/tmp/stick_safe",F_OK)?STICK_SAFE:now()-eject_at>10?STICK_BUSY:STICK_WAIT;
+  if(st!=logged){ logged=st; if(st==STICK_SAFE)LOG("eject: last copy made, the stick is read-only, safe to pull"); else if(st==STICK_BUSY)LOG("eject: not safe after 10 s (car.log says why)"); else if(st==STICK_NONE)LOG("eject: no stick mounted"); }
   return st; }
 static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid*r=&c->pid[0x0C];
   if(eject)return;                                                                // EJECT holds quiet, engine or not
@@ -565,7 +571,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atof(argv[++i]); else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
-    else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
+    else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-tw")&&i+1<argc)trips_w=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
     else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1;
     else if(!strcmp(argv[i],"-doom")&&i+1<argc)doom_prog=argv[++i]; else if(!strcmp(argv[i],"-wad")&&i+1<argc)doom_wad=argv[++i]; }
   { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge

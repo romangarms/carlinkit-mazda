@@ -22,8 +22,9 @@ if [ -f $U/car_test.txt ] && [ -x /tmp/desk.sh ]; then
   if [ $c -ge 3 ]; then
     echo "`date`: three car tests in a row did not finish - skipped. Delete car_attempts to re-arm." >> $U/car_skipped.txt
   else
-    echo $((c+1)) > $U/car_attempts; sync
-    (/tmp/desk.sh car > /dev/null 2>&1; sleep 45; echo 0 > $U/car_attempts; sync) > /dev/null 2>&1 &
+    echo $((c+1)) > $U/car_attempts; sync; CAR=1
+    # car mode keeps the stick read-only between desk.sh logsync's once-a-minute copies, so the reset borrows a moment
+    (/tmp/desk.sh car > /dev/null 2>&1; sleep 45; /tmp/desk.sh onstick sh -c "echo 0 > $U/car_attempts") > /dev/null 2>&1 &
   fi
 fi
 
@@ -63,13 +64,16 @@ fi
     if [ ! -e /tmp/update_status ] && [ -e /tmp/.CarPlay_daemon_started ] && ! ps | grep -q "[p]hone_link_deamon.sh CarPlay"; then
       rm -f /tmp/.CarPlay_daemon_started
       /script/phone_link_deamon.sh CarPlay start > /dev/console 2>&1 &
-      echo "`cut -d' ' -f1 /proc/uptime`: phone-link launcher restarted" >> $U/linkfix.txt
+      echo "`cut -d' ' -f1 /proc/uptime`: phone-link launcher restarted" >> $U/linkfix.txt 2>/dev/null   # fails while read-only (car mode)
     fi
   done
 ) > /dev/null 2>&1 &
 
 # Everything below is slow, so it runs in the background and the updater is released at once.
 (
+# ssh.txt and the start-up snapshot are written under desk.sh logsync's lock: car mode keeps the stick read-only
+# outside its once-a-minute copies, and must not switch it while these files are open.
+mkdir /tmp/stick.lock 2>/dev/null; LOCKED=$?
 # ---- 1. SSH server (key-only, no passwords) ----
 # Always made ready, started only if ssh = on in settings.txt; the SETTINGS screen can start or stop it later.
 {
@@ -126,10 +130,11 @@ mkdir -p $D
   done
 } > $D/info.txt 2>&1
 sync
-# Paused while /tmp/quiet exists (gauge makes it 5 s after the engine stops): the stick may be pulled then, and a
-# write cut short damages its FAT. desk.sh logsync then makes it read-only, so this file must be closed; it restarts
-# once the stick is writable again.
-(
+[ $LOCKED = 0 ] && rmdir /tmp/stick.lock
+# Desk use only (no car_test.txt): it syncs every 2 s, and a write cut short by the power going damages the stick's
+# FAT. In car mode desk.sh logsync appends /tmp/ttyLog to logs/carN.log.ttylog once a minute instead.
+# Paused while /tmp/quiet exists.
+[ -n "$CAR" ] || (
   T=
   while [ -d $D ] && mount | grep -q " $U "; do
     if [ -e /tmp/quiet ]; then [ -n "$T" ] && { kill $T; T=; sync; }

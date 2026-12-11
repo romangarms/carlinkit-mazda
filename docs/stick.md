@@ -64,38 +64,41 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 | Path | Content |
 |---|---|
 | `ssh.txt` | Result of starting SSH |
-| `logs/N/` | One folder per start: `ttyLog_at_insert.txt`, `ttyLog_live.txt` (the dongle's own log, followed while the stick stays in), `dmesg.txt`, `info.txt` |
+| `logs/N/` | One folder per start: `ttyLog_at_insert.txt`, `dmesg.txt`, `info.txt`; without `car_test.txt` also `ttyLog_live.txt` (the dongle's own log, followed while the stick stays in) |
+| `logs/carN.log.ttylog` | Car mode: the dongle's own log from power-up on, appended once a minute |
 | `logs/carN.log` | Pass-through log of each in-car start: every message between the dongle's halves except video, audio (one line per audio stream instead), play-position updates and the car's GPS |
 | `logs/carN.gauge.log` | Adapter, engine computer, which requests were chosen, frame rate |
 | `logs/carN.mirror.log` | AirPlay receiver: connections, what the phone asked for, stream sizes |
-| `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level, rewritten every 30 s while they change |
+| `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level; in car mode copied from RAM once a minute when they changed |
 | `linkfix.txt` | A line each time the CarPlay launcher had to be restarted |
 | `car_attempts` | In-car starts begun but not finished; arming stops at 3. Reset by writing `0`, or re-run `make_stick.sh` |
 
-**Pulling the stick.** The car keeps the dongle powered, so the stick is pulled with the dongle running, and a
-write cut short damages the FAT (2026-12-09: after the reverse-gear reboot, the next drive's logs landed inside
-`ssh.txt` and `trips.txt`; the stick had to be reformatted). So once the engine has run and then been off for 5 s
-(rpm 0, or the engine computer silent), `gauge` saves the fuel totals, flushes, and creates `/tmp/quiet`. While it
-exists, nothing routine is written: `ttyLog_live.txt` pauses, `mitm` drops its message and audio lines, `gauge` its
-status lines and totals, `desk.sh` its log copies. Only events (a toggle, the car taking the screen, an error) are
-still logged. Everything resumes when the engine runs. Wait about 10 s after switching off, then pull the stick.
-Without the Tactrix (or with `gauge = off`) there is no engine reading and no quiet mode.
+**Pulling the stick.** The car keeps the dongle powered, so the stick is pulled with the dongle running, and the
+power can go at any moment. A write cut short damages the FAT (2026-12-09: the next drive's logs landed inside
+`ssh.txt` and `trips.txt`; 2026-12-10: corrupted again after switching off). Linux also marks a FAT stick "not
+properly unmounted" from mount until it is read-only or unmounted, and Windows then offers to repair it.
+
+So in car mode the stick is **read-only nearly all the time** (since 2026-12-10). `mitm`, `gauge` and `airmirror`
+log to RAM (`/tmp/log`), `gauge` keeps the fuel totals there, and `desk.sh logsync` makes the stick writable for
+about a second once a minute: it appends the new log lines and the dongle's own log (`carN.log.ttylog`), copies
+`trips.txt` if it changed, syncs, and remounts read-only. The rest of the minute nothing on the stick is open for
+writing. Anything else that must write (a SETTINGS change, `once.sh`'s start-up files and its `car_attempts` reset)
+takes the same lock, `/tmp/stick.lock`, through `desk.sh onstick`; logsync clears a lock older than 3 minutes.
+If the stick cannot go read-only, `car.log` lists the programs with files open on it. If BusyBox's `tail` cannot
+start at a byte offset, the programs log straight to the stick as before (`/tmp/log/direct` exists).
+
+**Engine off.** 5 s after the engine stops (rpm 0, or the engine computer silent) `gauge` creates `/tmp/quiet`:
+logsync makes one last copy at once, then writes nothing until the engine runs again. `mitm` and `gauge` also drop
+their routine lines meanwhile. Wait about 10 s after switching off, then pull the stick. Without the Tactrix (or
+with `gauge = off`) there is no engine reading: then the once-a-minute copies go on, and EJECT is the safe way.
 
 **EJECT, any time.** Holding Back for 5 s (anywhere, CarPlay included; `mitm` times it from the press and release in
-`/tmp/ttyLog`, `onButton: 0c, 224`) or the EJECT tile on Home opens the EJECT screen. It makes `/tmp/quiet` whatever
-the engine does and holds it, so the stick goes read-only as above, and it says when: FINISHING WRITES, then SAFE TO
-REMOVE THE STICK (green, `/proc/mounts` shows it read-only), or NOT SAFE YET (amber) if it is still writable after
-10 s. A press on the screen undoes it; otherwise it lasts until the next start. Without `gauge`, holding Back still
-makes `/tmp/quiet`, but nothing shows on screen.
-
-Stopping the writes was not enough: Linux marks a FAT stick "not properly unmounted" when it mounts it and clears
-the mark only on unmount or a switch to read-only, so Windows still offered to repair the stick (2026-12-10). So in
-car mode `mitm`, `gauge` and `airmirror` log to RAM (`/tmp/log`), and `desk.sh logsync` appends what is new to the
-stick every 3 s. With `/tmp/quiet` it makes a last copy and remounts the stick read-only, which clears the mark;
-`car.log` says "the stick is read-only (clean), safe to pull". If a program still has a file open on the stick it
-cannot, and `car.log` lists who. When the engine runs, the stick is made writable and the copies catch up. A
-SETTINGS change with the engine off makes it writable just for the save. If BusyBox's `tail` cannot start at a byte
-offset, the programs log straight to the stick as before (`/tmp/log/direct` exists).
+`/tmp/ttyLog`, `onButton: 0c, 224`) or the EJECT tile on Home opens the EJECT screen. It makes `/tmp/quiet` and
+holds it whatever the engine does: logsync writes what was waiting at once, then nothing more. The screen says
+FINISHING WRITES, then SAFE TO REMOVE THE STICK (green) once logsync has made that last copy (`/tmp/stick_safe`) and
+`/proc/mounts` shows the stick read-only, or NOT SAFE YET (amber) if that has not happened in 10 s. A press on the
+screen undoes it; otherwise it lasts until the next start. Without `gauge`, holding Back still makes `/tmp/quiet`,
+but nothing shows on screen.
 
 The logs hold the phone's name, Bluetooth address and GPS positions. Keep them out of the repository.
 `probe/` (flash backup, **contains this unit's activation data**) and `unpacked/` (vendor programs) exist only on a

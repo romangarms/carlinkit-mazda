@@ -6,7 +6,8 @@
 #   desk.sh pausetest                desk only: does borrowing the screen pause the phone's video, and what does it buy?
 #   desk.sh apply                     after settings.txt changed: start or stop the SSH server and the AirPlay receiver
 #   desk.sh tidy                      remove duplicate CarPlay launcher loops
-#   desk.sh logsync <stick car log>   (car mode starts it) copies the logs from RAM to the stick; read-only while quiet
+#   desk.sh logsync <stick car log>   (car mode starts it) logs and fuel totals to the stick once a minute; read-only between
+#   desk.sh onstick <command...>      run a command with the stick writable for a moment (under logsync's lock)
 #   desk.sh stop                      stop the test and give the socket back to the real fakeiOSDevice
 #   desk.sh status
 T=/tmp
@@ -87,7 +88,8 @@ car)
   # gauge reads settings.txt itself too (fuel_background) and rewrites it from its SETTINGS screen.
   if [ -x $T/gauge ] && setting gauge on; then
     NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
-    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} >> $GL 2>&1 &)
+    TW=""; [ -f $T/log/direct ] || TW="-tw $T/log/trips.txt"          # fuel totals to RAM; logsync copies them
+    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} $TW >> $GL 2>&1 &)
   fi
   # AirPlay receiver 25 s later, unless airplay = off in settings.txt
   setting airplay on && start_mirror 25
@@ -96,37 +98,62 @@ car)
   grep -q "hub connected" $L && echo "RESULT: hub is connected through the pass-through" || echo "RESULT: hub has not connected through the pass-through yet (it may have connected directly first)"
   } >> $L 2>&1
   sync
-  # save the dongle's own log next to ours (its start-up; once.sh follows the rest in logs/N/ttyLog_live.txt). Not
-  # while /tmp/quiet exists: the engine is off and the stick may be pulled.
+  # the dongle's own log next to ours: logsync appends all of it once a minute. Only when logging straight to the
+  # stick (no logsync): snapshots of it at 90 s and 4 minutes, not while /tmp/quiet exists.
   TL=`cat $T/car.logpath`.ttylog
-  [ "$TL" = $T/car.log.ttylog ] || (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; k=\$((k+1)); [ \$k = 15 ] && [ ! -e /tmp/quiet ] && tail -n 6000 /tmp/ttyLog > $TL && sync; done; [ -e /tmp/quiet ] || { tail -n 9000 /tmp/ttyLog > $TL; sync; }" >/dev/null 2>&1 &)
+  [ "$TL" = $T/car.log.ttylog ] || [ ! -f $T/log/direct ] || (nohup sh -c "k=0; while [ \$k -lt 40 ]; do sleep 6; k=\$((k+1)); [ \$k = 15 ] && [ ! -e /tmp/quiet ] && tail -n 6000 /tmp/ttyLog > $TL && sync; done; [ -e /tmp/quiet ] || { tail -n 9000 /tmp/ttyLog > $TL; sync; }" >/dev/null 2>&1 &)
   tail -n 4 $L ;;
 logsync)
-  # Every 3 s, what the programs added to their logs in RAM goes onto the stick (appended, then synced). Once gauge
-  # makes /tmp/quiet (the engine off for 5 s), a last copy, then the stick is remounted read-only, which also marks it
-  # cleanly unmounted: pulling it then is safe, and Windows does not ask to repair it. Read-write again when the
-  # engine runs. The RAM copies start over past 2 MB.
-  U=/mnt/UPAN; B=${2%.log}; ro=0; busy=0; o1=0; o2=0; o3=0
+  # The stick is read-only nearly all the time: a write cut short by the power going (the car switched off, the
+  # stick pulled) damages its FAT (docs/stick.md). Once a minute it is made writable for a moment: what the programs
+  # added to their logs in RAM ($T/log) is appended, the dongle's own log (/tmp/ttyLog) likewise, the fuel totals
+  # are copied if they changed, everything is synced, and the stick goes read-only again, which also marks it cleanly
+  # unmounted. While /tmp/quiet exists (gauge: the engine stopped, or EJECT) one last copy is made at once, then
+  # nothing until it goes; /tmp/stick_safe says that last copy is done and the stick is read-only. Anyone else who
+  # must write (gauge's SETTINGS, once.sh) takes the same lock, /tmp/stick.lock, through "desk.sh onstick".
+  U=/mnt/UPAN; SL=$2; B=${2%.log}; LK=/tmp/stick.lock; ro=0; held=0; last=-999; tried=-999; busy=0; o1=0; o2=0; o3=0; o4=0
+  rm -f /tmp/stick_safe
+  up() { cut -d. -f1 /proc/uptime; }
+  note() { echo "[logsync `date +%H:%M:%S`] $*" >> $T/log/car.log; }
+  # append what $1 gained since offset $3 to $2; a RAM copy ($4 empty) starts over past 2 MB, /tmp/ttyLog is not ours
   cp1() { [ -f $1 ] || return 0; eval o=\$$3; [ `wc -c < $1` -lt $o ] && o=0
     tail -c +$((o+1)) $1 > $T/log/chunk; n=`wc -c < $T/log/chunk`
     [ $n -gt 0 ] && { cat $T/log/chunk >> $2 || return 1; }
-    o=$((o+n)); [ $o -gt 2000000 ] && { : > $1; o=0; }; eval $3=$o; }
-  cpall() { cp1 $T/log/car.log $2 o1 && cp1 $T/log/gauge.log $B.gauge.log o2 && cp1 $T/log/mirror.log $B.mirror.log o3; }
-  while mount | grep -q " $U "; do
-    if [ -e /tmp/quiet ]; then
-      if [ $ro = 0 ]; then
-        cpall $2; sync
-        if mount -o remount,ro $U 2>/dev/null; then ro=1; busy=0; echo "[logsync] engine off: the stick is read-only (clean), safe to pull" >> $T/log/car.log
-        elif [ $busy = 0 ]; then busy=1; { echo "[logsync] the stick cannot go read-only; programs with files open on it:"
-          for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q "$U" && echo "  ${p#/proc/}: `tr '\0' ' ' < $p/cmdline`"; done; } >> $T/log/car.log
-        fi
-      fi
-    else
-      [ $ro = 1 ] && { mount -o remount,rw $U && ro=0 && echo "[logsync] engine running: the stick is writable again" >> $T/log/car.log; }
-      [ $ro = 0 ] && cpall $2 && sync
+    o=$((o+n)); [ -z "$4" ] && [ $o -gt 2000000 ] && { : > $1; o=0; }; eval $3=$o; }
+  toro() { if mount -o remount,ro $U 2>/dev/null; then ro=1; busy=0; return 0; fi; ro=0
+    [ $busy = 0 ] && { busy=1; note "the stick cannot go read-only; programs with files open on it:"
+      for p in /proc/[0-9]*; do ls -l $p/fd 2>/dev/null | grep -q "$U" && note "  ${p#/proc/}: `tr '\0' ' ' < $p/cmdline`"; done; }
+    return 1; }
+  flush() { mkdir $LK 2>/dev/null || return 1; tried=`up`
+    if mount -o remount,rw $U 2>/dev/null; then ro=0
+      cp1 $T/log/car.log $SL o1 && cp1 $T/log/gauge.log $B.gauge.log o2 && cp1 $T/log/mirror.log $B.mirror.log o3 && cp1 /tmp/ttyLog $B.log.ttylog o4 keep
+      [ -f $T/log/trips.txt ] && ! cmp -s $T/log/trips.txt $U/trips.txt && cp $T/log/trips.txt $U/trips.txt.new && mv $U/trips.txt.new $U/trips.txt
+      sync
     fi
-    sleep 3
+    toro; r=$?; rmdir $LK; return $r; }
+  note "the stick is written once a minute, read-only in between"
+  while mount | grep -q " $U "; do
+    t=`up`
+    [ -d $LK ] && [ -n "`find $LK -maxdepth 0 -mmin +3 2>/dev/null`" ] && { rmdir $LK; note "removed a lock older than 3 minutes"; }
+    if [ -e /tmp/quiet ]; then
+      [ $held = 0 ] && [ $((t-tried)) -ge 3 ] && { note "quiet: last copy now, then read-only until the engine runs (or EJECT is undone)"
+        flush && { held=1; touch /tmp/stick_safe; }; }
+    else
+      [ $held = 1 ] && { held=0; rm -f /tmp/stick_safe; note "writes resume, once a minute"; }
+      if [ $((t-last)) -ge 60 ]; then flush && last=$t || last=$((t-55))      # failed: again in 5 s
+      elif [ $ro = 0 ] && [ $((t-tried)) -ge 5 ] && mkdir $LK 2>/dev/null; then tried=$t; toro; rmdir $LK; fi
+    fi
+    sleep 1
   done ;;
+onstick)
+  # desk.sh onstick <command...>: run it with the stick writable, under logsync's lock, then put the stick back as it
+  # was (read-only in car mode) after a sync. Waits up to 10 s for the lock.
+  shift; U=/mnt/UPAN; LK=/tmp/stick.lock; i=0
+  while ! mkdir $LK 2>/dev/null; do i=$((i+1)); [ $i -gt 20 ] && { echo "onstick: the stick is busy"; exit 1; }; usleep 500000; done
+  wasro=0; mount | grep " $U " | grep -q "[(,]ro[,)]" && { wasro=1; mount -o remount,rw $U; }
+  "$@"; r=$?; sync
+  [ $wasro = 1 ] && mount -o remount,ro $U
+  rmdir $LK; exit $r ;;
 pausetest)
   # DESK ONLY (it stops the car-facing program). Does "borrowing" the screen make the phone stop sending
   # video, and how much encoding speed does that buy? Connect the phone to CarPlay when it says so.
@@ -186,5 +213,5 @@ status)
   [ -f $T/mitm.log ] && tail -n 3 $T/mitm.log | cut -c1-110
   CL=`cat $T/car.logpath 2>/dev/null`; [ -f $T/log/car.log ] && [ ! -f $T/log/direct ] && CL=$T/log/car.log
   [ -n "$CL" ] && tail -n 8 $CL | cut -c1-120 ;;
-*) sed -n '2,10p' $0 ;;
+*) sed -n '2,11p' $0 ;;
 esac

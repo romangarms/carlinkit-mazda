@@ -6,8 +6,8 @@
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test, and DATA, every value the engine
 // computer offers; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). EJECT makes the stick safe to pull. An app can also sit
-// under another app (CODES under CAR). Back leaves an app for where it was opened from; Home or Back on HOME
-// returns to the last app.
+// under another app (CODES under CAR). Back leaves an app for where it was opened from; Home opens HOME. HOME is the
+// top: there Home and Back only go back to its first page, never into an app.
 // Fuel totals are kept whether or not anything shows (screen_update), and stored by the platform (screen_save).
 //
 // To add an app, write its enter / input / draw functions and an icon, then add a line to APPS[] at the bottom:
@@ -1458,7 +1458,7 @@ static int eject_input(int code){
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
 static void eject_draw(const Car*c){ int st=ej_on?(c->stick==STICK_IN_USE?STICK_WAIT:c->stick):STICK_IN_USE;
   if(st!=ej_drawn){ ej_drawn=st; static const char*big[]={"THE STICK IS IN USE","FINISHING WRITES...","SAFE TO REMOVE THE STICK","NOT SAFE YET","NO STICK"};
-    static const char*sub[]={"LOGS AND FUEL TOTALS ARE WRITTEN TO IT.  PRESS TO MAKE IT SAFE TO PULL",
+    static const char*sub[]={"WRITTEN ONCE A MINUTE, READ-ONLY IN BETWEEN.  PRESS TO MAKE IT SAFE TO PULL",
                              "SAVING THE FUEL TOTALS AND THE LAST LOG LINES, THEN READ-ONLY",
                              "PRESS TO KEEP USING IT.  OTHERWISE READ-ONLY UNTIL THE NEXT START",
                              "A PROGRAM HAS A FILE OPEN ON IT (SEE car.log).  PRESS TWICE TO RETRY",
@@ -1666,7 +1666,7 @@ static const App APPS[]={
   { "eject",       "EJECT",    "MAKE THE STICK SAFE TO PULL.  SHORTCUT: HOLD BACK FOR 5 SECONDS",  APP,  A_HOME,  0, icon_eject, eject_enter, eject_input, eject_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
-static int cur=A_BOOST, entered, ret=A_BOOST;  // ret: the app Home returns to from HOME
+static int cur=A_BOOST, entered;
 static int msel[NAPPS];                                        // selected tile in each menu, as an index into APPS[]
 
 // the grid: up to 4 x 2 tiles a page (one row of taller tiles when a menu has 4 or fewer), description of the
@@ -1693,9 +1693,9 @@ static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[
     if(n>COLS*ROWS){ char b[16]; snprintf(b,sizeof b,"PAGE %d/%d",page+1,(n+COLS*ROWS-1)/(COLS*ROWS)); text_r(&FONT_SML,1220,470,b,150); } }
   drawn_sel=s; drawn_page=page; header(c); }
 
-static void go(int a){ cur=a; entered=0; cd_armed=0; fu_armed=0; if(APPS[a].kind==APP)ret=a; }
+static void go(int a){ cur=a; entered=0; cd_armed=0; fu_armed=0; }
 static void open_codes(void){ eat_release=1; go(A_CODES); }   // the release of the press that opened it is not for CODES
-static void go_up(void){ int p=APPS[cur].parent; if(p<0){ if(ret!=cur)go(ret); return; } msel[p]=cur; go(p); }
+static void go_up(void){ int p=APPS[cur].parent; if(p<0)return; msel[p]=cur; go(p); }
 static void open_tile(int a){ if(APPS[a].kind==ACTION){ pending_action=APPS[a].action; return; } if(APPS[a].kind==MENU&&!msel[a]){ int k[NAPPS]; if(kids(a,k))msel[a]=k[0]; } go(a); }
 // turn: the next or previous tile (onto the next page past the last one); tilt left/right: the same spot on the
 // previous or next page; tilt up/down: the row above or below; Home on a later page: back to the first page
@@ -1705,6 +1705,7 @@ static int menu_input(int code){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur
   else if(code==IN_TILT_LEFT)t=s>=PER?s-PER:s; else if(code==IN_TILT_RIGHT)t=s/PER<(n-1)/PER?s+PER:s;
   else if(code==IN_TILT_UP)t=s-COLS; else if(code==IN_TILT_DOWN)t=s+COLS;
   else if(code==IN_HOME&&s>=PER)t=s%PER;
+  else if(code==IN_BACK&&cur==A_HOME)t=s%PER;                    // HOME is the top: Back only goes to its first page
   else if(code==IN_PRESS){ if(n){ eat_release=1; open_tile(k[s]); } return 1; }
   else return 0;
   if(t<0)t=code==IN_TILT_UP?s:0; if(t>=n)t=code==IN_TILT_DOWN?s:n-1; if(n)msel[cur]=k[t]; return 1; }
@@ -1729,7 +1730,7 @@ void screen_input(int code){
   if(code==IN_PRESS)eat_release=0;
   if(APPS[cur].kind==MENU?menu_input(code):APPS[cur].input(code))return;
   if(code==IN_BACK)go_up();
-  else if(code==IN_HOME){ if(cur==A_HOME){ if(ret!=cur)go(ret); } else { msel[A_HOME]=cur; for(int a=cur;a>=0&&APPS[a].parent>=0;a=APPS[a].parent)msel[A_HOME]=a; go(A_HOME); } }
+  else if(code==IN_HOME){ if(cur!=A_HOME){ msel[A_HOME]=cur; for(int a=cur;a>=0&&APPS[a].parent>=0;a=APPS[a].parent)msel[A_HOME]=a; go(A_HOME); } }
 }
 int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*a=&APPS[cur]; int r=0; memset(want,0,256); memset(xwant,0,X_COUNT);
   if(shown&&a->kind==APP&&a->wants)r=a->wants(want,xwant);

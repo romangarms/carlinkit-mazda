@@ -100,6 +100,11 @@ Kept because the dead ends save time.
     light on a slope read as a 10-point rise. TANK then showed 40 mpg on a downhill few miles, and with TANK under 20
     miles the range fell back to 26 mpg: 168 miles at half a tank. A fill-up now needs the engine off and a quarter tank (was 10 points), and the range
     uses the last 200 miles (RECENT) across fill-ups.
+29. **Stick corrupted again (2026-12-10, car69)**: switched off with the stick in, no EJECT on it yet. `once.sh` was
+    appending the dongle's log to the stick and syncing every 2 s, and logsync copied every 3 s, so the power often
+    went mid-write. Now the stick is read-only except for about a second once a minute (desk.sh logsync), the fuel
+    totals live in RAM between copies, and EJECT (Back held 5 s) writes what is waiting, then holds it read-only.
+    car69's car and gauge logs never reached the stick.
 
 ## Open questions
 

@@ -62,7 +62,7 @@ Plugging the stick in after the dongle has booted gives SSH and logs but no inje
 | `audio ...: short message` | an `AudioFrame` of 32 bytes or less, probably a stream start or stop |
 | `N play position updates` / `N car GPS messages so far (not printed)` | counted, not logged (since 2026-12-08); the first of each is still printed in full |
 
-`logs/N/ttyLog_live.txt` is the dongle's own log for the same run.
+`logs/carN.log.ttylog` is the dongle's own log for the same run, from power-up on (appended once a minute).
 
 To change the test (duration, clip), edit the `desk.sh car` line in `stick/once.sh`:
 `desk.sh car [seconds] [clip] [show-seconds]`, then rebuild the image.
