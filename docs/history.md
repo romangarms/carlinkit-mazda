@@ -113,6 +113,11 @@ Kept because the dead ends save time.
     up to two CAN frames save time, longer ones do not (numbers in docs/gauge.md). Eric (Havne) pointed out that
     MazdaEdit's once-a-second rate is that tool's limit, not the car's. `gauge` now bundles values per module up to a
     13-byte answer, mode 01 and mode 22 alike; the log read 15-18 OBD requests a second before.
+32. **Encoder 35-45% faster (2026-12-10)**: x264 analysed all 2400 macroblocks of every frame though a few numbers
+    changed. Now the screen code marks the blocks it draws, the unchanged ones are flagged to x264 (its built-in
+    mb_info; no patch), and x264 runs at a constant quantizer instead of CRF. Measured on the dongle at the desk:
+    BOOST 61 -> 40 ms a frame, HOME 58 -> 31. A hand-written encoder (raw blocks in a P frame) was considered and
+    dropped: full redraws would be too big, and mixing it with x264 would drift.
 
 ## Open questions
 

@@ -76,7 +76,9 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   regenerated `sim/screens.wasm.js` with it (it is committed so `sim/index.html` works from disk after a clone).
 - Keep screen code cheap: the dongle encodes ~10 fps and full-screen redraws cost far more than small ones. Draw
   static content in `enter()` and only changes in `draw()`. Things that look fine in the simulator can crawl in
-  the car.
+  the car. Pixels are written only through `rect()`, `text()`, `text_kc()` and `doom_blit()`, which mark the
+  blocks they touch for the encoder; anything else that writes pixels must call `dirt()` too, or its blocks stay
+  stale on the car's screen (`gauge -demo -screen X -mbcheck -o f.h264` on the dongle finds such blocks).
 - Commander codes live in `screen.h`. All four tilts (111-114) are seen in the car; TESTS > KNOB shows what any button sends.
 - Never write to the dongle's flash; everything runs from `/tmp` or the stick.
 - Never kill or restart `fakeiOSDevice` while the dongle is connected to a car: the dongle reboots. `desk.sh

@@ -69,6 +69,8 @@ typedef struct {
 void screen_init(uint8_t *y, uint8_t *u, uint8_t *v);  // I420 planes: SW*SH, then two of (SW/2)*(SH/2)
 void screen_input(int code);                           // one commander input (only arrives while we are shown)
 void screen_draw(const Car *car);                      // draw the current screen into the planes
+const uint8_t *screen_dirty(void);                     // per 16x16 block, (SW/16)*(SH/16) row by row: 1 if drawn into since
+void screen_dirty_clear(void);                         //   the last screen_dirty_clear (the encoder skips the rest unseen)
 const char *screen_name(void);                         // name of the screen now showing
 // A screen cannot run programs itself (this code is also the simulator). It can ask the platform to: the platform
 // calls this after each input and after each frame, and acts on a non-zero answer once.

@@ -329,8 +329,21 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   reproduce the phone's PPS byte for byte (`b_stitchable` pins `pic_init_qp` to 26); the injector compares
   the PPS of every key frame with the phone's and refuses to show a mismatch.
 - **No parameter sets are ever sent to the car.** The injector strips SPS/PPS/SEI from each frame.
+- **Only what changed is encoded** (since 2026-12-10). Every function that writes pixels in `screens.c` (`rect`,
+  `text`, `text_kc`, `doom_blit`) marks the 16x16 blocks it touches (`screen_dirty`). `gauge` compares only the
+  marked blocks with the last frame encoded and flags the rest as unchanged to x264 (`X264_MBINFO_CONSTANT`,
+  `analyse.b_mb_info`), which codes them as skipped without analysing them. x264 runs at a constant quantizer (QP
+  22) instead of CRF 24: CRF estimates every frame's cost on a half-size copy of the whole picture, and its moving
+  quantizer stops x264 trusting the flags. QP 22 looks the same and the SPS and PPS are byte for byte unchanged.
+  Measured on the dongle (`gauge -demo -screen X -o f.h264 -n 150`), encode plus marking per frame, before and
+  after: BOOST 61 -> 40 ms, POWER 65 -> 41, FUEL 57 -> 33, HOME 58 -> 31; frames are also 20-30% smaller. The
+  flags alone gained little (BOOST 61 -> 58), the quantizer alone some (BOOST 54); the two together are needed.
+  Comparing whole frames instead of marking cost 9-17 ms (musl's `memcmp` goes a byte at a time). `-nomb` turns
+  the flags off, `-mbcheck` compares every block and logs any that changed without being marked (none on any
+  screen, 2026-12-10); such a block would stay stale on the car's screen.
 - **Frame rate.** 10 frames/s by default (`GAUGE_FPS` in `desk.sh`), run at low priority so CarPlay's audio
-  keeps its CPU. The dongle manages about 13-16 when idle (docs/testing.md).
+  keeps its CPU. The dongle managed about 13-16 when idle (docs/testing.md) before the encoder got 35-45% faster;
+  whether 15 now runs in the car with CarPlay's audio is not tried yet.
 
 ## Building
 

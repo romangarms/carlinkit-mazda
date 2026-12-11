@@ -35,15 +35,23 @@ typedef struct { uint8_t y,u,v; } Col;
 #endif
 static Col rgb(int r,int g,int b){ Col c; c.y=(uint8_t)(16+0.257*r+0.504*g+0.098*b); c.u=(uint8_t)(128-0.148*r-0.291*g+0.439*b); c.v=(uint8_t)(128+0.439*r-0.368*g-0.071*b); return c; }
 static uint8_t *Y,*U,*V;
+// Every 16x16 block drawn into since the platform last looked (screen_dirty): the encoder skips the others unseen.
+// Everything that writes pixels marks what it touched: rect, text, text_kc, doom_blit. Nothing else may write.
+static uint8_t dirty[(W/16)*(H/16)];
+static void dirt(int x,int y,int w,int h){ if(x<0){w+=x;x=0;} if(y<0){h+=y;y=0;} if(x+w>W)w=W-x; if(y+h>H)h=H-y; if(w<=0||h<=0)return;
+  for(int my=y/16;my<=(y+h-1)/16;my++)memset(dirty+my*(W/16)+x/16,1,(x+w-1)/16-x/16+1); }
+const uint8_t*screen_dirty(void){ return dirty; }
+void screen_dirty_clear(void){ memset(dirty,0,sizeof dirty); }
 static void rect(int x,int y,int w,int h,Col c){
   if(x<0){w+=x;x=0;} if(y<0){h+=y;y=0;} if(x+w>W)w=W-x; if(y+h>H)h=H-y; if(w<=0||h<=0)return;
+  dirt(x,y,w,h);
   for(int j=y;j<y+h;j++)memset(Y+j*W+x,c.y,w);
   for(int j=y/2;j<(y+h+1)/2;j++){ memset(U+j*(W/2)+x/2,c.u,(w+1)/2); memset(V+j*(W/2)+x/2,c.v,(w+1)/2); }
 }
 static int text_w(const Font*f,const char*s){ int w=0; for(;*s;s++)w+=f->g[*s&127].adv; return w; }
 // draw text with its baseline at y; only the luma plane is touched, so text is white/grey. '~' draws a degree sign.
 static int text(const Font*f,int x,int y,const char*s,int luma){
-  for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off;
+  for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off; dirt(x+g->xo,y+g->yo,g->w,g->h);
     for(int j=0;j<g->h;j++){ int py=y+g->yo+j; if(py<0||py>=H)continue;
       for(int i=0;i<g->w;i++){ int px=x+g->xo+i; if(px<0||px>=W)continue; int al=a[j*g->w+i]; if(!al)continue; uint8_t*p=Y+py*W+px; *p=(uint8_t)(*p+((luma-*p)*al)/255); } }
     x+=g->adv; }
@@ -55,7 +63,7 @@ static void text_c(const Font*f,int xc,int y,const char*s,int luma){ text(f,xc-t
 // full size does not fit, without another font in font.h. Centred on xc.
 static void text_kc(const Font*f,int xc,int y,const char*s,int luma,double k){ double fx=xc-text_w(f,s)*k/2;
   for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off;
-    double gx=fx+g->xo*k, gy=y+g->yo*k; int x0=(int)floor(gx), y0=(int)floor(gy), ow=(int)ceil(g->w*k)+2, oh=(int)ceil(g->h*k)+2;
+    double gx=fx+g->xo*k, gy=y+g->yo*k; int x0=(int)floor(gx), y0=(int)floor(gy), ow=(int)ceil(g->w*k)+2, oh=(int)ceil(g->h*k)+2; dirt(x0,y0,ow,oh);
     for(int j=0;j<oh;j++){ int py=y0+j; if(py<0||py>=H)continue; double sy0=(py-gy)/k, sy1=(py+1-gy)/k;
       for(int i=0;i<ow;i++){ int px=x0+i; if(px<0||px>=W)continue; double sx0=(px-gx)/k, sx1=(px+1-gx)/k, sum=0;
         for(int sy=(int)floor(sy0);sy<sy1;sy++){ if(sy<0||sy>=g->h)continue; double wy=fmin(sy+1,sy1)-fmax(sy,sy0);
@@ -911,6 +919,7 @@ static int doom_wants(uint8_t*want,uint8_t*xw){ want[0x0D]=R_MED; xw[X_STEER]=R_
   for(int k=0;k<5;k++)xw[BRAKES[k]]=cb_src==k?R_FAST:R_MED; return 0; }
 static void doom_blit(void){
   if(!dm_lut||memcmp(dm_pal,dm_lpal,768)){ for(int i=0;i<256;i++){ Col c=rgb(dm_pal[3*i],dm_pal[3*i+1],dm_pal[3*i+2]); dm_ly[i]=c.y; dm_lu[i]=c.u; dm_lv[i]=c.v; } memcpy(dm_lpal,dm_pal,768); dm_lut=1; }
+  dirt(DM_X,DM_Y,2*DOOM_W,2*DOOM_H);
   for(int y=0;y<DOOM_H;y++){ const uint8_t*s=dm_pix+y*DOOM_W; uint8_t*y0=Y+(DM_Y+2*y)*W+DM_X,*y1=y0+W,*u=U+(DM_Y/2+y)*(W/2)+DM_X/2,*v=V+(DM_Y/2+y)*(W/2)+DM_X/2;
     for(int x=0;x<DOOM_W;x++){ uint8_t l=dm_ly[s[x]]; y0[2*x]=y0[2*x+1]=y1[2*x]=y1[2*x+1]=l; u[x]=dm_lu[s[x]]; v[x]=dm_lv[s[x]]; } } }
 static void dm_box(const char*a,const char*b,Col c){ rect(DM_X,DM_Y,640,400,BG); rrect(DM_X+20,DM_Y+130,600,140,12,c);
@@ -1641,7 +1650,7 @@ static int menu_input(int code){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur
   else return 0;
   if(t<0)t=code==IN_TILT_UP?s:0; if(t>=n)t=code==IN_TILT_DOWN?s:n-1; if(n)msel[cur]=k[t]; return 1; }
 
-void screen_init(uint8_t*y,uint8_t*u,uint8_t*v){ Y=y;U=u;V=v; colors(); entered=0; }
+void screen_init(uint8_t*y,uint8_t*u,uint8_t*v){ Y=y;U=u;V=v; colors(); entered=0; memset(dirty,1,sizeof dirty); }
 // DOOM: what goes to the game this frame. Leaving DOOM (or the car moving, or CarPlay taking the screen) sends one
 // DK_PAUSE, which opens doom's menu and so pauses it.
 int screen_doom_in(DoomIn*in,int shown){ int on=shown&&cur==A_DOOM;

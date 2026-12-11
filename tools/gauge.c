@@ -6,7 +6,7 @@
 //         [-demo  made-up values instead of OBD]  [-o file.h264 -n frames  write a stream to a file and exit]
 //         [-t file  where the fuel totals are kept, default /mnt/UPAN/trips.txt]  [-tw file  write them there instead (car mode: RAM, desk.sh logsync copies them)]  [-nobg  ask the car nothing while hidden]
 //         [-c file  settings, default /mnt/UPAN/settings.txt]
-//         [-screen name  start on that screen]  [-parked  demo: the car stands still]
+//         [-screen name  start on that screen]  [-parked  demo: the car stands still]  [-nomb  no unchanged-block hints to x264]
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
 // Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
@@ -401,6 +401,43 @@ static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
 
 // ---------------------------------------------------------------- encoder
 static x264_t*enc; static x264_picture_t pic; static int have_pic, fn_bits=12, poc_bits=13;
+// Unchanged blocks. Most frames change a few numbers and a bar, yet x264 would analyse all 2400 macroblocks. The
+// screen code marks every 16x16 block it draws into (screen_dirty); the others are flagged X264_MBINFO_CONSTANT
+// (x264's analyse.b_mb_info) and x264 codes them as skipped without looking at them, provided the predicted motion
+// is zero, which it is for still screens. The picture stays x264's own, so nothing drifts. Measured on the dongle
+// (2026-12-10, gauge -demo -o, 150 frames), with the constant quantizer (enc_open), encode + marking per frame:
+// BOOST 61 -> 40 ms, POWER 65 -> 41, FUEL 57 -> 33, HOME 58 -> 31 (docs/gauge.md). -nomb turns the flags off.
+// -mbcheck also compares each frame with the last one block by block and logs any block that changed without
+// being marked: that would stay stale on the car's screen. (The comparison itself costs ~9 ms, so only for tests.)
+#define MBW (W/16)
+#define MBH (H/16)
+static int mb_check; static uint8_t mbinfo[MBW*MBH], *prev_y, *prev_u, *prev_v; static int mb_on=1, have_prev; static double st_cmp; static long st_static, mb_missed;
+// musl's memcmp goes a byte at a time; 8 bytes at a time instead (lengths and offsets are multiples of 8)
+static int same8(const uint8_t*a,const uint8_t*b,int n){ const uint64_t*x=(const uint64_t*)(const void*)a,*y=(const uint64_t*)(const void*)b;
+  for(int i=0;i<n/8;i++)if(x[i]!=y[i])return 0; return 1; }
+static void check_marks(const uint8_t*d){                           // -mbcheck
+  if(!prev_y){ prev_y=malloc(W*H); prev_u=malloc(W*H/4); prev_v=malloc(W*H/4); if(!prev_y||!prev_u||!prev_v){ mb_check=0; return; } }
+  for(int my=0;my<MBH&&have_prev;my++)for(int mx=0;mx<MBW;mx++){ if(d[my*MBW+mx])continue; int same=1;
+    for(int r=0;r<16&&same;r++)same=same8(Y+(my*16+r)*W+mx*16,prev_y+(my*16+r)*W+mx*16,16);
+    for(int r=0;r<8&&same;r++){ int o=(my*8+r)*(W/2)+mx*8; same=same8(U+o,prev_u+o,8)&&same8(V+o,prev_v+o,8); }
+    if(!same&&mb_missed++<20)LOG("mbcheck: block %d,%d changed but was not marked (screen %s)",mx,my,screen_name()); }
+  memcpy(prev_y,Y,W*H); memcpy(prev_u,U,W*H/4); memcpy(prev_v,V,W*H/4); }
+// The screen code marks generously (it redraws much that ends up the same, e.g. BOOST: 43% unmarked against 97%
+// truly unchanged), so the marked blocks are compared with a copy of the last frame encoded; unmarked ones need no
+// look. The copy is kept up to date block by block.
+static uint8_t *last_y, *last_u, *last_v;
+static void mark_static(void){ double t=now(); const uint8_t*d=screen_dirty(); int n=0;
+  if(mb_check)check_marks(d);
+  if(!last_y){ last_y=malloc(W*H); last_u=malloc(W*H/4); last_v=malloc(W*H/4); if(!last_y||!last_u||!last_v){ mb_on=0; } }
+  if(mb_on){
+    for(int my=0;my<MBH;my++)for(int mx=0;mx<MBW;mx++){ int i=my*MBW+mx, same=have_prev;
+      if(same&&d[i]){ for(int r=0;r<16&&same;r++)same=same8(Y+(my*16+r)*W+mx*16,last_y+(my*16+r)*W+mx*16,16);
+        for(int r=0;r<8&&same;r++){ int o=(my*8+r)*(W/2)+mx*8; same=same8(U+o,last_u+o,8)&&same8(V+o,last_v+o,8); } }
+      if(!same){ for(int r=0;r<16;r++)memcpy(last_y+(my*16+r)*W+mx*16,Y+(my*16+r)*W+mx*16,16);
+        for(int r=0;r<8;r++){ int o=(my*8+r)*(W/2)+mx*8; memcpy(last_u+o,U+o,8); memcpy(last_v+o,V+o,8); } }
+      mbinfo[i]=same?X264_MBINFO_CONSTANT:0; n+=same; }
+    pic.prop.mb_info=mbinfo; pic.prop.mb_info_free=0; st_static+=n; }
+  screen_dirty_clear(); have_prev=1; st_cmp+=now()-t; }
 static int enc_open(int fnb,int pocb){ char b[8];
   if(enc){ x264_encoder_close(enc); enc=0; }
   snprintf(b,sizeof b,"%d",fnb); setenv("X264_FRAME_NUM_BITS",b,1); snprintf(b,sizeof b,"%d",pocb); setenv("X264_POC_LSB_BITS",b,1);
@@ -410,9 +447,13 @@ static int enc_open(int fnb,int pocb){ char b[8];
   P.analyse.b_psy=0;P.analyse.i_chroma_qp_offset=0;P.i_slice_count=1;P.b_aud=0;P.b_repeat_headers=1;P.b_annexb=1;
   P.i_keyint_max=X264_KEYINT_MAX_INFINITE;P.i_scenecut_threshold=0;P.b_deblocking_filter=0;
   P.b_stitchable=1;                                   // fixes pic_init_qp at 26 (the phone's value) whatever the quality setting
-  P.rc.i_rc_method=X264_RC_CRF;P.rc.f_rf_constant=24;P.i_level_idc=31;P.i_log_level=X264_LOG_ERROR;
+  // constant quantizer, not CRF: CRF estimates every frame's cost on a half-size copy of the whole picture (about
+  // 10-15 ms here), and its changing quantizer stops x264 trusting the unchanged-block flags. QP 22 looks the same
+  // as CRF 24 did and makes smaller frames; SPS and PPS are unchanged (checked 2026-12-10)
+  P.rc.i_rc_method=X264_RC_CQP;P.rc.i_qp_constant=22;P.i_level_idc=31;P.i_log_level=X264_LOG_ERROR;
+  P.analyse.b_mb_info=mb_on;                          // unchanged blocks are skipped unanalysed (mark_static)
   x264_param_apply_profile(&P,"high");
-  enc=x264_encoder_open(&P); if(!enc){ LOG("x264 would not open"); return -1; }
+  have_prev=0; enc=x264_encoder_open(&P); if(!enc){ LOG("x264 would not open"); return -1; }
   if(!have_pic){ x264_picture_alloc(&pic,X264_CSP_I420,W,H); have_pic=1; Y=pic.img.plane[0];U=pic.img.plane[1];V=pic.img.plane[2]; screen_init(Y,U,V); }
   fn_bits=fnb; poc_bits=pocb; LOG("encoder open: frame_num %d bits, picture order count %d bits",fnb,pocb); return 0;
 }
@@ -594,7 +635,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atof(argv[++i]); else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-tw")&&i+1<argc)trips_w=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
-    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1;
+    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1;
     else if(!strcmp(argv[i],"-doom")&&i+1<argc)doom_prog=argv[++i]; else if(!strcmp(argv[i],"-wad")&&i+1<argc)doom_wad=argv[++i]; }
   { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge
     if(sl){ snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); snprintf(ds,sizeof ds,"%.*s/desk.sh",(int)(sl-argv[0]),argv[0]); } else { strcpy(dp,"/tmp/doom"); strcpy(ds,"/tmp/desk.sh"); }
@@ -619,7 +660,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
           if(!enc||b[0]!=fn_bits||b[1]!=poc_bits){ if(enc_open(b[0],b[1])){ sleep(1); continue; } }
           // shown again means mirroring is over (or never started): MIRROR must not still say "stopping CarPlay"
           if(!strcmp(screen_name(),"mirroring"))screen_select("mirroring");
-          running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; LOG("shown"); }
+          running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; LOG("shown"); }
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
         else if(c=='N'){ LOG("injector: no AirPlay receiver is running, so CarPlay was not stopped"); screen_mirror_refused(); }
@@ -632,16 +673,16 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
     doom_frame(1);
     screen_draw(&view);
     int t=act(screen_action()); if(t&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
-    pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO;
+    pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO; mark_static();
     x264_nal_t*nal; int nn; x264_picture_t po; double e0=now(); int sz=x264_encoder_encode(enc,&nal,&nn,&pic,&po); st_enc+=now()-e0; st_n++;
     if(sz<0){ LOG("encode error"); sleep(1); continue; }
     if(sz>0){ int key=po.b_keyframe; if(key)need_key=0;
       if(fo)fwrite(nal[0].p_payload,1,sz,fo);
       else { uint8_t h[5]; uint32_t l=sz; memcpy(h,&l,4); h[4]=key; if(wr(sock,h,5)||wr(sock,nal[0].p_payload,sz)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } }
     frame++;
-    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s, %.0f ms per frame to encode",frame,out,st_enc/st_n*1000); return 0; }
+    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s, %.1f ms per frame to encode, %.1f ms to mark; %.0f%% of blocks unchanged%s; %ld blocks changed unmarked%s",frame,out,st_enc/st_n*1000,st_cmp/st_n*1000,100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)"); return 0; }
     // the OBD thread's counters are read without the lock: only for this log line
-    if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each; boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; }
+    if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each (%.0f%% of blocks unchanged); boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,100.0*st_static/st_n/(MBW*MBH),view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; }
     double left=fs+1.0/fps-now(); if(left>0&&!fo)usleep((useconds_t)(left*1e6));
   }
 }
