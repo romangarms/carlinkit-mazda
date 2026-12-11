@@ -192,7 +192,6 @@ static void radar_step(void){ static int had;
   car.ds1_volume=car.ds1_set[65];
   car.ds1=DS1_CONNECTED; double p=fmod(car.t-ds1_at-3,45);
   { double a=p/45*2*M_PI; car.gps_t=car.t; car.gps_lat=40.0+0.01*sin(a); car.gps_lon=-100.0+0.01*cos(a); car.gps_kn=25; car.gps_course=a*180/M_PI; }   // a made-up loop, once round per 45 s
-  const Pid*v=&car.pid[0x0D]; car.ds1_gps=1; car.ds1_speed=v->n?(int)(v->b[0]*0.621+0.5):0; car.ds1_alt=52; strcpy(car.ds1_heading,"NE"); car.ds1_volts=0;
   if(p>=8&&p<20){ ds1_add("K","24.1230",p<10?1:p<14?2:3,p<11); if(p>=12&&p<18)ds1_add("K","24.1370",2,p<15); }
   if(p>=24&&p<30)ds1_add("KA","34.7120",p<25?2:p<26?3:p<27?4:5,1);
   if(p>=33&&p<43){ strcpy(car.ds1_cam,"REDLIGHT"); car.ds1_cam_dist=(int)((43-p)*150); car.ds1_cam_limit=45; if(p>=40)strcpy(car.ds1_flag,"OVERSPEED"); }

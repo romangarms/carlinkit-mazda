@@ -77,9 +77,7 @@ typedef struct {
   // RADAR (docs/radar.md): the Radenso DS1 over Bluetooth, while radar = on in settings.txt
   int ds1, ds1_alerts; char ds1_last[48];   // DS1_..; alerts this drive; the newest ("KA 34.712 STRENGTH 5")
   int ds1_n; Ds1Alert ds1_a[DS1_AN];        // the alerts now, as the DS1 lists them (only while DS1_CONNECTED)
-  double ds1_volts;                         // the etc line: volts (0.0 on firmware 1.21)
-  char ds1_cam[12]; int ds1_cam_dist, ds1_cam_limit;   // a camera ahead from its GPS database: type ("" none: SPEEDCAM, REDLIGHT, USERMARK, ..), distance and limit as sent (NOVAL unknown)
-  char ds1_heading[4]; int ds1_speed, ds1_alt, ds1_gps;  // N..NW ("" none), speed (mph?), altitude (feet?), 1 GPS locked
+  char ds1_cam[12]; int ds1_cam_dist, ds1_cam_limit;   // the etc line: a camera ahead from its GPS database: type ("" none: SPEEDCAM, REDLIGHT, USERMARK, ..), distance and limit as sent (NOVAL unknown)
   char ds1_flag[12];                        // OVERSPEED, LOWBATT or ""
   int ds1_mute, ds1_volume;                 // DS1M_..; the DS1's volume 0-9 (-1 unknown)
   int ds1_set_n; uint8_t ds1_set[128];      // the DS1's settings bytes as last read (81 on firmware 1.21; docs/radar.md), 0 = not read

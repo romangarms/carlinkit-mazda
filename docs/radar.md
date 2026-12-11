@@ -139,11 +139,10 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
   frequency, strength, loud or muted), the decoded etc line, the mute state and the DS1's volume. `gauge` reads it
   4 times a second into `Car.ds1*`.
 - Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS.
-- ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED), the DS1's GPS
-  (heading, speed, altitude) and volume; the loudest alert in a panel coloured by band (Ka and laser red, K and X
-  amber), the frequency in big digits, a line on what the band usually is, a RISK box and what made the score;
-  a camera from the DS1's GPS database (type, distance, limit; red when the DS1 says OVERSPEED); the last six
-  alerts this drive with time, highest risk, length and LOCKED.
+- ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED) and the DS1's volume; the
+  loudest alert in a panel coloured by band (Ka and laser red, K and X amber), the frequency in big digits, a line on
+  what the band usually is, a RISK box and what made the score; a camera from the DS1's GPS database (type, distance,
+  limit; red when the DS1 says OVERSPEED). The DS1's heading, speed and altitude are not shown: the car has them.
 - The Ka notes (33.8, 34.7, 35.5) are the usual police radar frequencies. K says door openers, car sensors or
   police: the DS1 cannot tell, and car77's K alerts were almost certainly not police.
 - With the key file, no scan is needed: the address comes from the file. Without `ds1key.txt` it would scan and

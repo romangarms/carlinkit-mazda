@@ -675,9 +675,9 @@ static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
   view.stick=stick_state();
   ds1_poll(); view.ds1=r_state; view.ds1_alerts=r_alerts; snprintf(view.ds1_last,sizeof view.ds1_last,"%s",r_last);
-  view.ds1_n=r_state==DS1_CONNECTED?rc.ds1_n:0; memcpy(view.ds1_a,rc.ds1_a,sizeof view.ds1_a); view.ds1_volts=rc.ds1_volts; memcpy(view.ds1_cam,rc.ds1_cam,sizeof view.ds1_cam);
-  view.ds1_cam_dist=rc.ds1_cam_dist; view.ds1_cam_limit=rc.ds1_cam_limit; memcpy(view.ds1_heading,rc.ds1_heading,sizeof view.ds1_heading); view.ds1_speed=rc.ds1_speed;
-  view.ds1_alt=rc.ds1_alt; view.ds1_gps=rc.ds1_gps; memcpy(view.ds1_flag,rc.ds1_flag,sizeof view.ds1_flag); view.ds1_mute=rc.ds1_mute; view.ds1_volume=rc.ds1_volume;
+  view.ds1_n=r_state==DS1_CONNECTED?rc.ds1_n:0; memcpy(view.ds1_a,rc.ds1_a,sizeof view.ds1_a); memcpy(view.ds1_cam,rc.ds1_cam,sizeof view.ds1_cam);
+  view.ds1_cam_dist=rc.ds1_cam_dist; view.ds1_cam_limit=rc.ds1_cam_limit;
+  memcpy(view.ds1_flag,rc.ds1_flag,sizeof view.ds1_flag); view.ds1_mute=rc.ds1_mute; view.ds1_volume=rc.ds1_volume;
   view.ds1_set_n=r_state==DS1_CONNECTED?rc.ds1_set_n:0; memcpy(view.ds1_set,rc.ds1_set,sizeof view.ds1_set);
   view.gps_t=g_t>0?g_t-t0:-1; view.gps_lat=g_lat; view.gps_lon=g_lon; view.gps_kn=g_kn; view.gps_course=g_co;
   fps_apply();                                                                     // SETTINGS > FRAME RATE while it is being turned
@@ -756,9 +756,9 @@ static void ds1_poll(void){ static double next; if(rpid<=0||now()<next)return; n
       r_alerts=n; snprintf(r_last,sizeof r_last,"%s",o?ln+o:""); r_state=!strcmp(s,"connected")?DS1_CONNECTED:DS1_LOOKING; continue; }
     if(!strncmp(ln,"a ",2)&&na<DS1_AN){ Ds1Alert*a=&rc.ds1_a[na]; if(sscanf(ln+2,"%7s %11s %d %d",a->band,a->freq,&a->rssi,&a->loud)==4)na++; }
     else if(!strncmp(ln,"e ",2)){ char v[16],cam[12],d[12],l[12],h[4],sp[12],al[12],g[4],fl[12];
-      if(sscanf(ln+2,"%15s %11s %11s %11s %3s %11s %11s %3s %11s",v,cam,d,l,h,sp,al,g,fl)==9){ rc.ds1_volts=atof(v); dash_str(rc.ds1_cam,sizeof rc.ds1_cam,cam);
-        rc.ds1_cam_dist=dash_int(d); rc.ds1_cam_limit=dash_int(l); dash_str(rc.ds1_heading,sizeof rc.ds1_heading,h); rc.ds1_speed=dash_int(sp); rc.ds1_alt=dash_int(al);
-        rc.ds1_gps=!strcmp(g,"C"); dash_str(rc.ds1_flag,sizeof rc.ds1_flag,fl); } }
+      if(sscanf(ln+2,"%15s %11s %11s %11s %3s %11s %11s %3s %11s",v,cam,d,l,h,sp,al,g,fl)==9){ (void)v; (void)h; (void)sp; (void)al; (void)g; dash_str(rc.ds1_cam,sizeof rc.ds1_cam,cam);
+        rc.ds1_cam_dist=dash_int(d); rc.ds1_cam_limit=dash_int(l);
+        dash_str(rc.ds1_flag,sizeof rc.ds1_flag,fl); } }
     else if(!strncmp(ln,"m ",2))sscanf(ln+2,"%d %d",&rc.ds1_mute,&rc.ds1_volume);
     else if(!strncmp(ln,"s ",2)){ int n=0; unsigned x; for(const char*q=ln+2;n<(int)sizeof rc.ds1_set&&sscanf(q,"%2x",&x)==1;q+=2)rc.ds1_set[n++]=x; rc.ds1_set_n=n; } }
   rc.ds1_n=na; fclose(f); }
