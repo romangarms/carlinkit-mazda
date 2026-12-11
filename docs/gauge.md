@@ -323,6 +323,13 @@ always go to the phone; holding call-decline is the way back to CarPlay.
 - **Trouble codes.** A screen asks with `ACT_READ_DTC` / `ACT_CLEAR_DTC`. Reading asks modes 03, 07 and 0A
   (stored, pending, permanent) of the engine (7E0) and transmission (7E1), 500 ms each. Clearing sends 04 to
   both, 3 s each, then reads again. Live values pause meanwhile. Codes and refusals go to the log.
+- **Module scan** (TESTS > SCAN, `ACT_SCAN`, added 2026-12-10). Which diagnostic addresses answer on this car, as
+  the starting point for identifier sweeps (the head unit, for the commander's touch sensor). The adapter swaps the
+  ISO 15765 channel for raw CAN (`ato5`, a pass filter for 700-7FF, as `optest`'s raw listen did on 2026-12-07),
+  sends Tester Present (`02 3E 00`) to each address 700-7FF and waits 80 ms: about 20 s. Any frame back counts,
+  a refusal too; the port is otherwise silent, so the frame belongs to the address just asked. Addresses already
+  seen answering are skipped (they are answer addresses). Then ISO 15765 again, with only the 7E0 and 7E1 filters
+  (other modules get theirs back when next asked). Every answer is logged raw: `module scan: 7e0 -> answer from 7e8: ...`.
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`
@@ -359,6 +366,8 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 ## Not yet tested in the car
 
 - BOOST read 20 times a second (was 10 until 2026-12-09): whether music still plays smoothly
+- SCAN (TESTS > SCAN, `docs/gauge.md` How the pieces fit): whether the adapter opens a raw CAN channel (`ato5`) and
+  takes the pass filter, which modules answer, and that ISO 15765 reading resumes after it
 - DATA (TESTS > DATA: every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
   with the engine running)
 - FUEL (whether `9D` gives sensible numbers; trip mpg against the car's own) and the reading while hidden

@@ -43,6 +43,11 @@ enum { X_OIL_LEVEL, X_OIL_LIFE, X_OIL_TEMP, X_OIL_P, X_BATT_SOC, X_BATT_V, X_BAT
 typedef struct { uint16_t tx, did; const char *what; uint8_t mode; } XReq;
 extern XReq XREQ[X_COUNT];
 
+// TESTS > SCAN: one module that answered the scan. tx: the address asked, rx: the address the answer came from,
+// code: 0 it answered Tester Present, else the refusal code of its 7F answer (a module is there either way)
+typedef struct { uint16_t tx, rx; uint8_t code; } ScanHit;
+#define SCAN_MAX 48
+enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED };       // Car.scan_state
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
 enum { STICK_IN_USE, STICK_WAIT, STICK_SAFE, STICK_BUSY, STICK_NONE };   // Car.stick: waiting for read-only; read-only (pull it); still writable after 10 s; no stick
 #define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */
@@ -65,6 +70,7 @@ typedef struct {
   int stick;                          // after ACT_EJECT: STICK_.. (0 while not asked)
   int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
   int ds1, ds1_alerts; char ds1_last[48];   // RADAR LOG (ACT_DS1_LOG): DS1_.., alerts logged so far, the newest ("KA 34.712 STRENGTH 5")
+  int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked, the modules found
 } Car;
 enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: not logging; logging, no link to the detector; linked; the logger quit or is missing
 
@@ -82,7 +88,8 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
        ACT_SETTINGS,                                   // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
        ACT_EJECT, ACT_EJECT_CANCEL,                    // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
-       ACT_DS1_LOG };                                  // RADAR LOG: start logging the Radenso DS1 radar detector, or stop (docs/radar.md)
+       ACT_DS1_LOG,                                    // RADAR LOG: start logging the Radenso DS1 radar detector, or stop (docs/radar.md)
+       ACT_SCAN };                                     // TESTS > SCAN: ask every 11-bit address 700-7FF which modules are there (Car.scan*)
 int screen_action(void);
 void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),

@@ -163,15 +163,21 @@ static void fill(double t){
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
+static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car
 static double ds1_at=-1;                                  // RADAR LOG: started then; finds the "DS1" after 3 s, a made-up alert every 15 s
 static void act(int a){
   if(a==ACT_DS1_LOG){ if(ds1_at<0){ ds1_at=car.t; car.ds1=DS1_LOOKING; car.ds1_alerts=0; car.ds1_last[0]=0; } else { ds1_at=-1; car.ds1=DS1_OFF; } return; }
+  if(a==ACT_SCAN){ scan_t0=car.t; car.scan_state=SCAN_BUSY; car.scan_n=0; car.scan_at=0x700; return; }
   if(a==ACT_EJECT){ if(eject_at<0){ eject_at=car.t; car.stick=STICK_WAIT; } return; }
   if(a==ACT_EJECT_CANCEL){ eject_at=-1; car.stick=STICK_IN_USE; return; }
   if(a==ACT_DOOM_START){ doom_on=0; return; }
   if(a==ACT_MIRROR){ screen_mirror_refused(); return; }     // the simulator has no AirPlay receiver
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
 static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
+  if(scan_t0>=0){ static const ScanHit D[]={{0x706,0x70E,0},{0x720,0x728,0},{0x726,0x72E,0},{0x730,0x738,0},{0x760,0x768,0},{0x7E0,0x7E8,0},{0x7E1,0x7E9,0x11}};
+    int at=0x700+(int)((car.t-scan_t0)/20*256); car.scan_at=at>0x800?0x800:at; car.scan_n=0;
+    for(int i=0;i<(int)(sizeof D/sizeof*D);i++)if(D[i].tx<car.scan_at)car.scan[car.scan_n++]=D[i];
+    if(at>=0x800){ car.scan_state=SCAN_DONE; scan_t0=-1; } }
   if(ds1_at>=0&&car.t-ds1_at>3){ int n=(int)((car.t-ds1_at-3)/15); car.ds1=DS1_CONNECTED;
     if(n!=car.ds1_alerts){ static const char*A[]={"K 24.125 STRENGTH 2","KA 34.712 STRENGTH 5","X 10.525 STRENGTH 1","LASER 0 STRENGTH 9"}; car.ds1_alerts=n; snprintf(car.ds1_last,sizeof car.ds1_last,"%s",A[(n-1)%4]); } }
   if(!dtc_job||car.t<dtc_at)return;

@@ -70,6 +70,9 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] CAR: tires (726 `22 D922`-`D929`), oil life, oil temp, coolant, battery volts and charge, fuel and range, mileage, outside, check engine light; CODES opens from it (2026-12-08, simulator; car test pending, requests from OBDb)
 - [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. A full scan of 7E0 takes 10-15 minutes; shelved. PROBE (the 137 unnamed identifiers a CX-5 answered) ran one pass in car55 (83 answers) and was removed 2026-12-10 without a before-and-after oil change
 - [ ] Oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet
+- [x] TESTS > SCAN: which modules answer on this car. Tester Present to every 11-bit address 700-7FF over raw CAN, ~20 s (2026-12-10, simulator; car test pending)
+- [ ] Run SCAN parked, ignition on: does the raw CAN channel open next to the gateway, and is the head unit (CMU) reachable from the OBD port?
+- [ ] Identifier sweeps of the modules SCAN finds, starting with the head unit: the commander knob's touch sensor (shown in Mazda's developer menu, unused by CarPlay) may be a readable value. Sweep with and without a finger on the knob and compare
 
 ## Later
 

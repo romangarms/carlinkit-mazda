@@ -76,6 +76,25 @@ static int obd_to(uint32_t tx,uint32_t rx,const uint8_t*req,int n,uint8_t*ans,in
     double left=end-now(); if(left<=0)return -1; fill((int)(left*1000)+1); } }
 // engine computer: request 7E0, answer 7E8
 static int obd(const uint8_t*req,int n,uint8_t*ans,int ms){ return obd_to(0x7E0,0x7E8,req,n,ans,ms); }
+// The ISO 15765 channel and its filters for the engine computer (7E0 / 7E8) and the transmission (7E1 / 7E9).
+// op_connect opens it; the module scan opens it again after its raw CAN channel (other modules' filters are then gone).
+static int op_iso_open(void){ char r[200];
+  send_txt("ato6 0 500000 0\r\n"); if(expect("aro",0,2000))return -4;
+  { const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[12]={0xff,0xff,0xff,0xff, 0,0,7,0xE8, 0,0,7,0xE0}; memcpy(m+hl,f,12); send_bytes(m,hl+12); expect("arf",r,2000); }
+  { const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[12]={0xff,0xff,0xff,0xff, 0,0,7,0xE9, 0,0,7,0xE1}; memcpy(m+hl,f,12); send_bytes(m,hl+12); expect("arf",r,2000); }   // second module (transmission): 7E1 / 7E9
+  return 0; }
+// Raw CAN (J2534 protocol 5) on the same pins, in place of the ISO 15765 channel, for the module scan: every 11-bit
+// frame 700-7FF passes (a pass filter, mask and pattern 700). Frames arrive as packets on channel '5'. Close it with
+// op_can_close, then op_iso_open. Commands as in github.com/dschultzca/j2534: "ato<protocol> <flags> <baud> 0",
+// "atf<ch> <type> <txflags> <size>" + mask + pattern, "att<ch> <size> <txflags>" + 4-byte id + data.
+static int op_can_open(void){ char r[200]; uint8_t m[40];
+  send_txt("atc6\r\n"); expect("aro",0,300);
+  send_txt("ato5 0 500000 0\r\n"); if(expect("aro",0,2000))return -1;
+  const char*h="atf5 1 0 4\r\n"; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[8]={0,0,7,0, 0,0,7,0}; memcpy(m+hl,f,8);
+  if(send_bytes(m,hl+8)<0)return -9; if(expect("arf",r,2000))return -2; return 0; }
+static int op_can_send(uint32_t id,const uint8_t d[8]){ const char*h="att5 12 0\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl);
+  m[hl]=id>>24; m[hl+1]=id>>16; m[hl+2]=id>>8; m[hl+3]=id; memcpy(m+hl+4,d,8); return send_bytes(m,hl+12); }
+static void op_can_close(void){ send_txt("atc5\r\n"); expect("aro",0,300); }
 // Open the adapter and an ISO 15765 (OBD-II over CAN, 500 kbit/s) channel to the engine computer.
 // Returns 0 when ready for obd(); version (>=200 bytes) receives the adapter's version reply.
 static int op_connect(char*version){ char r[200]; uint8_t junk[1024]; rn=0; ep_in=ep_out=data_if=-1;
@@ -87,9 +106,7 @@ static int op_connect(char*version){ char r[200]; uint8_t junk[1024]; rn=0; ep_i
   send_txt("\r\n\r\nati\r\n"); if(expect("ari",r,2000)){ close(fd); fd=-1; return -3; } if(version)strcpy(version,r);
   send_txt("ata\r\n"); expect("aro",0,2000);
   send_txt("atc6\r\n"); expect("aro",0,300);                                   // in case a previous run left the channel open
-  send_txt("ato6 0 500000 0\r\n"); if(expect("aro",0,2000)){ close(fd); fd=-1; return -4; }
-  { const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[12]={0xff,0xff,0xff,0xff, 0,0,7,0xE8, 0,0,7,0xE0}; memcpy(m+hl,f,12); send_bytes(m,hl+12); expect("arf",r,2000); }
-  { const char*h="atf6 3 64 4\r\n"; uint8_t m[40]; int hl=strlen(h); memcpy(m,h,hl); const uint8_t f[12]={0xff,0xff,0xff,0xff, 0,0,7,0xE9, 0,0,7,0xE1}; memcpy(m+hl,f,12); send_bytes(m,hl+12); expect("arf",r,2000); }   // second module (transmission): 7E1 / 7E9
+  if(op_iso_open()){ close(fd); fd=-1; return -4; }
   return 0; }
 // One more ISO 15765 flow-control filter, for a module other than the two op_connect sets up: answers on rx reach
 // us, our flow-control frames go out on tx. Returns the adapter's filter id (>=0), -1 no reply, -2 refused (for

@@ -11,7 +11,7 @@
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
 // Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
-// reads or clears trouble codes. It works on its own Car and copies it to a shared one after each answer, so a
+// reads or clears trouble codes, and scans for modules (TESTS > SCAN). It works on its own Car and copies it to a shared one after each answer, so a
 // slow or silent car never holds up a frame. The main thread talks to mitm, draws and encodes: each frame it
 // copies the shared Car and draws the copy. Only the main thread calls screen_*.
 // What is asked for comes from the screens: the main thread calls screen_wants() each frame (every 200 ms while
@@ -84,7 +84,8 @@ static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; r
 static double interval(int r){ return r>=R_FAST?0.05:r==R_MED?0.2:1.0; }
 static int oil_src, iat2_src, trans_src, trans_div; static double coolant_c=-100; static double tile_t[4];
 static void hexs(char*o,const uint8_t*b,int n){ o[0]=0; for(int i=0;i<n&&i<16;i++)sprintf(o+3*i,"%02x ",b[i]); }
-static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }
+static int scan_req;                                  // under mu: the screen asked for a module scan (TESTS > SCAN)
+static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; if(scan_req)pub.scan_state=SCAN_BUSY; pthread_mutex_unlock(&mu); }
 static int fmods_n;                                   // extra modules with a filter on the open channel (xmodule)
 static void obd_connect(void){ char ver[200];
   if(op_ok||now()<next_try)return; next_try=now()+3;
@@ -296,6 +297,35 @@ static void dtc_run(int r){ uint8_t a[64]; char s[8]; int n,eng=0; static const 
   dtc_done(eng);
 }
 
+// ---------------------------------------------------------------- module scan (OBD thread): which modules this car has
+// For the length of the scan the adapter runs raw CAN instead of ISO 15765. Tester Present (02 3E 00) goes as a
+// single frame to every 11-bit address 700-7FF; any frame that comes back within SCAN_WAIT is an answer, a refusal
+// (7F 3E ..) as much as 7E 00. The OBD port is silent unless asked (the gateway), so a frame is taken as the answer
+// to the address just asked; the log has the raw bytes to check that. An address already seen answering is some
+// module's answer address and is not asked itself. About 256 x 80 ms = 20 s. Then ISO 15765 again.
+#define SCAN_WAIT 0.08
+static void scan_end(int st){ E.scan_state=st; publish();
+  if(op_ok){ op_can_close(); fmods_n=0; if(op_iso_open()){ LOG("module scan: the ISO 15765 channel would not open again"); lost(); } } }
+static void scan_run(void){ uint8_t seen[256]={0};
+  E.scan_state=SCAN_BUSY; E.scan_n=0; E.scan_at=0x700; publish();
+  if(!op_ok){ LOG("module scan: no adapter"); E.scan_state=SCAN_FAILED; publish(); return; }
+  int r=op_can_open(); if(r){ LOG("module scan: the raw CAN channel would not open (%d)",r); scan_end(SCAN_FAILED); return; }
+  LOG("module scan: Tester Present to 700-7FF");
+  for(uint32_t tx=0x700;tx<=0x7FF;tx++){
+    E.scan_at=(int)tx; if(!(tx&7))publish();
+    if(seen[tx&0xFF])continue;
+    const uint8_t d[8]={0x02,0x3E,0x00,0,0,0,0,0};
+    if(op_can_send(tx,d)<0){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
+    double end=now()+SCAN_WAIT; Rx x;
+    for(;;){ while(next(&x)){ if(x.kind!=2||x.ch!='5'||(x.type&0x20)||x.id<0x700||x.id>0x7FF||x.id==tx||x.dn<2)continue;   // 0x20: our own frame looped back
+        char hx[60]; hexs(hx,x.d,x.dn); LOG("module scan: %03x -> answer from %03x: %s",tx,x.id,hx);
+        if(seen[x.id&0xFF])continue; seen[x.id&0xFF]=1;
+        uint8_t code=x.d[1]==0x7E?0:x.d[1]==0x7F&&x.dn>=4?x.d[3]:0xFF;
+        if(E.scan_n<SCAN_MAX)E.scan[E.scan_n++]=(ScanHit){(uint16_t)tx,(uint16_t)x.id,code}; publish(); }
+      double left=end-now(); if(left<=0)break; fill((int)(left*1000)+1); } }
+  E.scan_at=0x800; LOG("module scan: done, %d module%s",E.scan_n,E.scan_n==1?"":"s");
+  scan_end(SCAN_DONE); }
+
 // ---------------------------------------------------------------- demo (-demo): made-up values, on the OBD thread
 static uint8_t u8(double v){ return v<0?0:v>255?255:(uint8_t)lround(v); }
 static int w16(uint8_t*b,double v){ int x=v<0?0:v>65535?65535:(int)lround(v); b[0]=x>>8; b[1]=x; return 2; }
@@ -367,6 +397,10 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
     else if(i==X_BRAKE_SW||i==X_BRAKE_LT||i==X_BOO||i==X_BPA)d->n=0;                            // not on this made-up car
     else if(i==X_ODO){ int k=23456+(int)(t/60); d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } } }
 static int demo_cleared;
+static void demo_scan(void){ static const ScanHit D[]={{0x706,0x70E,0},{0x720,0x728,0},{0x726,0x72E,0},{0x730,0x738,0},{0x760,0x768,0},{0x7E0,0x7E8,0},{0x7E1,0x7E9,0x11}};
+  E.scan_state=SCAN_BUSY; E.scan_n=0; for(int tx=0x700;tx<=0x7FF;tx++){ E.scan_at=tx; for(int i=0;i<(int)(sizeof D/sizeof*D);i++)if(D[i].tx==tx)E.scan[E.scan_n++]=D[i];
+    if(!(tx&7)){ publish(); usleep(80000); } }
+  E.scan_at=0x800; E.scan_state=SCAN_DONE; LOG("demo module scan: %d modules",E.scan_n); publish(); }
 static void demo_step(void){ double t=now()-t0;
   map_kpa=(int)(101+(95*sin(t*0.7)+30*sin(t*2.1))*(sin(t*0.13)>-0.3)); if(map_kpa<25)map_kpa=25; if(map_kpa>250)map_kpa=250;
   E.have=1; E.tile[T_COOLANT]=192; E.tile[T_OIL]=205; E.tile[T_TRANS]=188; E.tile[T_IAT2]=(int)(96+14*sin(t*0.3)); strcpy(E.status,"DEMO VALUES");
@@ -383,14 +417,15 @@ static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?150000
 
 // ---------------------------------------------------------------- the OBD thread
 static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
-  for(;;){ double ps=now(), pass=0.05; int dr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
-    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; pthread_mutex_unlock(&mu);
+  for(;;){ double ps=now(), pass=0.05; int dr, sr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
+    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; sr=scan_req; scan_req=0; pthread_mutex_unlock(&mu);
     // screens ask only for values the survey says are offered, so until it has run they may want nothing (DATA does):
     // while our screen shows, finding the engine computer and surveying it counts as wanted
     if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
-    if(demo){ if(dr)demo_dtc(dr); demo_step(); publish(); }
+    if(demo){ if(dr)demo_dtc(dr); if(sr)demo_scan(); demo_step(); publish(); }
     else { obd_connect();
       if(dr)dtc_run(dr);
+      else if(sr)scan_run();
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: ask the car nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
@@ -657,6 +692,7 @@ static int act(int a){
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
   if(a==ACT_SETTINGS)settings_save();
   if(a==ACT_DS1_LOG)ds1_log();
+  if(a==ACT_SCAN){ LOG("screen asked for a module scan"); pthread_mutex_lock(&mu); scan_req=1; pub.scan_state=SCAN_BUSY; pthread_mutex_unlock(&mu); }
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
