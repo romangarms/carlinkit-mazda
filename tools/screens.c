@@ -1253,18 +1253,18 @@ static int power_wants(uint8_t*want,uint8_t*xw){
 // down): a G meter, boost or rpm. Torque is the
 // engine computer's own figure (01 62 x 01 63, else the transmission's 7E1 22 1EE4): its model of crank torque from the
 // air it meters, so it follows the extra boost, but a tune can bend it (docs/gauge.md). Crank, not wheel.
-#define HP_R 165                                       /* ring outer radius */
+#define HP_R 150                                       /* ring outer radius */
 #define HP_T 14                                        /* ring thickness */
 #define HP_CY 290
 #define HP_SEGS 48                                     /* over a 240 degree sweep, 5 degrees each */
 #define HP_TAU 0.25                                    /* smoothing, s: one odd reading should not set the peak */
 #define HP_K 0.66                                      /* the numbers: FONT_BIG at two thirds */
-static const int HP_CX[2]={215,640}; static const double HP_MAX[2]={400,480};
+static const int HP_CX[2]={200,640}; static const double HP_MAX[2]={400,480};
 static const char*HP_UNIT[2]={"HP","LB-FT"};
 static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2][HP_SEGS]; static char hp_k[3][2][24];
 // G: the dot shows the force felt, right in a left turn and up under braking. Along the car from the slope of the
 // speed readings (Car.spd_*, whole km/h, so fitted over the last G_FIT s); across from yaw rate x speed.
-#define G_CX 1060
+#define G_CX 1080
 #define G_CY 255
 #define G_R 130                                        /* the panel: 3.4 g */
 #define G_PX 38                                        /* px per g: rings at 1, 2 and 3 g; the dot stops at 3.05 */
@@ -1274,7 +1274,7 @@ static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2]
 static double g_lat, g_lon, g_pk; static int g_ok, g_dx, g_dy, g_on=-1;     // g_dx..g_on: the dot as last drawn (g_on -1: not yet)
 // The third gauge (g3): the G meter, boost (BOOST's own reading, W_BOOST) or rpm, on a dial the size of the other two
 static const char*G3_TITLE[G3_N]={"HP, TORQUE AND G","HP, TORQUE AND BOOST","HP, TORQUE AND RPM"};
-#define D3_CX 1065                                     /* the same spacing, size and height as the hp and torque dials */
+#define D3_CX 1080                                     /* the same spacing, size and height as the hp and torque dials */
 #define D3_R HP_R
 #define D3_T HP_T
 #define D3_SEGS 35                                     /* 1 psi or 200 rpm each */
@@ -1309,7 +1309,7 @@ static void d3_seg(int i,Col c){ double st=(D3_HI[g3]-D3_LO[g3])/D3_SEGS, a0=d3_
   tri(x[0],y[0],x[1],y[1],x[2],y[2],c); tri(x[0],y[0],x[2],y[2],x[3],y[3],c); }
 // the third gauge's static part (and the page title, which names it); the rest of the page stays as it is
 static void g3_enter(void){ g3_flip=0; rect(40,8,450,50,BG); text(&FONT_SML,60,42,G3_TITLE[g3],150);
-  rect(853,66,427,414,BG); memset(hp_k[2],0,sizeof hp_k[2]); memset(d3_st,255,sizeof d3_st); d3_pk=0; g_ok=0; g_on=-1;
+  rect(866,66,414,414,BG); memset(hp_k[2],0,sizeof hp_k[2]); memset(d3_st,255,sizeof d3_st); d3_pk=0; g_ok=0; g_on=-1;
   if(g3==G3_G){ text_c(&FONT_SML,G_CX,G_CY-G_R-12,"BRAKING",110); return; }
   for(double v=D3_LO[g3];v<=D3_HI[g3]+1e-6;v+=D3_TICK[g3]/2){ int maj=fmod(v-D3_LO[g3],D3_TICK[g3])<1e-6, x0,y0,x1,y1; double a=d3_ang(v);
     d3_pt(D3_R+4,a,&x0,&y0); d3_pt(D3_R+(maj?14:9),a,&x1,&y1); line(x0,y0,x1,y1,maj?3:2,maj?GRY:OFF);
