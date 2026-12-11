@@ -79,6 +79,9 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   the car. Pixels are written only through `rect()`, `text()`, `text_kc()` and `doom_blit()`, which mark the
   blocks they touch for the encoder; anything else that writes pixels must call `dirt()` too, or its blocks stay
   stale on the car's screen (`gauge -demo -screen X -mbcheck -o f.h264` on the dongle finds such blocks).
+- Controls stop at the ends: turning or tilting through a list, pages, tabs or a value clamps at the first and last,
+  never wraps; a value is changed by selecting it and turning, not by pressing again and again. Every item is then
+  a fixed number of clicks away.
 - Commander codes live in `screen.h`. All four tilts (111-114) are seen in the car; TESTS > KNOB shows what any button sends.
 - Never write to the dongle's flash; everything runs from `/tmp` or the stick.
 - Never kill or restart `fakeiOSDevice` while the dongle is connected to a car: the dongle reboots. `desk.sh

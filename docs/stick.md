@@ -35,8 +35,8 @@ The dongle mounts the stick at `/mnt/UPAN`.
 
 `settings.txt` on the stick holds one `name = on` or `name = off` a line (`fps` takes a number). Lines starting with `#` are notes.
 A setting that is missing, or the whole file missing, counts as on, except `developer`, which counts as off. `make_stick.sh` puts the default file there
-and never overwrites it. In the car, the SETTINGS app switches all but `gauge` and rewrites
-the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
+and never overwrites it. In the car, the SETTINGS app (three tabs, DISPLAY, CARPLAY and SYSTEM; tilt left/right between them, turn to
+pick a row, press to switch) changes all but `gauge` and rewrites the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
 
 | Setting | Off means | Takes effect |
 |---|---|---|
@@ -46,7 +46,7 @@ the file; it keeps notes and lines it does not know. If a setting breaks somethi
 | `nav_fix` | Pass the car's turn-by-turn claim through unchanged (see `docs/protocol.md`) | Next start |
 | `temps` | No coolant/oil/trans/IAT2 at the top of the screens (BOOST still shows them) | At once |
 | `clock` | No time at the top of the screens | At once |
-| `fps` | A number, not on/off: frames a second on our screens, 10, 15, 20 (default), 25 or 30. A press in SETTINGS steps to the next. BOOST and POWER top out near 20-23 (docs/gauge.md); lower it if CarPlay audio stutters. `GAUGE_FPS` in `desk.sh`'s environment overrides it | At once |
+| `fps` | A number, not on/off: frames a second on our screens, 10, 15, 20 (default), 25 or 30. In SETTINGS a press selects it, turning changes it (in effect at once, stopping at 10 and 30) and a press or Back stores it. BOOST and POWER top out near 20-23 (docs/gauge.md); lower it if CarPlay audio stutters. `GAUGE_FPS` in `desk.sh`'s environment overrides it | At once |
 | `developer` | Off by default. On: the TESTS folder (KNOB, DATA) on Home, and OBD readings per second at the top right where the temperatures are not shown | At once |
 | `gauge` | No gauge program; the toggle shows the test clip instead. File only: off, SETTINGS is gone too | Next start |
 

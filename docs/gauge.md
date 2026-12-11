@@ -66,8 +66,8 @@ to check when a tile reads wrong or stays at `--`.
 ### HP, TORQUE AND G, BOOST or RPM (BOOST's second page)
 
 Turn the knob or tilt left/right on BOOST. Two dials after BMW's sport displays, hp 0-400 and lb-ft 0-480, 48 lit
-segments each, the peak as a white segment and a number below, and a third gauge that tilting up or down cycles
-through: the G meter, boost (-10 to 25 psi, the same reading and colours as the first page, 20 a second) and rpm
+segments each, the peak as a white segment and a number below, and a third gauge that tilting down or up steps
+through, stopping at either end: the G meter, boost (-10 to 25 psi, the same reading and colours as the first page, 20 a second) and rpm
 (0-7000, amber from 5000, red from 5800, 20 a second). Only that gauge and the page title are redrawn on a tilt.
 Press resets all three peaks; boost's and rpm's start over when the gauge changes. Torque is the engine computer's
 own figure, `01 62` (actual, % of reference) x `01 63` (reference torque), else the transmission's 7E1 `22 1EE4`
@@ -128,9 +128,9 @@ the range read 168 miles at half a tank against about 120 at the 19 mpg being dr
 and fuel level once a second **also while CarPlay shows**, so the totals cover the whole drive. That is the
 first time the gauge asks the car anything while hidden; `fuel_background = off` (SETTINGS, or `settings.txt`) stops it.
 
-FUEL has two pages; turning the knob flips between them. The second, TIPS, shows where this drive's fuel went
+FUEL has two pages; turning right shows the second, left the first. The second, TIPS, shows where this drive's fuel went
 (cruising, under boost, idling: they add up to the trip's gallons) and mpg in five speed bands (40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted) on the left, and one
-tip on the right: a headline and a line or two. Tips change every 10 s; a press shows the next one. While there are
+tip on the right: a headline and a line or two. Tips change every 10 s; tilting down or up shows the next or previous one, stopping at the last and the first. While there are
 tips, the first page's bottom line says how many. Simulator only so far (2026-12-08). The tips:
 
 - Engine still warming up (coolant under 70 C / 158 F). While standing over 30 s: driving warms it faster than idling.
@@ -176,8 +176,8 @@ or unanswered 6 times in a row is dropped for the run (`Car.xdead`).
 
 ## POWER
 
-Two pages in the manner of the Prius energy monitor, both with the front of the car at the left; turning the knob flips
-between them. Requests are from OBDb's Mazda 3 list (github.com/OBDb/Mazda-3), checked against a sweep of every
+Two pages in the manner of the Prius energy monitor, both with the front of the car at the left; turning right shows the
+second, left the first. Requests are from OBDb's Mazda 3 list (github.com/OBDb/Mazda-3), checked against a sweep of every
 identifier a CX-5 2.5T (same generation) answered, which a Havne developer shared (`ref/`, gitignored, kept locally).
 None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
 answer to each, or that it was refused.

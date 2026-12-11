@@ -31,7 +31,7 @@ is committed, so the page works straight after a clone; commit it together with 
 ## How the screens are organised
 
 The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob or tilting up/down moves the
-highlight, tilting left/right flips pages, press opens the tile, and the line under the grid describes it. A tile is one of:
+highlight, tilting left/right goes to the previous or next page, press opens the tile, and the line under the grid describes it. A tile is one of:
 
 - an **app**: a screen of its own (BOOST, KNOB, DATA);
 - a **folder**: another grid (TESTS holds KNOB and DATA);

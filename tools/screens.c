@@ -139,8 +139,10 @@ static void boost_enter(void){
   for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); bs_lv[i]=-2; }
 }
 static int boost_input(int code){
-  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ bs_page^=1; bs_flip=1; return 1; }
-  if(bs_page&&(code==IN_TILT_UP||code==IN_TILT_DOWN)){ g3=(g3+(code==IN_TILT_DOWN?1:G3_N-1))%G3_N; g3_flip=1; return 1; }   // the third gauge
+  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=code==IN_RIGHT||code==IN_TILT_RIGHT;   // right: page 2, left: page 1
+    if(p!=bs_page){ bs_page=p; bs_flip=1; } return 1; }
+  if(bs_page&&(code==IN_TILT_UP||code==IN_TILT_DOWN)){ int g=g3+(code==IN_TILT_DOWN?1:-1);           // the third gauge: G, BOOST, RPM, no wrap
+    if(g>=0&&g<G3_N&&g!=g3){ g3=g; g3_flip=1; } return 1; }
   if(code==IN_PRESS){ if(bs_page)hp_reset(); else peak_psi=0; return 1; } return 0; }       // press: reset the peak
 static int boost_wants(uint8_t*want,uint8_t*xw){ if(bs_page)return hp_wants(want,xw); return W_BOOST; }
 static void boost_draw(const Car*v){ char b[48];
@@ -671,10 +673,10 @@ void screen_load(const char*s){
     s=strchr(s,'\n'); if(s)s++; } }
 
 // ---------------------------------------------------------------- screen 6: fuel
-// Two pages; turning the knob flips between them. TOTALS: instant mpg (gallons an hour while standing) with a bar
+// Two pages; turning right shows the second, left the first. TOTALS: instant mpg (gallons an hour while standing) with a bar
 // against the trip's average, TRIP and TANK totals (LAST and RECENT are kept for the range, not shown), the range
 // left in the tank and a bar for every minute of the trip; press twice to reset TANK by hand. TIPS: where this
-// drive's fuel went and mpg by speed on the left, one tip on the right; press shows the next tip.
+// drive's fuel went and mpg by speed on the left, one tip on the right; tilt down/up for the next or previous one.
 static int fu_armed, fu_dsel, fu_bar, fu_hist, fu_page, fu_flip; static char fu_k[32][192];   // fu_k: text drawn per slot
 static int fu_changed(int i,const char*s){ if(!strcmp(fu_k[i],s))return 0; snprintf(fu_k[i],sizeof fu_k[i],"%s",s); return 1; }
 #define FU_ROWS 4
@@ -706,7 +708,9 @@ static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel
 static int fuel_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=code==IN_RIGHT||code==IN_TILT_RIGHT;
     fu_armed=0; if(p!=fu_page){ fu_page=p; fu_flip=1; } return 1; }
-  if(code==IN_PRESS&&fu_page){ if(tp_n){ tp_sel=(tp_sel+1)%tp_n; tp_sel_t=T; } return 1; }      // TIPS: the next tip
+  if(fu_page&&(code==IN_TILT_UP||code==IN_TILT_DOWN)){ int t=tp_sel+(code==IN_TILT_DOWN?1:-1);   // TIPS: the next or previous tip, no wrap
+    if(tp_n&&t>=0&&t<tp_n){ tp_sel=t; tp_sel_t=T; } return 1; }
+  if(code==IN_PRESS&&fu_page)return 1;
   if(code==IN_PRESS){ if(!fu_armed)fu_armed=1; else { fu_armed=0; tank_reset("by hand",lvl,lvl); } return 1; }
   if(code==IN_RELEASE)return 1;
   if(code==IN_BACK&&fu_armed){ fu_armed=0; return 1; }
@@ -733,7 +737,7 @@ static void tips_draw(const Car*c){ char b[192];
       wrap(&FONT_MED,650,170,570,52,2,tp_head[i],235); wrap(&FONT_SML,650,tp_head[i][0]&&text_w(&FONT_MED,tp_head[i])>570?290:240,570,32,5,tp_body[i],200); }
     else { text(&FONT_MED,650,170,"NO TIPS RIGHT NOW",200);
       wrap(&FONT_SML,650,230,570,32,5,"THEY COME UP AS THIS DRIVE GATHERS DATA: SPEED, BOOST, IDLING, THE A/C, THE TIRES AND A COLD ENGINE.",150); } }
-  strcpy(b,tp_n>1?"TURN LEFT: TOTALS.  PRESS: NEXT TIP":"TURN LEFT: TOTALS");
+  strcpy(b,tp_n>1?"TURN LEFT: TOTALS.  TILT DOWN OR UP: NEXT OR PREVIOUS TIP":"TURN LEFT: TOTALS");
   if(fu_changed(11,b)){ rect(0,450,W,30,BG); text(&FONT_SML,60,472,b,110); }
   header(c); }
 static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
@@ -1066,7 +1070,7 @@ static const int WH_X[4]={DT_FX-60,DT_FX-60,DT_RX-60,DT_RX-60}, WH_Y[4]={396,70,
 static void dt_enter(void){
   rrect(70,122,1140,266,40,BODY);                                                      // the body; the wheels outside it
   ic_diff(DT_FX,DT_CY); ic_diff(DT_RX,DT_CY);                                           // front diff (with the take-off for the prop shaft), rear diff
-  text(&FONT_SML,60,472,"TURN: POWERTRAIN",110); text_r(&FONT_SML,1220,472,"REAR SHARE IS AN ESTIMATE FROM THE COUPLING",110); }
+  text(&FONT_SML,60,472,"TURN RIGHT: POWERTRAIN",110); text_r(&FONT_SML,1220,472,"REAR SHARE IS AN ESTIMATE FROM THE COUPLING",110); }
 static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[64];
   // the engine runs: a fresh rpm (the last one stays 5 s, so not after it stops answering); in N or P nothing reaches the wheels
   char lv=d.lever>=0?lever_ch(d.lever):d.gear>10?lever_ch(d.gear):0;
@@ -1157,7 +1161,7 @@ static void pt_enter(void){
   for(int x=1116;x<1222;x++){ int h=45-(x-1116)*25/106; rect(x,TB_Y-h,1,2*h,(x-1116)%9<5?METAL:FIN); }   // pleats tapering
   rrect(1218,TB_Y-22,12,44,4,rgb(150,158,172));                                         // to the end cap
   tri(1236,165,1262,148,1262,182,METAL);                                                // air comes in
-  text(&FONT_SML,60,472,"TURN: DRIVETRAIN",110); }
+  text(&FONT_SML,60,472,"TURN LEFT: DRIVETRAIN",110); }
 static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   double baro=pok(c,0x33,1)?c->pid[0x33].b[0]:101;
   double map=pok(c,0x87,3)&&(c->pid[0x87].b[0]&1)?(c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0:pok(c,0x0B,1)?c->pid[0x0B].b[0]:NAN;
@@ -1247,7 +1251,8 @@ static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN");
   TYRE=rgb(70,74,84); BODY=rgb(16,19,25); METAL=rgb(120,128,142); DARK=rgb(26,30,38); FIN=rgb(70,76,88);
   if(pw_page)pt_enter(); else dt_enter(); }
 static int power_input(int code){
-  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ pw_page^=1; pw_flip=1; return 1; }
+  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=code==IN_RIGHT||code==IN_TILT_RIGHT;   // right: page 2, left: page 1
+    if(p!=pw_page){ pw_page=p; pw_flip=1; } return 1; }
   return code==IN_PRESS||code==IN_RELEASE; }
 static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if(pw_page)pt_draw(c); else dt_draw(c); }
 static int power_wants(uint8_t*want,uint8_t*xw){
@@ -1330,7 +1335,7 @@ static void hp_enter(void){ header_static(G3_TITLE[g3]); memset(hp_st,255,sizeof
       if(maj){ char b[8]; snprintf(b,sizeof b,"%d",v); hp_pt(d,HP_R+30,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
     text_c(&FONT_MED,HP_CX[d],HP_CY+72,HP_UNIT[d],150); }
   g3_enter();
-  text(&FONT_SML,60,472,"TURN: BOOST     TILT UP OR DOWN: G, BOOST, RPM",110); }
+  text(&FONT_SML,60,472,"TURN LEFT: BOOST     TILT DOWN OR UP: G, BOOST, RPM",110); }
 static void hp_text(int i,int j,int x,int y,int w,int h,const char*s,const Font*f,double k,int luma){ if(!strcmp(s,hp_k[i][j]))return;
   strcpy(hp_k[i][j],s); rect(x-w/2,y-h,w,h+(k<1?6:8),BG); if(k<1)text_kc(f,x,y,s,luma,k); else text_c(f,x,y,s,luma); }
 // boost or rpm on the third dial: segments lit from 0 to the value (boost: down to it in vacuum), the peak in white
@@ -1398,15 +1403,16 @@ static void pw_stop_wants(uint8_t*want,uint8_t*xw){ if(!pw_moved||pw_stop_at<0||
 typedef struct { const char*key,*label,*desc,*note; int def, shown, live; const int*ch; } Setting;   // ch: values, 0-ended
 static const int FPS_CH[]={10,15,20,25,30,0};
 static const Setting SET[]={
-  //  name             on the screen                description under it                                                   note written above it in the file                         default shown live
-  { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 1, 1 },
-  { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 1, 1 },
-  { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 1, 1 },
-  { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 1, 0 },
+  // shown: 0 not on the screen, else its tab (ST_TABS). Rows show in this order.
+  //  name             on the screen                description under it                                                   note written above it in the file                         default tab live
   { "temps",           "TEMPERATURES AT THE TOP",   "COOLANT, OIL, TRANS AND IAT2 ON EVERY SCREEN BUT BOOST",              "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "CLOCK",                     "THE TIME AT THE TOP OF EVERY SCREEN",                                  "The time at the top of every screen",                                     1, 1, 1 },
-  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS", "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 1, 1, FPS_CH },
-  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA) AND OBD READINGS PER SECOND",           "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 1, 1 },
+  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS",                  "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 1, 1, FPS_CH },
+  { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
+  { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
+  { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
+  { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
+  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA) AND OBD READINGS PER SECOND",                  "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1438,30 +1444,44 @@ int screen_settings_save(char*b,int max){ int n=0, seen[NSET]={0}; set_defaults(
 #undef PUT
   if(n>=max)return 0; snprintf(set_txt,sizeof set_txt,"%s",b); return n; }
 int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))return set_val[i]; return -1; }
-// the screen: one row a setting, the knob picks, a press switches. A change that only counts from the next start says so.
-#define ST_PER 4                                               /* rows a page */
-static int st_row[NSET], st_n, st_sel, st_drawn[NSET], st_page;
-static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_n=0; for(int i=0;i<NSET;i++)if(SET[i].shown)st_row[st_n++]=i;
-  for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_page=-1;
-  text(&FONT_SML,60,470,"PRESS TO SWITCH OR STEP.   KEPT IN settings.txt ON THE STICK.",150); }
-static int settings_input(int code){
+// The screen: tabs along the top (tilt left/right; turning stays within the tab), one row a setting.
+// A press switches an on/off setting. A setting with values (FRAME RATE) is selected by a press: then turning raises
+// or lowers it, in effect at once (the platform reads screen_setting), and a press or Back stores it. A change that
+// only counts from the next start says so.
+static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM"};
+#define ST_NT 3
+static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_fdrawn=-1;
+static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
+static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
+static int st_step(int i,int d){ const int*c=SET[i].ch; int k=0; while(c[k]&&c[k]!=set_val[i])k++; if(!c[k])k=0;   // the next value up or down, stopping at the ends
+  k+=d; if(k<0)k=0; if(!c[k])k--; return c[k]; }
+static int settings_input(int code){ int o[NSET], n=st_rows(st_tab,o);
+  if(st_edit){ int i=o[st_sel];
+    if(code==IN_LEFT){ set_val[i]=st_step(i,-1); return 1; }
+    if(code==IN_RIGHT){ set_val[i]=st_step(i,1); return 1; }
+    if(code==IN_PRESS||code==IN_BACK){ st_edit=0; pending_action=ACT_SETTINGS; return 1; }
+    if(code==IN_HOME){ st_edit=0; pending_action=ACT_SETTINGS; return 0; }                 // stored, and Home still goes home
+    return code==IN_RELEASE||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
   if(code==IN_LEFT||code==IN_TILT_UP){ if(st_sel>0)st_sel--; return 1; }
-  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<st_n-1)st_sel++; return 1; }
-  if(code==IN_PRESS){ int i=st_row[st_sel];
-    if(SET[i].ch){ const int*c=SET[i].ch; while(*c&&*c!=set_val[i])c++; set_val[i]=*c&&c[1]?c[1]:SET[i].ch[0]; }   // the next value, round to the first
-    else set_val[i]^=1;
-    pending_action=ACT_SETTINGS; return 1; }
-  return code==IN_RELEASE||code==IN_TILT_LEFT||code==IN_TILT_RIGHT; }
-static void settings_draw(const Car*c){ int pg=st_sel/ST_PER, np=(st_n+ST_PER-1)/ST_PER;
-  if(pg!=st_page){ st_page=pg; rect(0,78,W,358,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
-    rect(1000,446,240,34,BG); if(np>1){ char b[16]; snprintf(b,sizeof b,"PAGE %d/%d",pg+1,np); text_r(&FONT_SML,1220,470,b,150); } }
-  for(int r=pg*ST_PER;r<st_n&&r<(pg+1)*ST_PER;r++){ int i=st_row[r], nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<3|(r==st_sel)<<1|nx<<2, y=86+(r-pg*ST_PER)*88;
+  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<n-1)st_sel++; return 1; }
+  if(code==IN_TILT_LEFT){ if(st_tab>0){ st_tab--; st_sel=0; } return 1; }
+  if(code==IN_TILT_RIGHT){ if(st_tab<ST_NT-1){ st_tab++; st_sel=0; } return 1; }
+  if(code==IN_PRESS&&n){ int i=o[st_sel]; if(SET[i].ch)st_edit=1; else { set_val[i]^=1; pending_action=ACT_SETTINGS; } return 1; }
+  return code==IN_RELEASE; }
+static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o);
+  if(st_tab!=st_tdrawn){ st_tdrawn=st_tab; rect(0,62,W,H-62-40,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
+    for(int t=0;t<ST_NT;t++){ int x=60+t*250; rrect(x,66,230,48,10,t==st_tab?VAC:PANEL); text_c(&FONT_SML,x+115,98,ST_TABS[t],t==st_tab?235:150); } }
+  for(int r=0;r<n;r++){ int i=o[r], sel=r==st_sel, ed=sel&&st_edit, nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<4|sel<<1|nx<<2|ed<<3, y=132+r*100;
     if(k==st_drawn[r])continue; st_drawn[r]=k;
-    rect(54,y-6,W-108,92,BG); if(r==st_sel)rrect(54,y-6,W-108,92,14,VAC); rrect(60,y,W-120,80,10,PANEL);
-    text(&FONT_MED,90,y+40,SET[i].label,r==st_sel?235:190); text(&FONT_SML,90,y+70,SET[i].desc,140);
-    if(SET[i].ch){ char b[12]; snprintf(b,sizeof b,"%d",set_val[i]); rrect(1060,y+16,130,48,10,VAC); text_c(&FONT_MED,1125,y+57,b,235); }
+    rect(54,y-6,W-108,92,BG); if(sel)rrect(54,y-6,W-108,92,14,ed?AMB:VAC); rrect(60,y,W-120,80,10,PANEL);
+    text(&FONT_MED,90,y+40,SET[i].label,sel?235:190); text(&FONT_SML,90,y+70,SET[i].desc,140);
+    if(SET[i].ch){ char b[12]; snprintf(b,sizeof b,"%d",set_val[i]); rrect(1060,y+16,130,48,10,ed?AMB:VAC); text_c(&FONT_MED,1125,y+57,b,ed?16:235);
+      if(ed){ int lo=set_val[i]==SET[i].ch[0], hi=set_val[i]==st_step(i,1);              // arrows: which way the knob can still go
+        tri(1034,y+40,1050,y+28,1050,y+52,lo?PANEL:AMB); tri(1216,y+40,1200,y+28,1200,y+52,hi?PANEL:AMB); } }   // < and >
     else { rrect(1060,y+16,130,48,10,set_val[i]?GRN:OFF); text_c(&FONT_MED,1125,y+57,set_val[i]?"ON":"OFF",set_val[i]?16:200); }
     if(nx)text_r(&FONT_SML,1040,y+48,"AT NEXT START",200); }
+  { int f=st_edit?1:SET[o[st_sel]].ch?2:0; if(f!=st_fdrawn){ st_fdrawn=f; rect(0,440,W,40,BG);
+      text(&FONT_SML,60,470,f==1?"TURN TO CHANGE.   PRESS WHEN DONE: KEPT IN settings.txt ON THE STICK.":f==2?"PRESS TO CHANGE.   TILT LEFT/RIGHT: OTHER TABS.":"PRESS TO SWITCH.   TILT LEFT/RIGHT: OTHER TABS.",150); } }
   header(c); }
 
 // ---------------------------------------------------------------- EJECT: make the stick safe to pull
