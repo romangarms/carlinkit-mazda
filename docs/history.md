@@ -133,6 +133,9 @@ Kept because the dead ends save time.
     adds FHWA traffic counts (HPMS) to CHP's crashes; elsewhere NHTSA's fatal crashes with a speeding driver (FARS);
     everywhere, towns and counties that collect a lot of fines per resident (Census of Governments). Whole-degree
     tiles on the stick, the 3 x 3 around the car in RAM.
+38. **Parking fines out, enforcement corridors in (2026-12-11)**: towns whose parking charges reach a quarter of
+    their fines, and big cities, no longer score on fines; `tools/corridors.txt` (Hwy 17, PCH in Malibu, Oregon's
+    three active safety corridors) puts a floor under the map where police are known to be.
 
 ## Open questions
 

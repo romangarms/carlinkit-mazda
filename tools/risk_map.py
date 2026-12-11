@@ -18,7 +18,13 @@ Score per cell, 0-100: a crash part plus a fines part, neither capped, then stre
          noise), 100 x sqrt(heat / busiest 1% of road cells), as the old California map did.
   fines: a town's, township's or county's fines and forfeits per resident, 40 x log2($/person / 50): $50 a year scores
          0, $100 40, $200 80. Counties count 0.6 of that. Each government is a disc as large as its land area plus
-         half a mile. Fines include parking and court fines, so cities that live on parking (Beverly Hills) score too.
+         half a mile. The Census does not split parking fines from traffic fines, so: a government whose parking
+         meters and garages (item A60) take in at least a quarter of its fines is left out (Beverly Hills 5x, Santa
+         Monica 3x, beach towns; Morrison CO 0.16x and Bal Harbour FL 0.12x stay), and the score
+         fades with population, whole up to 10,000 residents and gone at 100,000 (Chicago and Boston fine their own
+         residents, mostly for parking; speed traps are small towns fining drivers passing through).
+  corridors: tools/corridors.txt, hand-kept stretches with extra enforcement (Hwy 17, PCH in Malibu, Oregon's safety
+         corridors), a floor under the final score.
 
 Last, the joined score is stretched so that it means the same everywhere in terms of driving: over all vehicle-km
 (HPMS), 70% of driving scores under 34, 20% 34-66 and the riskiest 10% 67-100, separately for California and for the
@@ -42,10 +48,25 @@ B = os.path.join(ROOT, "build")
 N = 360                 # cells per degree
 MILE = 1609.0
 PRIOR = 5               # California: crashes' worth of the state's rate added to every cell
-SPOTS = {"Hwy 17 summit": (37.1095, -121.9638), "Laurel Curve": (37.1218, -121.9787), "Hwy 1 at Soquel": (36.9862, -121.9566),
-         "I-880 Oakland": (37.7930, -122.2770), "I-405 Sepulveda": (34.0830, -118.4730), "Big Sur": (36.2700, -121.8070),
-         "I-5 Grapevine": (34.9400, -118.9150), "I-5 Coalinga": (36.2000, -120.2000), "I-75 Lenox GA": (31.2710, -83.4650),
-         "Valley Brook OK": (35.4000, -97.4800), "I-95 Darien GA": (31.3700, -81.4300), "I-80 Wyoming": (41.6000, -107.5000)}
+SPOTS = {   # places to check a run against: state, signed route number (0: any road), roughly where; snapped onto that road
+    "Hwy 17 summit": ("CA", 17, 37.1421, -121.9852), "Laurel Curve": ("CA", 17, 37.1218, -121.9787),
+    "Hwy 1 at Soquel": ("CA", 1, 36.9862, -121.9566), "I-880 Oakland": ("CA", 880, 37.7930, -122.2770),
+    "I-405 Sepulveda": ("CA", 405, 34.0830, -118.4730), "Big Sur": ("CA", 1, 36.2700, -121.8070),
+    "I-5 Grapevine": ("CA", 5, 34.9400, -118.9150), "I-5 Coalinga": ("CA", 5, 36.2000, -120.2000),
+    "PCH Malibu": ("CA", 1, 34.0360, -118.6900), "Beverly Hills": ("CA", 0, 34.0700, -118.4000),
+    "I-75 Lenox GA": ("GA", 75, 31.2710, -83.4650), "Valley Brook OK": ("OK", 0, 35.4000, -97.4800),
+    "I-95 Darien GA": ("GA", 95, 31.3700, -81.4300), "I-80 Wyoming": ("WY", 80, 41.7576, -107.5347),
+    "Chicago Loop": ("IL", 90, 41.8800, -87.6300), "OR 140 L of Woods": ("OR", 140, 42.3870, -122.2190),
+    "I-5 Seattle": ("WA", 5, 47.6200, -122.3290), "I-5 Portland": ("OR", 5, 45.5200, -122.6700)}
+def spot_on_road(st, route, la, lo):
+    """the nearest point of that route (or any road with traffic) within ~6 km, from HPMS"""
+    import pyogrio, shapely, shapely.ops
+    w = f"routenumber = {route}" if route else "aadt > 0"
+    _, _, g, _ = pyogrio.raw.read(os.path.join(B, "hpms", "HPMS2024.gdb"), layer=f"HPMS_FULL_{st}_2024", columns=["routenumber", "aadt"],
+                                  where=w, bbox=(lo - .08, la - .06, lo + .08, la + .06))
+    if not len(g): return la, lo
+    G = shapely.from_wkb(g); p = shapely.Point(lo, la); q = shapely.ops.nearest_points(G[int(np.argmin(shapely.distance(G, p)))], p)[0]
+    return q.y, q.x
 
 def say(*a): print(*a, file=sys.stderr, flush=True)
 def fetch(url, fn):
@@ -179,19 +200,43 @@ def fines():
     with open(os.path.join(unit, "Fin_PID_2022.txt"), encoding="latin-1") as f:
         pid = {l[:12]: (l[12:76].strip(), l[111:116], num(l[116:125])) for l in f}
     fn = glob.glob(os.path.join(unit, "2022FinEstDAT_*.txt"))[0]
-    out = []
+    fines_, parking = {}, {}
     with open(fn, encoding="latin-1") as f:
         for l in f:
-            if l[12:15] != "U30": continue
-            k = l[:12]; name, place, pop = pid.get(k, ("", "", 0)); amount = num(l[15:27]) * 1000
+            if l[12:15] == "U30": fines_[l[:12]] = num(l[15:27]) * 1000
+            elif l[12:15] == "A60": parking[l[:12]] = num(l[15:27]) * 1000
+    out = []; skipped = 0
+    for k, amount in fines_.items():
+            name, place, pop = pid.get(k, ("", "", 0))
             if k[2] not in "123" or pop < 100 or amount <= 0: continue
-            s = 40 * math.log2(amount / pop / 50)
+            if parking.get(k, 0) >= amount / 4:                                # a parking town: its fines are likely parking
+                skipped += 1; continue
+            s = 40 * math.log2(amount / pop / 50) * min(1.0, max(0.0, math.log10(100000 / pop)))   # 1 to 10,000 residents, 0 at 100,000
             if k[2] == "1": s *= 0.6; where = gaz.get(("counties", k[:2] + k[3:6]))
             elif k[2] == "2": where = gaz.get(("place", k[:2] + place))
             else: where = cousub.get(k[:2] + place)
             if s < 1 or not where: continue
             out.append((where[0], where[1], math.sqrt(where[2] / math.pi) + MILE / 2, s, name))
-    say(f"Census: {len(out)} governments over $50 of fines a resident")
+    say(f"Census: {len(out)} governments scoring on fines; {skipped} left out for running parking")
+    return out
+
+# ---------------------------------------------------------------- enforcement corridors (tools/corridors.txt)
+def corridors():
+    """(iy, ix, score, name) cells of each corridor in tools/corridors.txt, from HPMS's geometry of that route"""
+    import pyogrio, shapely
+    gdb = os.path.join(B, "hpms", "HPMS2024.gdb"); out = []
+    with open(os.path.join(ROOT, "tools", "corridors.txt"), encoding="utf-8") as f:
+        lines = [l.split("|")[0].split() for l in f if l.strip() and not l.startswith("#")]
+    for w in lines:
+        st, rid, a, b, score, name = w[0], w[1], float(w[2]), float(w[3]), int(w[4]), " ".join(w[5:])
+        _, _, g, fl = pyogrio.raw.read(gdb, layer=f"HPMS_FULL_{st}_2024", columns=["route_id", "begin_point", "end_point"],
+                                       where=f"route_id LIKE '{rid}%'")              # the filtered field must be read too
+        k = (fl[2] > min(a, b)) & (fl[1] < max(a, b))
+        if not k.any(): say(f"  corridor {name}: no HPMS segments on {rid} {a}-{b}"); continue
+        c = shapely.get_coordinates(shapely.segmentize(shapely.from_wkb(g[k]), 0.001))
+        iy, ix = np.floor(c[:, 1] * N).astype(np.int64), np.floor(c[:, 0] * N).astype(np.int64)
+        out.append((iy, ix, score, name))
+        say(f"  corridor {name}: {k.sum()} segments, {len(set(zip(iy.tolist(), ix.tolist())))} cells, at least {score}")
     return out
 
 # ---------------------------------------------------------------- tiles
@@ -244,7 +289,7 @@ def main():
     ap.add_argument("--out", default=os.path.join(B, "risk")); ap.add_argument("--check", action="store_true", help="only print the known places")
     a = ap.parse_args(); T = time.time()
     y0, y1 = (int(x) for x in a.ccrs_years.split("-"))
-    cc = ccrs(range(y0, y1 + 1)); fa, fy1 = fars(a.fars_from); gov = fines(); ey, ex, ew = exposure()
+    cc = ccrs(range(y0, y1 + 1)); fa, fy1 = fars(a.fars_from); gov = fines(); ey, ex, ew = exposure(); cor = corridors()
     say(f"HPMS: {len(ew)} cells with traffic ({time.time() - T:.0f} s so far)")
     E = Points(ey, ex, ew)
     C = Points(np.floor(cc[:, 0] * N), np.floor(cc[:, 1] * N))
@@ -256,7 +301,7 @@ def main():
     t = np.unique(np.floor_divide(np.concatenate([E.iy, F.iy]), N) * 1000 + np.floor_divide(np.concatenate([E.ix, F.ix]), N))
     tiles = sorted({(int(np.floor_divide(v + 500, 1000)), int(v - np.floor_divide(v + 500, 1000) * 1000)) for v in t.tolist()})
     if a.check:
-        want = {(math.floor(la), math.floor(lo)) for la, lo in SPOTS.values()}; tiles = [t for t in tiles if t in want]
+        want = {(math.floor(sp[2]), math.floor(sp[3])) for sp in SPOTS.values()}; tiles = [t for t in tiles if t in want]
     # pass 1: the crash part for every tile; FARS heat kept raw to scale by the busiest 1% of road cells nationally
     say(f"{len(tiles)} tiles"); raw = {}; road_heat = []; ca_heat = []
     for n, (la, lo) in enumerate(tiles):
@@ -316,14 +361,21 @@ def main():
     for (la, lo), (s, inside) in result.items():
         out = np.interp(s, *table[False]) if False in table else s
         if inside is not None and True in table: out = np.where(inside, np.interp(s, *table[True]), out)
+        for iy, ix, sc, _ in cor:                                                  # corridors: a floor, ~300 m either side
+            k = (np.floor_divide(iy, N) == la) & (np.floor_divide(ix, N) == lo)
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    y = np.clip(iy[k] - la * N + dy, 0, N - 1); x = np.clip(ix[k] - lo * N + dx, 0, N - 1)
+                    out[y, x] = np.maximum(out[y, x], sc)
         out = np.round(np.clip(out, 0, 100)).astype(np.uint8); out[out < 5] = 0; result[(la, lo)] = out
         if out.any() and not a.check:
             b = rle(out); size += len(b); written += 1
             with open(os.path.join(a.out, f"{la}_{lo}.rsk"), "wb") as f: f.write(b)
-    for name, (la, lo) in SPOTS.items():
+    for name, sp in SPOTS.items():
+        la, lo = spot_on_road(*sp)
         t = result.get((math.floor(la), math.floor(lo)))
         v = int(t[int((la - math.floor(la)) * N), int((lo - math.floor(lo)) * N)]) if t is not None else 0
-        say(f"  {name:16} {v:3}")
+        say(f"  {name:18} {v:3}   ({la:.4f}, {lo:.4f})")
     if not a.check:
         say(f"{written} tiles, {size // 1024} KB in {a.out} (CCRS {y0}-{y1}, FARS {a.fars_from}-{fy1}); {time.time() - T:.0f} s")
 

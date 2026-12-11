@@ -110,7 +110,8 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] AREA RISK between alerts, from our places with HIGH alerts within a mile; alerts in the last 15 min (2026-12-11, simulator)
 - [x] Area risk map for the whole US: CCRS + HPMS traffic in California, FARS speeding fatal crashes elsewhere, fines per resident from the Census, `tools/risk_map.py` -> whole-degree tiles on the stick (2026-12-11, simulator)
 - [ ] Car test: is AREA RISK HIGH where it should be (Laurel Curve, Hwy 1 at Soquel)? Do the tiles load without a hitch (`risk map: tile` in the log)?
-- [ ] More states' own crash records (Texas CRIS, New York, ...) in place of FARS where we drive, scored like California
+- [ ] Oregon's and Washington's own crash records in place of FARS (we drive CA, OR, WA most), scored like California
+- [ ] Washington enforcement corridors for `tools/corridors.txt`: none found yet
 - [ ] Time of day / weekday in AREA RISK, from the crash times already downloaded
 - Later: a speed camera database of our own, and a map app with alerts and cameras on it
 

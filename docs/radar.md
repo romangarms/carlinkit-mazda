@@ -191,8 +191,9 @@ the car) from four public sources, downloaded once into `build/` (about 3 GB, mo
 - **HPMS**, FHWA's Highway Performance Monitoring System 2024: traffic (AADT) on every road segment, all states,
   one 2.6 GB file geodatabase. Read with `pyogrio` and `shapely` (pip). The national feature service has the same
   data but times out on filtered queries.
-- **Census of Governments 2022**: every local government's fines and forfeits (item U30), with the Gazetteer for
-  where each one is and how big. 1,657 towns, townships and counties collect over $50 a resident.
+- **Census of Governments 2022**: every local government's fines and forfeits (item U30) and parking charges
+  (A60), with the Gazetteer for where each one is and how big. 1,548 towns, townships and counties score on fines.
+- **Enforcement corridors**, hand-kept in `tools/corridors.txt` from published sources (below).
 
 Each 309 m cell gets a crash part and a fines part:
 
@@ -206,19 +207,42 @@ Each 309 m cell gets a crash part and a fines part:
   for plain counts.
 - Fines: 40 x log2($ a resident / 50) inside a disc as large as the town's land area plus half a mile ($100 a year
   scores 40, $200 80); counties 0.6 of that. The top: Linndale OH, McCook IL, Mounds IL, Newburgh Heights OH,
-  Sycamore GA, Lenox GA, Valley Brook OK. Fines include parking and court fines, so parking towns (Beverly Hills,
-  Santa Monica) score too, and most California cities collect little since the courts keep traffic fines.
+  Sycamore GA, Lenox GA, Valley Brook OK. The Census does not split parking from traffic fines. Two rules keep
+  parking out: a government whose parking meters and garages take in at least a quarter of its fines is left out
+  (918 of them: Beverly Hills 5x its fines, Santa Monica 3x, Del Mar, beach towns from Rehoboth to Ocean City;
+  Morrison CO at 0.16x and Bal Harbour FL at 0.12x stay), and the score fades with population, whole up to 10,000
+  residents and gone at 100,000 (Chicago fines its own residents, mostly for parking; its meters are leased out, so
+  the first rule misses it). Most California cities collect little anyway: the courts keep traffic fines.
 
 The sum is then stretched by driving: over all vehicle-km, 70% of driving scores under 34, 20% 34-66 and the
 riskiest 10% 67-100, separately for California and the rest. Times 0.9 that is LOW / MEDIUM / HIGH for 70 / 20 / 10%
 of driving. Without the stretch a third of all driving came out HIGH: city roads all beat the busiest 1% of cells.
-The run of 2026-12-11: Hwy 17 summit 10, Laurel Curve 19, Hwy 1 at Soquel 43, I-880 in Oakland 34, I-405 at Sepulveda
-49, Big Sur 0, I-5 at Coalinga 5; I-75 at Lenox GA 96, Valley Brook OK 100, I-95 at Darien GA 78, I-80 in Wyoming 0.
 HIGH driving is mostly city freeways (New York, Chicago, Houston, Dallas, Phoenix, Los Angeles) and fine-heavy towns.
+
+Last, **enforcement corridors** put a floor under the score within about 300 m of the road. Each line of
+`tools/corridors.txt` is a state, an HPMS route id, a stretch in HPMS measures (California odometer miles from the
+route's start, Oregon ODOT mileposts, which HPMS keeps under the ODOT highway number: 161 is OR 211), a floor and a
+source. Only corridors with extra enforcement go in; CalSTA's 2025 State Priority Safety Corridors (SR-91, Avalon
+Blvd, Varner Road) are engineering projects and stay out.
+
+| Corridor | Stretch | Floor | Why |
+|---|---|---|---|
+| Hwy 17 | Hwy 1 to Hwy 9 (Los Gatos), measure 0-19.6 | 70 | Safe on 17: a safety corridor since about 2005, CHP enforcement paid by the Santa Cruz and Bay Area SAFEs; 6,567 citations in 2025 (CHP Santa Cruz 2,086 + 930 overtime, San Jose 3,281 + 270), about 250 a mile |
+| PCH in Malibu | Tuna Canyon Rd to Leo Carrillo, 67.3-87.8 | 60 | Go Safely PCH (2024): increased speed enforcement on the 21 miles |
+| OR 211 | Molalla to S Moon Ridge, MP 14-22 | 50 | ODOT safety corridor (2021) |
+| OR 22W | Buell to Dallas, MP 5-15 | 50 | ODOT safety corridor (2020) |
+| OR 140 | Lake of the Woods, MP 29-47 | 50 | ODOT safety corridor (2005) |
+
+Not in: Marion County's McKay-Yergen-Ehlen Rds (county roads HPMS does not name). Washington: no current list of
+corridors with enforcement found. The run of 2026-12-11, at points snapped onto the road (`SPOTS` in the script):
+Hwy 17 summit 70 and Laurel Curve 70 (both the corridor's floor), Hwy 1 at Soquel 46,
+I-880 in Oakland 42, I-405 at Sepulveda 50, Big Sur 0, I-5 at the Grapevine 19 and Coalinga 7, PCH in Malibu 60,
+Beverly Hills 26; I-75 at Lenox GA 100, Valley Brook OK 100, I-95 at Darien GA 82, I-80 in Wyoming 20, Chicago's
+Loop 88, I-5 in Seattle 76 and Portland 71, OR 140 at Lake of the Woods 50.
 
 The map is whole-degree tiles, `build/risk/<lat>_<lon>.rsk` named by the south-west corner: 360 x 360 cells of 1/360
 degree, row 0 at the south, one byte each, run-length coded after "RSK1" as pairs (run 1-255, score). 973 tiles,
-27 MB; a run takes about 50 s once the downloads and `build/hpms/exposure.npz` (traffic per cell, 10 million cells)
+28 MB; a run takes about 80 s once the downloads and `build/hpms/exposure.npz` (traffic per cell, 10 million cells)
 are there, `--check` prints the places above only. `make_stick.sh` copies the tiles to `risk/` on the stick. Once a
 second while the GPS is fresh, `gauge` reads the 3 x 3 tiles around the car that it does not hold yet
 (`risk map: tile 37_-122 read in N ms`); `screens.c` keeps 12, about 1.5 MB, and looks a score up by row and column.
@@ -227,7 +251,8 @@ freeway, injured, killed) and `build/fars/speed-<year>.json` (position, state, h
 cuts later, such as by time of day.
 
 Speed crashes are not tickets: they show where people speed and crash, which is where police have reason to patrol
-(Hwy 17 has its own CHP enforcement program, yet its speed-crash rate per vehicle-km is about the state's). Ticket locations are not public in California: the
+(Hwy 17 has its own CHP enforcement program, yet its speed-crash rate per vehicle-km is about the state's: hence the
+corridor list). Ticket locations are not public in California: the
 state's stop data (RIPA) gives only the closest city. Highway Radar's road risk comes from crowdsourced police
 reports, which its documentation says are read from Waze by pointing it at waze.com, against Waze's terms.
 

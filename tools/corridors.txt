@@ -1,0 +1,25 @@
+# Enforcement corridors for RADAR's area risk map (tools/risk_map.py; docs/radar.md). Hand-kept, from published
+# sources. Every cell within ~300 m of the stretch scores at least <score> on the map (AREA RISK takes 0.9 of it:
+# 70 -> 63 HIGH, 60 -> 54 MEDIUM, 50 -> 45 MEDIUM). Only corridors with extra enforcement go here; engineering-only
+# safety projects (CalSTA's SR-91, Avalon Blvd, Varner Road) do not.
+#
+#   <state> <HPMS route_id prefix> <from> <to> <score> <name> | <source>
+#
+# from/to are HPMS measures on that route: California odometer miles from the route's south or west end, Oregon ODOT
+# mileposts, Washington SR mileposts. Oregon route ids are the ODOT highway number (161 = OR 211) and match both
+# directions. Checked against HPMS 2024 on 2026-12-11.
+
+# Safe on 17: a safety corridor for 20 years, Hwy 1 to Hwy 9 (Los Gatos); CHP enforcement paid by the Santa Cruz and
+# Bay Area SAFEs. 2025: 6,567 citations (CHP Santa Cruz 2,086 + 930 overtime, San Jose 3,281 + 270), 606 collisions.
+CA SHS_017._P 0.0 19.6 70 Hwy 17 Safe on 17 | https://www.sccrtc.org/wp-content/uploads/2026/07/2025-Safe-on-17-Annual-Report.pdf
+
+# Go Safely PCH (2024): the 21 miles of PCH in Malibu, Tuna Canyon Rd to Leo Carrillo, with increased speed enforcement.
+CA SHS_001._P 67.3 87.8 60 PCH Malibu | https://calsta.ca.gov/press-releases/2024-05-08-malibu-makeover
+
+# ODOT State Highway Safety Corridors still active in the master list revised 2025-09-23.
+OR 16100 14.0 22.0 50 OR 211 Molalla to S Moon Ridge | https://www.oregon.gov/ODOT/Safety/Documents/SafetyCorridorMasterList.pdf
+OR 03000 5.0 15.0 50 OR 22W Buell to Dallas | https://www.oregon.gov/ODOT/Safety/Documents/SafetyCorridorMasterList.pdf
+OR 27000 29.0 47.0 50 OR 140 Lake of the Woods | https://www.oregon.gov/ODOT/Safety/Documents/SafetyCorridorMasterList.pdf
+# Not here: Marion County's McKay-Yergen-Ehlen Rds (OR 219 to I-5, 2021): county roads HPMS does not name.
+
+# Washington: no current list of corridors with enforcement found (2026-12-11).
