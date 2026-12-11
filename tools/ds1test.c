@@ -16,10 +16,14 @@
 //         a <band> <freq> <strength> <loud>               one line per alert now (loud 0: muted)
 //         e <volts> <camera> <distance> <limit> <heading> <speed> <altitude> <gps> <flag>   the etc line, '-' = none
 //         m <mute> <volume>                               mute 0 none, 1 muted by BTreqMUTE, 2 volume turned down
+//         s <hex>                                         the settings bytes (81 on firmware 1.21; layout in docs/radar.md)
 //   -V  volume to put back if the DS1 reads volume 0 at a connect (a mute by volume cut short by a power loss), 3
 //   -v  print every ATT packet in hex
 // SIGUSR1 mutes the alerts showing now (the steering wheel's hang-up button, through gauge): BTreqMUTE first; if the
 // alerts are still loud a second later (or the DS1 answers NAK), the volume goes to 0 until 5 s after the last alert.
+// SIGUSR2: do what <state file>.cmd says, one per line, then delete it: "set <n> <v>" writes setting n
+// (BTreqSETC:n=v) and reads the settings back; "lock" asks the DS1 to remember the alerts now as false (BTreqMMEM,
+// "mute memory"; its form is a guess, the answer is logged).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,7 +56,7 @@ static int verbose; static volatile int stop; static double t0;
 static double now(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec+t.tv_nsec/1e9; }
 #define LOG(...) do{ printf("%7.1f ",now()-t0); printf(__VA_ARGS__); printf("\n"); }while(0)
 static void onsig(int s){ (void)s; stop=1; }
-static volatile sig_atomic_t mute_req; static void onusr1(int s){ (void)s; mute_req=1; }
+static volatile sig_atomic_t mute_req, cmd_req; static void onusr1(int s){ (void)s; mute_req=1; } static void onusr2(int s){ (void)s; cmd_req=1; }
 static void hex(const char*tag,const uint8_t*p,int n){ printf("%7.1f %s",now()-t0,tag); for(int i=0;i<n;i++)printf(" %02x",p[i]); printf("\n"); }
 static void addr_str(const uint8_t*a,char*o){ sprintf(o,"%02X:%02X:%02X:%02X:%02X:%02X",a[5],a[4],a[3],a[2],a[1],a[0]); } // bdaddr is little-endian
 static int addr_parse(const char*s,uint8_t*a){ unsigned b[6]; if(sscanf(s,"%x:%x:%x:%x:%x:%x",&b[0],&b[1],&b[2],&b[3],&b[4],&b[5])!=6)return -1; for(int i=0;i<6;i++)a[5-i]=b[i]; return 0; }
@@ -70,10 +74,12 @@ static const char*statef; static int st_alerts; static char st_last[48]; static 
 #define NCUR 8
 static Alert cur[NCUR]; static int ncur;                         // the alerts in the last alert line
 static char e_line[200]="- - - - - - - - -";                     // the etc line for the state file
+static uint8_t setv[128]; static int setn;                       // the settings bytes as last read
 static int muted_by, volume=-1;                                  // 0 not muted by us, 1 BTreqMUTE, 2 volume turned down; the DS1's volume (settings byte 65)
 static void state(const char*st){ st_now=st; if(!statef)return; char tmp[300]; snprintf(tmp,sizeof tmp,"%s.new",statef); FILE*f=fopen(tmp,"w"); if(!f)return;
   fprintf(f,"%s %d %s\n",st,st_alerts,st_last);
-  if(!strcmp(st,"connected")){ for(int i=0;i<ncur;i++)fprintf(f,"a %s %s %d %d\n",cur[i].band,cur[i].freq,cur[i].rssi,cur[i].unmuted); fprintf(f,"e %s\nm %d %d\n",e_line,muted_by,volume); }
+  if(!strcmp(st,"connected")){ for(int i=0;i<ncur;i++)fprintf(f,"a %s %s %d %d\n",cur[i].band,cur[i].freq,cur[i].rssi,cur[i].unmuted); fprintf(f,"e %s\nm %d %d\n",e_line,muted_by,volume);
+    if(setn){ fprintf(f,"s "); for(int i=0;i<setn;i++)fprintf(f,"%02x",setv[i]); fprintf(f,"\n"); } }
   fclose(f); rename(tmp,statef); }
 // The id is 00 for every alert on firmware 1.21 (logs/car77), so an alert is told apart by band and frequency: one
 // not in the previous line is a new alert.
@@ -282,12 +288,30 @@ static void mute_step(void){
     else { if(!mute_mode)LOG("RESULT: BTreqMUTE muted the alert"); mute_mode=1; muted_by=1; state(st_now); } }
   if(muted_by==1&&!ncur){ muted_by=0; state(st_now); }
   if(muted_by==2&&!ncur&&now()-last_alert_at>5)volume_back("5 s after the last alert"); }
-static void on_response(const char*s){ if(mute_check_at&&strstr(s,"NAK")){ mute_check_at=0; mute_mode=2; LOG("RESULT: BTreqMUTE answered NAK; using the volume from now on"); volume_down(); } }
+// SIGUSR2's commands (see the top). h_set: the settings characteristic, read back after every write.
+static int h_set=-1; static double reread_at, mmem_at;
+static void read_settings(const char*why){ uint8_t v[600]; if(h_set<0)return; int n=att_read(h_set,v,sizeof v); if(n<=0){ LOG("settings: read failed (%d)",n); return; }
+  int diff=n!=setn; for(int i=0;i<n&&i<(int)sizeof setv;i++){ if(i<setn&&setv[i]!=v[i]){ LOG("setting %d: %d -> %d (%s)",i,setv[i],v[i],why); diff=1; } }
+  setn=n<(int)sizeof setv?n:(int)sizeof setv; memcpy(setv,v,setn); if(setn>65&&muted_by!=2)volume=setv[65]; if(diff)state(st_now); }
+static void cmd_step(void){
+  if(reread_at&&now()>=reread_at){ reread_at=0; read_settings("after a write"); }
+  if(mmem_at&&now()>=mmem_at){ mmem_at=0; LOG("RESULT: BTreqMMEM got no answer in 2 s"); }
+  if(!cmd_req||!statef)return; cmd_req=0; char fn[300]; snprintf(fn,sizeof fn,"%s.cmd",statef); FILE*f=fopen(fn,"r"); if(!f)return;
+  char ln[96]; while(fgets(ln,sizeof ln,f)){ int n,v;
+    if(sscanf(ln,"set %d %d",&n,&v)==2&&n>=0&&n<128&&v>=0&&v<256){ char c[40]; snprintf(c,sizeof c,"BTreqSETC:%d=%d",n,v);
+      if(n==65&&muted_by==2){ vol_saved=v; LOG("volume %d asked while turned down for a mute: kept for afterwards",v); continue; }
+      send_cmd(c); reread_at=now()+0.5; }
+    else if(!strncmp(ln,"lock",4)){ LOG("lock out asked with %d alert%s showing",ncur,ncur==1?"":"s"); if(!send_cmd("BTreqMMEM"))mmem_at=now()+2; } }
+  fclose(f); unlink(fn); }
+static void on_response(const char*s){
+  if(mmem_at&&(strstr(s,"ACK")||strstr(s,"NAK")||strstr(s,"MMEM"))){ mmem_at=0; LOG("RESULT: BTreqMMEM answered \"%s\"",s); }
+  if(strstr(s,"SETC")&&!reread_at)reread_at=now()+0.3;                 // a setting changed on the DS1 itself (BTrptSETC)
+  if(mute_check_at&&strstr(s,"NAK")){ mute_check_at=0; mute_mode=2; LOG("RESULT: BTreqMUTE answered NAK; using the volume from now on"); volume_down(); } }
 
 // One connection, from connect to a lost link (or the end). 0: ran until asked to stop; >0: what failed.
 static double run_s, etc_s=2, t_end; static const char*cmd,*keyf;
 static int session(uint8_t*addr,uint8_t atype){
-  char as[20]; addr_str(addr,as); nsvc=nchr=0; mtu=23; key_got=0; ncur=0; h_cmd=-1; mute_check_at=0; if(muted_by==1)muted_by=0;
+  char as[20]; addr_str(addr,as); nsvc=nchr=0; mtu=23; key_got=0; ncur=0; h_cmd=-1; h_set=-1; reread_at=mmem_at=0; mute_check_at=0; if(muted_by==1)muted_by=0;
   afd=socket(AF_BT,SOCK_SEQPACKET,BTPROTO_L2CAP); if(afd<0){ LOG("L2CAP socket: %s",strerror(errno)); return 3; }
   struct sockaddr_l2 l={0}; l.family=AF_BT; l.cid=ATT_CID; l.bdaddr_type=BDADDR_LE_PUBLIC;
   if(bind(afd,(struct sockaddr*)&l,sizeof l)<0){ LOG("bind L2CAP: %s",strerror(errno)); return 3; }
@@ -314,8 +338,9 @@ static int session(uint8_t*addr,uint8_t atype){
   uint8_t v[600]; int n;
   if(cf&&(n=att_read(cf->val,v,sizeof v-1))>0){ v[n]=0; LOG("firmware \"%s\"",v); }
   if(cs&&(n=att_read(cs->val,v,sizeof v))>0){ printf("%7.1f settings (%d bytes):",now()-t0,n); for(int i=0;i<n;i++)printf(" %02x",v[i]); printf("\n");
-    if(n>65){ volume=v[65]; LOG("volume %d, auto mute %s",volume,v[61]?"on":"off"); } }
-  h_cmd=cc?cc->val:-1;
+    if(n>65){ volume=v[65]; LOG("volume %d, auto mute %s",volume,v[61]?"on":"off"); }
+    setn=n<(int)sizeof setv?n:(int)sizeof setv; memcpy(setv,v,setn); }
+  h_cmd=cc?cc->val:-1; h_set=cs?cs->val:-1;
   if(cr&&subscribe(cr))LOG("could not turn on response notifications");
   if(volume==0){ LOG("the DS1's volume reads 0: left so by a mute that a power loss cut short?"); vol_saved=vol_saved>0?vol_saved:vol_back; volume_back("it read 0 at connect"); }
   else if(muted_by==2){ muted_by=0; vol_saved=-1; }                  // the link dropped while turned down, but the DS1 kept its volume
@@ -330,14 +355,14 @@ static int session(uint8_t*addr,uint8_t atype){
     if(ce&&etc_s>0&&now()>=next_etc){ next_etc=now()+etc_s; n=att_read(ce->val,v,sizeof v-1); if(n==-1)return 10;
       if(n>0){ v[n]=0; if(strcmp((char*)v,last_etc)){ strcpy(last_etc,(char*)v); show_etc((char*)v); } } }
     uint8_t b[600]; n=att_recv(b,sizeof b,200); if(n<0)return 10; if(n>0)on_pdu(b,n);
-    mute_step(); }
+    mute_step(); cmd_step(); }
   if(muted_by==2)volume_back("stopping");
   return 0; }
 
 int main(int argc,char**argv){ double scan_s=20; uint8_t addr[6]; uint8_t atype=0; int have_addr=0, again=0;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
   { struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=onsig; sigaction(SIGINT,&sa,0); sigaction(SIGTERM,&sa,0);
-    sa.sa_handler=onusr1; sa.sa_flags=SA_RESTART; sigaction(SIGUSR1,&sa,0); }   // no SA_RESTART: a stop breaks a pending connect
+    sa.sa_handler=onusr1; sa.sa_flags=SA_RESTART; sigaction(SIGUSR1,&sa,0); sa.sa_handler=onusr2; sigaction(SIGUSR2,&sa,0); }   // no SA_RESTART: a stop breaks a pending connect
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-a")&&i+1<argc){ if(addr_parse(argv[++i],addr)){ fprintf(stderr,"bad address\n"); return 1; } have_addr=1; }
     else if(!strcmp(argv[i],"-r"))atype=1; else if(!strcmp(argv[i],"-s")&&i+1<argc)scan_s=atof(argv[++i]); else if(!strcmp(argv[i],"-t")&&i+1<argc)run_s=atof(argv[++i]);
     else if(!strcmp(argv[i],"-e")&&i+1<argc)etc_s=atof(argv[++i]); else if(!strcmp(argv[i],"-c")&&i+1<argc)cmd=argv[++i]; else if(!strcmp(argv[i],"-v"))verbose=1; else if(!strcmp(argv[i],"-k")&&i+1<argc)keyf=argv[++i]; else if(!strcmp(argv[i],"-P")&&i+1<argc){ smp_probe=argv[++i]; verbose=1; }

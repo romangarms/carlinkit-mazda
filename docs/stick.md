@@ -74,7 +74,7 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 | `logs/carN.gauge.log` | Adapter, engine computer, which requests were chosen, frame rate |
 | `logs/carN.mirror.log` | AirPlay receiver: connections, what the phone asked for, stream sizes |
 | `logs/carN.ds1.log` | Radar detector, while TESTS > RADAR has it on: connections, every alert line, changes to its GPS line |
-| `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level; in car mode copied from RAM once a minute when they changed |
+| `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level, and RADAR's places (`spot` lines: where alerts were seen, with GPS positions; keep it out of the repo); in car mode copied from RAM once a minute when they changed |
 | `linkfix.txt` | A line each time the CarPlay launcher had to be restarted |
 | `car_attempts` | In-car starts begun but not finished; arming stops at 3. Reset by writing `0`, or re-run `make_stick.sh` |
 

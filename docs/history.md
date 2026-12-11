@@ -124,6 +124,9 @@ Kept because the dead ends save time.
 34. **RADAR app (2026-12-11, logs/car77)**: the first logged drive with the DS1 gave 190 alert lines (two K door
     openers or car sensors at 24.123 and 24.137 GHz, one Ka at 33.749) and decoded firmware 1.21's etc line. TESTS >
     RADAR LOG became RADAR on Home, switched on by `radar` in SETTINGS; the wheel's hang-up button mutes.
+35. **RADAR risk, places, lockouts and detector settings (2026-12-11)**: one RISK score from band, strength,
+    instant-on, a source moving with us and places seen before (from the car's GPS, now passed on by `mitm`); hang-up
+    twice during an alert locks it out; a second RADAR page reads and writes the DS1's own settings.
 
 ## Open questions
 

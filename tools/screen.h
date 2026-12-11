@@ -82,6 +82,9 @@ typedef struct {
   char ds1_heading[4]; int ds1_speed, ds1_alt, ds1_gps;  // N..NW ("" none), speed (mph?), altitude (feet?), 1 GPS locked
   char ds1_flag[12];                        // OVERSPEED, LOWBATT or ""
   int ds1_mute, ds1_volume;                 // DS1M_..; the DS1's volume 0-9 (-1 unknown)
+  int ds1_set_n; uint8_t ds1_set[128];      // the DS1's settings bytes as last read (81 on firmware 1.21; docs/radar.md), 0 = not read
+  // the car's own GPS (NMEA $GPRMC from the head unit, about once a second, through mitm); gps_t on Car.t's clock, <0 never
+  double gps_t, gps_lat, gps_lon, gps_kn, gps_course;
   int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked (SCAN_NAMING: the index in scan[]), the modules found
 } Car;
 enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: radar off in settings; looking for the detector; linked; ds1test missing or quit
@@ -102,9 +105,14 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_SETTINGS,                                   // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
        ACT_EJECT, ACT_EJECT_CANCEL,                    // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
        ACT_RADAR_MUTE,                                 // RADAR: mute the alerts showing now (as the steering wheel's hang-up button does)
+       ACT_RADAR_SET,                                  // RADAR's DETECTOR page: write one DS1 setting (screen_radar_setting says which)
+       ACT_RADAR_LOCK,                                 // RADAR: lock the alerts now out (the DS1's mute memory); screens.c has noted the place
        ACT_SCAN };                                     // TESTS > SCAN: ask every 11-bit address 700-7FF which modules are there (Car.scan*)
 int screen_action(void);
-void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
+void screen_mirror_refused(void);
+void screen_radar_setting(int *num, int *val);         // after ACT_RADAR_SET: the DS1 setting number and its new value
+void screen_radar_lock(void);                          // the wheel's hang-up pressed twice during an alert: note the alerts now as locked out
+                                                       //   here (the platform asks the DS1 itself; no ACT_RADAR_LOCK follows)                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),
 // and on ACT_SETTINGS stores what screen_settings_save gives (its length; 0 if it did not fit). screen_setting tells
 // the platform one value: 1 on, 0 off, -1 no such setting. Settings are on until the file says otherwise.

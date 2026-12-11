@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <errno.h>
@@ -141,6 +142,16 @@ static int quiet_28(const uint8_t*p,uint32_t n){ static unsigned long pos, gps; 
   if(!c)return 0; ++*c; if(*c%1000==0)LOG("%lu %s so far (not printed)",*c,what); return *c>1; }
 
 static int live_fd=-1, ours_shown, live_shown, nav_fix, mir_block; static unsigned long nav_dropped, keys_held;
+static int radar_alert;                  // gauge says a radar alert shows ('A' / 'a'): hang-up twice then locks it out instead of toggling
+// The car's GPS (iAP2 LocationInformation, about once a second) holds NMEA text; the $GPRMC sentence goes to gauge as
+// 'G' + lat, lon (double, degrees, south/west negative) + speed (float, knots) + course (float, degrees), with a fix only.
+static void car_gps(const uint8_t*p,uint32_t n){ const uint8_t*q=memmem(p,n,"$GPRMC,",7); if(!q||live_fd<0)return;
+  char b[128]; size_t l=0; while(q+l<p+n&&l<sizeof b-1&&q[l]>=' '&&q[l]!='*'){ b[l]=q[l]; l++; } b[l]=0;
+  char*f[13]; int k=0; for(char*c=b;k<13;){ f[k++]=c; c=strchr(c,','); if(!c)break; *c++=0; }
+  if(k<9||strcmp(f[2],"A")||!f[3][0]||!f[5][0])return;
+  double la=atof(f[3]), lo=atof(f[5]); la=(int)(la/100)+fmod(la,100)/60; lo=(int)(lo/100)+fmod(lo,100)/60;
+  if(f[4][0]=='S')la=-la; if(f[6][0]=='W')lo=-lo; float kn=atof(f[7]), co=atof(f[8]);
+  uint8_t m[25]={'G'}; memcpy(m+1,&la,8); memcpy(m+9,&lo,8); memcpy(m+17,&kn,4); memcpy(m+21,&co,4); if(write(live_fd,m,25)<0){} }
 static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg; static uint32_t hn,need,got,type,cap; static int raw; static unsigned long lines;
   if(raw)return writen(h,b,r);
   for(ssize_t i=0;i<r;i++){
@@ -154,8 +165,11 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
     if(type==7&&need)audio_note(1,pl,need);
     if(type!=0xAA&&type!=7&&lines<20000&&!quiet()&&!(type==0x28&&quiet_28(pl,need))){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
-    if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
-    if(type==8&&need==4&&code==301&&live_fd>=0){ uint8_t c='H'; if(write(live_fd,&c,1)<0){} }   // gauge: mutes a radar alert (the press still reaches the phone)
+    if(type==8&&need==4&&code==301){ int twice=now()-last301<0.6; last301=twice?0:now();
+      // during a radar alert two presses lock it out ('L'), else they toggle; each press also mutes ('H'). The press still reaches the phone.
+      if(twice&&radar_alert&&live_fd>=0){ uint8_t c='L'; if(write(live_fd,&c,1)<0){} LOG("hang-up button pressed twice during a radar alert: lock it out"); }
+      else { if(twice&&toggle_on)ask_toggle("hang-up button pressed twice"); if(live_fd>=0){ uint8_t c='H'; if(write(live_fd,&c,1)<0){} } } }
+    if(type==0x28&&need>40)car_gps(pl,need);
     if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
       if(s0==1||s0==3){ if(!car_screen)LOG("the car %s the screen (reverse camera?)",s0==3?"borrows":"takes"); car_screen=1; car_took=1; hub_car_owns=0; }
       else if(s0==2||s0==4){ if(car_screen)LOG("the car gives the screen back"); car_screen=0; } }
@@ -383,7 +397,7 @@ int main(int argc,char**argv){
       } else if(p[0].revents&(POLLHUP|POLLERR)){LOG("hub hung up");break;}
       ours_shown=injecting&&manual; live_shown=src_live;
       if(live_ls>=0&&(p[2].revents&POLLIN)){ int nf=accept(live_ls,0,0); if(nf>=0){ if(live_fd>=0)close(live_fd); live_fd=nf; LOG("live source connected"); } }
-      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&(lh[4]=='C'||lh[4]=='M'||lh[4]=='S'))ctl=lh[4]; else if(!ll||ll>(4u<<20))bad=1; }
+      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&(lh[4]=='C'||lh[4]=='M'||lh[4]=='S'||lh[4]=='A'||lh[4]=='a'))ctl=lh[4]; else if(!ll||ll>(4u<<20))bad=1; }
         uint8_t*au=bad||ctl?0:malloc(ll); if(!bad&&!ctl&&readn(live_fd,au,ll))bad=1;
         int stop=0;
         if(bad){ close(live_fd); live_fd=-1; LOG("live source went away"); stop=injecting&&src_live; }
@@ -393,6 +407,7 @@ int main(int argc,char**argv){
             uint8_t c='N'; if(write(live_fd,&c,1)<0){} }
           else if(mir_phone_off||mir_state!=MIR_IDLE){ stop=injecting&&src_live; LOG("live source asked for mirroring: already on"); }
           else { stop=injecting&&src_live; phone_carplay_off(); } }
+        else if(ctl=='A'||ctl=='a')radar_alert=ctl=='A';                              // length 0 + 'A' / 'a': a radar alert shows / ended
         else if(ctl=='S'){ if(!injecting&&toggle_on){ toggle_req=1; LOG("live source asked to be shown (RADAR: a Ka or laser alert)"); } }   // length 0 + 'S'
         else if(ctl){ LOG("live source asked for CarPlay"); stop=injecting&&src_live; }   // length 0 + 'C': the CARPLAY tile
         else if(injecting&&src_live&&have_vh&&!car_screen){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);

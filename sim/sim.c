@@ -19,6 +19,7 @@ static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP);
   screen_settings_load("developer = on\nradar = on");   // the sim has no stick: developer mode and the radar demo on, without switching them on each load
+  screen_load("spot 40.00899 -99.99562 K 24.1230 5 0\n");   // the made-up loop's door opener, seen on 5 drives before: SEEN HERE on RADAR
   screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),
@@ -164,9 +165,13 @@ static int doom_on;                                       // the doom stand-in h
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
 static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car, then 0.4 s a module naming them
-static double ds1_at=-1; static int ds1_muted;            // RADAR: radar switched on then (finds the "DS1" after 3 s); a press muted the alert now
+static double ds1_at=-1, ds1_set_at=-1; static int ds1_muted, ds1_set_n, ds1_set_v;   // ...; a setting written then (it "takes" 0.3 s later)
+// the settings bytes of our DS1 as read on 2026-12-11 (logs/car77)
+static const uint8_t DS1_SET[81]={1,0,1,40,0,1,1,0,0,0,0,0,5,0,1,2,1,0,1,0,1,1,1,1,1,0,0,1,1,0,0,1,0,5,7,6,1,3,0,2,4,3,1,1,1,1,0,0,1,1,1,0,0,0,0,0,4,0,0,0,1,1,2,1,0,3,0,3,0,0,0,0,40,0,0,1,40,0,1,0,0};            // RADAR: radar switched on then (finds the "DS1" after 3 s); a press muted the alert now
 static void act(int a){
   if(a==ACT_RADAR_MUTE){ if(car.ds1_n)ds1_muted=1; return; }
+  if(a==ACT_RADAR_LOCK){ if(car.ds1_n)ds1_muted=1; return; }                 // the DS1's mute memory: in the sim it only mutes
+  if(a==ACT_RADAR_SET){ int n,v; screen_radar_setting(&n,&v); if(n>=0&&n<car.ds1_set_n&&n!=54)ds1_set_at=car.t, ds1_set_n=n, ds1_set_v=v; return; }
   if(a==ACT_SCAN){ scan_t0=car.t; car.scan_state=SCAN_BUSY; car.scan_n=0; car.scan_at=0x700; return; }
   if(a==ACT_EJECT){ if(eject_at<0){ eject_at=car.t; car.stick=STICK_WAIT; } return; }
   if(a==ACT_EJECT_CANCEL){ eject_at=-1; car.stick=STICK_IN_USE; return; }
@@ -180,9 +185,13 @@ static void ds1_add(const char*band,const char*f,int rssi,int loud){ if(car.ds1_
 static void radar_step(void){ static int had;
   if(screen_setting("radar")!=1){ ds1_at=-1; car.ds1=DS1_OFF; car.ds1_n=0; return; }
   if(ds1_at<0){ ds1_at=car.t; car.ds1_alerts=0; car.ds1_last[0]=0; }
-  car.ds1_n=0; car.ds1_cam[0]=0; car.ds1_flag[0]=0; car.ds1_cam_dist=car.ds1_cam_limit=NOVAL; car.ds1_volume=3;
-  if(car.t-ds1_at<3){ car.ds1=DS1_LOOKING; return; }
+  car.ds1_n=0; car.ds1_cam[0]=0; car.ds1_flag[0]=0; car.ds1_cam_dist=car.ds1_cam_limit=NOVAL;
+  if(car.t-ds1_at<3){ car.ds1=DS1_LOOKING; car.ds1_set_n=0; return; }
+  if(!car.ds1_set_n){ memcpy(car.ds1_set,DS1_SET,81); car.ds1_set_n=81; }
+  if(ds1_set_at>=0&&car.t-ds1_set_at>0.3){ car.ds1_set[ds1_set_n]=(uint8_t)ds1_set_v; ds1_set_at=-1; }
+  car.ds1_volume=car.ds1_set[65];
   car.ds1=DS1_CONNECTED; double p=fmod(car.t-ds1_at-3,45);
+  { double a=p/45*2*M_PI; car.gps_t=car.t; car.gps_lat=40.0+0.01*sin(a); car.gps_lon=-100.0+0.01*cos(a); car.gps_kn=25; car.gps_course=a*180/M_PI; }   // a made-up loop, once round per 45 s
   const Pid*v=&car.pid[0x0D]; car.ds1_gps=1; car.ds1_speed=v->n?(int)(v->b[0]*0.621+0.5):0; car.ds1_alt=52; strcpy(car.ds1_heading,"NE"); car.ds1_volts=0;
   if(p>=8&&p<20){ ds1_add("K","24.1230",p<10?1:p<14?2:3,p<11); if(p>=12&&p<18)ds1_add("K","24.1370",2,p<15); }
   if(p>=24&&p<30)ds1_add("KA","34.7120",p<25?2:p<26?3:p<27?4:5,1);
@@ -259,6 +268,6 @@ EXPORT(sim_select) int sim_select(void){ scratch[sizeof scratch-1]=0; return scr
 // Stored totals (the fuel trip and tank): the page keeps them in localStorage. It writes what it stored to
 // sim_text() and calls sim_load() once at start; it calls sim_save() now and then and stores sim_text() when that
 // returns more than 0.
-static char text_buf[2048]; EXPORT(sim_text) char*sim_text(void){ return text_buf; }
+static char text_buf[32768]; EXPORT(sim_text) char*sim_text(void){ return text_buf; }
 EXPORT(sim_load) void sim_load(void){ text_buf[sizeof text_buf-1]=0; screen_load(text_buf); }
 EXPORT(sim_save) int sim_save(void){ return screen_save(text_buf,sizeof text_buf); }

@@ -138,17 +138,97 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
 - `-S` keeps a small state file, rewritten on every change: link state, alerts this drive, each alert now (band,
   frequency, strength, loud or muted), the decoded etc line, the mute state and the DS1's volume. `gauge` reads it
   4 times a second into `Car.ds1*`.
-- The screen: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED), the DS1's GPS
+- Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS.
+- ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED), the DS1's GPS
   (heading, speed, altitude) and volume; the loudest alert in a panel coloured by band (Ka and laser red, K and X
-  amber), the frequency in big digits, a line on what the band usually is, five strength bars, MUTED, and other
-  alerts at the same time; a camera from the DS1's GPS database (type, distance, limit; red when the DS1 says
-  OVERSPEED); the last six alerts this drive with time, peak strength and length.
+  amber), the frequency in big digits, a line on what the band usually is, a RISK box and what made the score;
+  a camera from the DS1's GPS database (type, distance, limit; red when the DS1 says OVERSPEED); the last six
+  alerts this drive with time, highest risk, length and LOCKED.
 - The Ka notes (33.8, 34.7, 35.5) are the usual police radar frequencies. K says door openers, car sensors or
   police: the DS1 cannot tell, and car77's K alerts were almost certainly not police.
 - With the key file, no scan is needed: the address comes from the file. Without `ds1key.txt` it would scan and
   try to pair, which only works in pairing mode and cannot save the key while the stick is read-only.
 - Stopping sends SIGTERM, which breaks a pending connect at once; `gauge` waits at most 0.5 s and then kills it,
   so the picture never stalls.
+
+### Risk
+
+One score, 0-100, for how likely the alert is police: LOW under 30 (green), MEDIUM under 60 (amber), HIGH (red).
+The line above the box lists what went into it. The weights are a first guess, to be tuned against drive logs.
+
+| What | Points | Why |
+|---|---|---|
+| Band | laser 90, Ka 65, MRCD 55, K 25, X 10, other 30 | almost nothing but police sends Ka or laser; K is mostly door openers and other cars' blind-spot sensors |
+| Ka near 33.8, 34.7 or 35.5 GHz (within 0.1) | +10 | the usual police Ka frequencies |
+| Strength | +8 a step above 1, at most +24 | closer, or aimed at us |
+| Instant-on: strength 3 or more in its first line (not laser, which always is) | +20 | a gun switched on at a car starts strong; a fixed source rises slowly as we near it |
+| K or X lasting 20 s with the car at 15 mph or more the whole time | -25 | it moves with us: another car's sensor |
+| Seen at this place before (2 or more times) | -10 a time for K/X, -5 for Ka/laser, at most 4 times | a fixed source; police rarely park at the same spot |
+| Locked out here (by us) | -50 | we said it is false |
+
+Frequency alone does not separate K police radar from door openers and car sensors: they share 24.05-24.25 GHz,
+and guns may drift ±100 MHz from 24.125 or 24.150. So K starts low and the behaviour decides.
+
+### Places (seen here before)
+
+The car's GPS (NMEA `$GPRMC` from the head unit, once a second) reaches `gauge` through `mitm` (`G` messages).
+When an alert starts, `screens.c` looks for a place within 200 m with the same band and a frequency within
+12 MHz; it adds one or counts the visit (at most once per 10 minutes). Up to 400 places; when full, the least seen
+unlocked one goes. They are kept with the fuel totals in `trips.txt` on the stick as
+`spot <lat> <lon> <band> <GHz> <times> <locked>`. These are real positions: keep `trips.txt` out of the repo.
+DETECTOR SETTINGS > FORGET OUR PLACES (press twice) empties the list.
+
+### Lockouts (mute memory)
+
+Tilt down on RADAR during an alert, or press the wheel's hang-up button twice during an alert, locks it out.
+`mitm` knows an alert shows because `gauge` tells it (`A` / `a`); two presses within 0.6 s then send `L` instead of
+switching screens (holding the button still switches). Two things happen:
+- The DS1 is asked to remember it: `ds1test` writes `BTreqMMEM` ("mute memory"; the DS1's lockouts are its own
+  GPS database, settings 45, 46 and 69). Nexus never sends it, so the form is a guess; the log shows
+  `RESULT: BTreqMMEM answered "..."` or `got no answer in 2 s`. If the DS1 refuses it, the next step is to try forms
+  like `BTreqMMEM:1`.
+- We mark the place locked in our own list, so RISK drops by 50 there whatever the DS1 does.
+Both presses also mute it.
+
+### Detector settings
+
+The DS1 sends its settings as one byte each (81 on firmware 1.21); byte n is setting n, and `BTreqSETC:n=v` writes
+it (from Nexus 1.57). The DETECTOR SETTINGS page shows these and writes one at a time: `gauge` puts `set <n> <v>`
+in `/tmp/ds1.state.cmd` and sends `ds1test` SIGUSR2; `ds1test` writes it and reads the settings back 0.5 s later.
+A value waiting for the read-back shows amber. On/off rows switch with a press; number rows are picked with a press,
+turned, and written with a second press (Back cancels).
+
+| n | Setting | Ours (2026-12-11) |
+|---|---|---|
+| 0 | mode: 0 auto/city, 1 custom | 1 |
+| 3 / 79 / 72 | low speed mute below (units as the DS1's), Ka, MRCD | 40 / 0 / 40 |
+| 4 | overspeed warning above (0 off) | 0 |
+| 5-9 | laser, Ka, MRCD, K, X on | 1 1 0 0 0 (as read; K reads 0 though K alerts came) |
+| 10, 11 | POP Ka, POP K | 0 0 |
+| 12-14 | Ka, K, X sensitivity (range unknown, not on the page) | 5 0 1 |
+| 15, 16 | Ka, K width: 0 wide, 1 narrow, 2 segments | 2 1 |
+| 17-25 | Ka segments 1-9 | |
+| 26, 27, 28 | Ka filter, K filter, TSR filter | 0 1 1 |
+| 29-37 | brightness, colours, idle and sub display | |
+| 38-42 | laser, Ka, MRCD, K, X tone (0-9) | |
+| 43, 44 | GPS, GPS announcements | 1 1 |
+| 45, 46 | auto lockout, lockout limit (x 50) | 1 0 |
+| 47 | write 1: set home | |
+| 48, 49, 50 | red light, speed, red light + speed cameras | 1 1 1 |
+| 51 | camera alert distance | 0 |
+| 52 | red light camera auto mute | 0 |
+| 53, 54 | write 1: delete user marks, delete lockouts | |
+| 55 | region | 0 |
+| 56-59 | GMT offset, DST, 24 h, standard units | 4 0 0 0 |
+| 60 | power off (x 15 min) | 1 |
+| 61, 62, 63 | auto mute, after (+1), auto mute volume (x 10%) | 1 2 1 |
+| 65 | volume 0-9 | 3 |
+| 67, 68 | K notch, K notch display | 3 0 |
+| 69 | lockout bands: 0 K and X, 1 all | 0 |
+| 70-80 | Ka voice, signal priority, MRCD low speed mute, bogey tone, Gatso, advanced lockout, auto speed, red speed chime, auto learn lockout, Ka low speed mute, auto all bands | |
+
+Bytes 5-9 reading 1 1 0 0 0 while K alerts came suggests the order or meaning differs on firmware 1.21 from
+Nexus's parser; check by switching one on the DS1 and watching `setting n: a -> b` in the log.
 
 ### Muting
 
