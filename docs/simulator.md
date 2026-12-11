@@ -28,6 +28,9 @@ Without the server, open `sim/index.html` straight from disk (double-click). It 
 also rewrites `sim/screens.wasm.js` after each successful build, but only when the WebAssembly changed. It
 is committed, so the page works straight after a clone; commit it together with your screen changes.
 
+`node sim/shots.js` renders the README screenshots from `sim/screens.wasm.js` into `docs/img/` (no packages
+needed). Run it after `sim/build.sh` when a pictured screen changes.
+
 ## How the screens are organised
 
 The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob or tilting up/down moves the

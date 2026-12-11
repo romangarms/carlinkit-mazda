@@ -4,6 +4,8 @@ Our own screens, a live boost gauge and iPhone screen mirroring on a 4th-gen Maz
 **Carlinkit 3.0 wireless CarPlay dongle**. The car is not modified and nothing is written to the
 dongle's flash.
 
+![HOME, the grid of our apps, as the simulator draws it](docs/img/home.png)
+
 Everything is activated by a USB stick. With the stick in, the dongle runs our programs from RAM next to
 its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle is stock.
 
@@ -13,16 +15,31 @@ its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle
 |---|---|
 | CarPlay as usual, with our pass-through sitting between the dongle's two halves | Working in the car |
 | Hold call-decline on the steering wheel: switch between CarPlay and our own screens | Working in the car |
-| Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car, about 10 frames/s |
+| Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car; 20 frames/s at the desk since the encoder speed-up (2026-12-10) |
+| FUEL (instant and average mpg, trip and tank, range), CAR (tires, oil, battery, mileage, check-engine light), POWER (torque, gear, lock-up, AWD split), trouble codes read and clear | Working in the car |
 | Commander knob, Back, Home, NAV and MEDIA drive our screens while they show; calls and track skip still reach the phone | Working in the car |
 | 0-60, 60 ft, 1/8 and 1/4 mile timer from OBD speed (`docs/gauge.md`) | Simulator and desk test; **not yet run in the car** |
 | Desktop simulator for writing screens (`sim/index.html`) | Working |
 | DOOM, parked: commander knob, plus the steering wheel to turn and the brake to fire (`docs/doom.md`) | Runs in the car at about 9 frames/s; steering wheel and brake work |
-| AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Receiver works on the dongle and the car accepts such a stream; **the complete path has not run in the car yet** |
+| AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Working in the car (2026-12-09) |
 | Fix for "navigation quits two seconds after it starts" on this dongle | Cause found (the car claims turn-by-turn); fix is on by default, **not yet confirmed** |
 | Root shell over SSH, flash backup, protocol notes | Done |
 
 Open items and ideas are in [`GOALS.md`](GOALS.md).
+
+## Screens
+
+Drawn by the desktop simulator from the same `tools/screens.c` the dongle runs (`node sim/shots.js` renders
+these again). In the car they are the same 1280x480 picture, encoded on the dongle.
+
+| | |
+|---|---|
+| ![BOOST: boost in psi with peak hold, and the four temperatures](docs/img/boost.png) | ![FUEL: instant mpg, trip and tank totals, range](docs/img/fuel.png) |
+| **BOOST**: boost with peak hold and the four temperatures; turn for HP, torque, G and RPM | **FUEL**: instant and average mpg, trip and tank totals, range |
+| ![CAR: tires, oil, battery, fuel, mileage and the check-engine light](docs/img/car.png) | ![POWER: engine torque, gear, torque converter lock-up and the AWD split](docs/img/power.png) |
+| **CAR**: tire pressures and temperatures, oil, battery, mileage, check-engine light | **POWER**: torque and HP, gear, lock-up, rear coupling and the front/rear split |
+| ![TROUBLE CODES: read and clear](docs/img/codes.png) | ![SETTINGS: switches kept in settings.txt on the stick](docs/img/settings.png) |
+| **TROUBLE CODES**: read and clear, engine and transmission | **SETTINGS**: switches kept in `settings.txt` on the stick |
 
 ## Quick start
 
@@ -38,9 +55,9 @@ In the car:
 
 - **CarPlay** comes up as usual.
 - **Hold call-decline** for most of a second (or press it twice) to switch to our screens and back.
-- Our screens open on BOOST. **Home** opens a grid of apps (BOOST, TESTS, CARPLAY): **turn** the knob to
-  pick, **press** to open, **Back** to go up a level. On BOOST, press resets the peak. Call buttons, track
-  skip and Siri still go to the phone.
+- Our screens open on BOOST. **Home** opens a grid of apps (BOOST, FUEL, CAR, POWER, 0-60, DOOM, MIRROR,
+  CARPLAY; SETTINGS and EJECT on the second page): **turn** the knob to pick, **press** to open, **Back** to go
+  up a level. On BOOST, press resets the peak. Call buttons, track skip and Siri still go to the phone.
 - **Screen mirroring:** about half a minute after start, "Mazda Mirror" appears under Screen Mirroring on the
   phone. Use it parked. Landscape is the orientation that fits; see `docs/airplay.md` for what gets cropped.
 
@@ -77,7 +94,7 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `tools/gauge.c`, `tools/openport.h` | OBD through the Tactrix and the x264 encoder (`docs/gauge.md`) |
 | `tools/doom.c`, `tools/doom.h`, `tools/build_doom.sh` | Doom on doomgeneric, run by `gauge` for the DOOM screen (`docs/doom.md`) |
 | `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn and how it reacts to the commander; shared with the simulator |
-| `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`) |
+| `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`); `node sim/shots.js` renders the README screenshots into `docs/img/` |
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
 | `tools/hu.c`, `tools/optest.c`, `tools/encbench.c` | Stand-in head unit for desk tests, OBD link test, encoder benchmark |
