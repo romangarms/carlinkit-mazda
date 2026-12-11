@@ -40,6 +40,7 @@
 // reproduce the phone's PPS exactly, and the patched x264 (tools/x264-phone-headers.patch.py) takes the two
 // SPS field widths from the environment, so the slices need no rewriting.
 #include "openport.h"
+#include <ctype.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -302,8 +303,52 @@ static void dtc_run(int r){ uint8_t a[64]; char s[8]; int n,eng=0; static const 
 // single frame to every 11-bit address 700-7FF; any frame that comes back within SCAN_WAIT is an answer, a refusal
 // (7F 3E ..) as much as 7E 00. The OBD port is silent unless asked (the gateway), so a frame is taken as the answer
 // to the address just asked; the log has the raw bytes to check that. An address already seen answering is some
-// module's answer address and is not asked itself. About 256 x 80 ms = 20 s. Then ISO 15765 again.
+// module's answer address and is not asked itself. 7DF, the address every engine-related module listens on, is
+// skipped: all of them answer it at once (car73). About 256 x 80 ms = 20 s. Then each module found is asked who it
+// is (scan_ident), still over raw CAN, and then ISO 15765 again.
 #define SCAN_WAIT 0.08
+#define ID_WAIT 0.15
+// One mode 22 request over the raw CAN channel, with the ISO 15765 framing done here (the adapter's own ISO 15765
+// channel would need a filter per module): a single frame out; a single frame back, or a first frame, our flow
+// control (30 00 00: the rest at once, no gap) and the consecutive frames. Each frame is waited for ID_WAIT, a
+// "wait" (7F .. 78) up to 1 s. Returns the answer length (at most an bytes kept), -1 no answer, -3 refused (a[0] = its
+// code), -9 USB failed.
+static int can_ask(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int an){
+  uint8_t d[8]={0}; d[0]=(uint8_t)qn; memcpy(d+1,q,qn); if(op_can_send(tx,d)<0)return -9;
+  double end=now()+ID_WAIT; int len=-1,got=0,sn=1; Rx x;
+  for(;;){ while(next(&x)){ if(x.kind!=2||x.ch!='5'||(x.type&0x20)||x.id!=rx||x.dn<2)continue;
+      int pci=x.d[0]>>4;
+      if(len<0&&pci==0){ int l=x.d[0]&15; if(l<1||l>x.dn-1)continue;                                    // single frame
+        if(x.d[1]==0x7F&&l>=3&&x.d[2]==q[0]){ if(x.d[3]==0x78){ end=now()+1.0; continue; } a[0]=x.d[3]; return -3; }
+        if(x.d[1]!=(q[0]|0x40)||(qn>=2&&l>=2&&x.d[2]!=q[1]))continue; if(l>an)l=an; memcpy(a,x.d+1,l); return l; }
+      if(len<0&&pci==1&&x.dn==8){ if(x.d[2]!=(q[0]|0x40)||(qn>=2&&x.d[3]!=q[1]))continue;              // first frame
+        len=(x.d[0]&15)<<8|x.d[1]; for(got=0;got<6&&got<len;got++)if(got<an)a[got]=x.d[2+got];
+        const uint8_t fc[8]={0x30,0,0,0,0,0,0,0}; if(op_can_send(tx,fc)<0)return -9; end=now()+ID_WAIT; continue; }
+      if(len>=0&&pci==2&&(x.d[0]&15)==(sn&15)){ for(int i=1;i<x.dn&&got<len;i++,got++)if(got<an)a[got]=x.d[i];   // consecutive frame
+        sn++; end=now()+ID_WAIT; if(got>=len)return len<an?len:an; } }
+    double left=end-now(); if(left<=0)return -1; fill((int)(left*1000)+1); } }
+// Who each module is: the identification values most modules of a CX-5 answered (ref/), asked in this order, about
+// 28 x 4 x 10-150 ms = 2-17 s. F113 and F111 are part numbers in Ford's scheme (Mazda uses its diagnostics), F188 the
+// software number, F197 the system name. The first answer that looks like a Mazda part number (4 letters or digits,
+// a dash or not, then the 2-digit group that names the part: 18 engine computer, 67 body electrics, ...) is kept in
+// ScanHit.id for the screen, else the first text. Every answer is logged raw and as text.
+static int part_like(const char*s){ for(int i=0;i<4;i++)if(!isalnum((unsigned char)s[i]))return 0; if(s[4]=='-')s++; return isdigit((unsigned char)s[4])&&isdigit((unsigned char)s[5]); }
+static int scan_ident(void){ static const uint16_t dids[]={0xF113,0xF111,0xF188,0xF197}; uint8_t a[64];
+  E.scan_state=SCAN_NAMING; E.scan_at=0; publish();
+  LOG("module id: asking %d module%s who %s",E.scan_n,E.scan_n==1?"":"s",E.scan_n==1?"it is":"they are");
+  for(int i=0;i<E.scan_n;i++){ ScanHit*h=&E.scan[i]; char best[16]=""; int bp=0; E.scan_at=i; publish();
+    for(int k=0;k<(int)(sizeof dids/sizeof*dids);k++){ const uint8_t q[3]={0x22,(uint8_t)(dids[k]>>8),(uint8_t)dids[k]};
+      int n=can_ask(h->tx,h->rx,q,3,a,sizeof a); if(n==-9)return -9;
+      if(n==-3){ LOG("module id: %03x %04X -> refused (code %02x)",h->tx,dids[k],a[0]); continue; }
+      if(n<3){ LOG("module id: %03x %04X -> no answer",h->tx,dids[k]); continue; }
+      char t[64],hx[200]; int tn=0,e=n; while(e>3&&(a[e-1]==0||a[e-1]==0xFF||a[e-1]==' '))e--;      // padding off the end
+      for(int j=3;j<e&&tn<(int)sizeof t-1;j++)t[tn++]=a[j]>=0x20&&a[j]<0x7F?(char)a[j]:'.'; t[tn]=0;
+      hx[0]=0; for(int j=0;j<n&&j<64;j++)sprintf(hx+3*j,"%02x ",a[j]);
+      LOG("module id: %03x %04X -> \"%s\" (raw %s)",h->tx,dids[k],t,hx);
+      char*p=t; while(*p==' '||*p=='.')p++; int pl=(int)strlen(p)>=6&&part_like(p);
+      if(*p&&(bp==0||(pl&&bp<2))){ snprintf(best,sizeof best,"%s",p); for(char*c=best;*c;c++)*c=(char)toupper((unsigned char)*c); bp=pl?2:1; } }
+    memcpy(h->id,best,sizeof h->id); publish(); }
+  return 0; }
 static void scan_end(int st){ E.scan_state=st; publish();
   if(op_ok){ op_can_close(); fmods_n=0; if(op_iso_open()){ LOG("module scan: the ISO 15765 channel would not open again"); lost(); } } }
 static void scan_run(void){ uint8_t seen[256]={0};
@@ -313,7 +358,7 @@ static void scan_run(void){ uint8_t seen[256]={0};
   LOG("module scan: Tester Present to 700-7FF");
   for(uint32_t tx=0x700;tx<=0x7FF;tx++){
     E.scan_at=(int)tx; if(!(tx&7))publish();
-    if(seen[tx&0xFF])continue;
+    if(seen[tx&0xFF]||tx==0x7DF)continue;
     const uint8_t d[8]={0x02,0x3E,0x00,0,0,0,0,0};
     if(op_can_send(tx,d)<0){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
     double end=now()+SCAN_WAIT; Rx x;
@@ -321,9 +366,10 @@ static void scan_run(void){ uint8_t seen[256]={0};
         char hx[60]; hexs(hx,x.d,x.dn); LOG("module scan: %03x -> answer from %03x: %s",tx,x.id,hx);
         if(seen[x.id&0xFF])continue; seen[x.id&0xFF]=1;
         uint8_t code=x.d[1]==0x7E?0:x.d[1]==0x7F&&x.dn>=4?x.d[3]:0xFF;
-        if(E.scan_n<SCAN_MAX)E.scan[E.scan_n++]=(ScanHit){(uint16_t)tx,(uint16_t)x.id,code}; publish(); }
+        if(E.scan_n<SCAN_MAX)E.scan[E.scan_n++]=(ScanHit){(uint16_t)tx,(uint16_t)x.id,code,""}; publish(); }
       double left=end-now(); if(left<=0)break; fill((int)(left*1000)+1); } }
   E.scan_at=0x800; LOG("module scan: done, %d module%s",E.scan_n,E.scan_n==1?"":"s");
+  if(scan_ident()){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
   scan_end(SCAN_DONE); }
 
 // ---------------------------------------------------------------- demo (-demo): made-up values, on the OBD thread
@@ -397,9 +443,11 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
     else if(i==X_BRAKE_SW||i==X_BRAKE_LT||i==X_BOO||i==X_BPA)d->n=0;                            // not on this made-up car
     else if(i==X_ODO){ int k=23456+(int)(t/60); d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } } }
 static int demo_cleared;
-static void demo_scan(void){ static const ScanHit D[]={{0x706,0x70E,0},{0x720,0x728,0},{0x726,0x72E,0},{0x730,0x738,0},{0x760,0x768,0},{0x7E0,0x7E8,0},{0x7E1,0x7E9,0x11}};
+static void demo_scan(void){ static const ScanHit D[]={{0x706,0x70E,0,""},{0x720,0x728,0,""},{0x726,0x72E,0,""},{0x730,0x738,0,""},{0x760,0x768,0,""},{0x7E0,0x7E8,0,""},{0x7E1,0x7E9,0x11,""}};
+  static const char*ID[]={"BDTS-67-XC0","BCKA-55-430","BCKA-67-560","BCKA-32-881","BCKA-43-7A0","PX3J-18-881","PY8W-21-1C0"};
   E.scan_state=SCAN_BUSY; E.scan_n=0; for(int tx=0x700;tx<=0x7FF;tx++){ E.scan_at=tx; for(int i=0;i<(int)(sizeof D/sizeof*D);i++)if(D[i].tx==tx)E.scan[E.scan_n++]=D[i];
     if(!(tx&7)){ publish(); usleep(80000); } }
+  E.scan_state=SCAN_NAMING; for(int i=0;i<E.scan_n;i++){ E.scan_at=i; publish(); usleep(300000); snprintf(E.scan[i].id,sizeof E.scan[i].id,"%s",ID[i]); }
   E.scan_at=0x800; E.scan_state=SCAN_DONE; LOG("demo module scan: %d modules",E.scan_n); publish(); }
 static void demo_step(void){ double t=now()-t0;
   map_kpa=(int)(101+(95*sin(t*0.7)+30*sin(t*2.1))*(sin(t*0.13)>-0.3)); if(map_kpa<25)map_kpa=25; if(map_kpa>250)map_kpa=250;

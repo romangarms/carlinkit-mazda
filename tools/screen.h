@@ -44,10 +44,11 @@ typedef struct { uint16_t tx, did; const char *what; uint8_t mode; } XReq;
 extern XReq XREQ[X_COUNT];
 
 // TESTS > SCAN: one module that answered the scan. tx: the address asked, rx: the address the answer came from,
-// code: 0 it answered Tester Present, else the refusal code of its 7F answer (a module is there either way)
-typedef struct { uint16_t tx, rx; uint8_t code; } ScanHit;
+// code: 0 it answered Tester Present, else the refusal code of its 7F answer (a module is there either way);
+// id: what it says it is (a Mazda part number such as "BCKA-67-5X0" where it gives one), "" until asked or if it would not say
+typedef struct { uint16_t tx, rx; uint8_t code; char id[16]; } ScanHit;
 #define SCAN_MAX 48
-enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED };       // Car.scan_state
+enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED, SCAN_NAMING };   // Car.scan_state; SCAN_NAMING: after the sweep, asking each module found who it is
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
 enum { STICK_IN_USE, STICK_WAIT, STICK_SAFE, STICK_BUSY, STICK_NONE };   // Car.stick: waiting for read-only; read-only (pull it); still writable after 10 s; no stick
 #define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */
@@ -70,7 +71,7 @@ typedef struct {
   int stick;                          // after ACT_EJECT: STICK_.. (0 while not asked)
   int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
   int ds1, ds1_alerts; char ds1_last[48];   // RADAR LOG (ACT_DS1_LOG): DS1_.., alerts logged so far, the newest ("KA 34.712 STRENGTH 5")
-  int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked, the modules found
+  int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked (SCAN_NAMING: the index in scan[]), the modules found
 } Car;
 enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: not logging; logging, no link to the detector; linked; the logger quit or is missing
 

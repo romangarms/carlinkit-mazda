@@ -1531,32 +1531,47 @@ static void icon_radar(int cx,int cy){ rrect(cx-52,cy-4,66,38,8,WHT); rect(cx-44
   for(int i=0;i<3;i++){ int h=16+i*16; rect(cx+22+i*13,cy+34-h,9,h,i<2?GRN:AMB); } }
 
 // ---------------------------------------------------------------- MODULE SCAN (TESTS > SCAN): which modules answer on this car
-// A press asks the platform to scan (ACT_SCAN): Tester Present to every 11-bit address 700-7FF, about 20 s, during
-// which nothing else is read. Each module found is a cell: the address it is asked on, a name where we know one, and
-// the address it answers from. Amber: it refused Tester Present (it is there all the same; the code is in the log).
-// The starting point for identifier sweeps.
-#define MS_N 20                                                 /* cells: 4 x 5 */
-static int ms_state=-1, ms_at=-1, ms_n=-1;
-static const char*ms_name(int tx){ switch(tx){ case 0x7E0: return "ENGINE"; case 0x7E1: return "TRANS"; case 0x726: return "BODY";
-  case 0x730: return "STEER"; case 0x760: return "ABS"; default: return ""; } }
+// A press asks the platform to scan (ACT_SCAN): Tester Present to every 11-bit address 700-7FF, about 20 s, then each
+// module found is asked who it is (up to 17 s more); nothing else is read meanwhile. Each module found is a cell: the
+// address it is asked on, a name, and what it said it is (its part number), or the address it answers from until
+// then. The name is ours where we know the module, else guessed from the part number's group. Amber: it refused
+// Tester Present (it is there all the same; the code is in the log). The starting point for identifier sweeps.
+#define MS_N 28                                                 /* cells: 4 x 7 */
+static int ms_state=-1, ms_at=-1, ms_n=-1; static uint64_t ms_named;   /* ms_named bit i: cell i shows its part number */
+// Mazda part numbers: 4 letters or digits, then the group that says what the part is (BCKA-67-5X0: 67, body electrics), named after Mazda's parts catalogue sections
+static int ms_group(const char*s){ for(int i=0;i<4;i++){ char c=s[i]; if(!((c>='A'&&c<='Z')||(c>='0'&&c<='9')))return -1; }
+  if(s[4]=='-')s++; return s[4]>='0'&&s[4]<='9'&&s[5]>='0'&&s[5]<='9'?(s[4]-'0')*10+s[5]-'0':-1; }
+static const char*ms_name(const ScanHit*h){ switch(h->tx){ case 0x7E0: return "ENGINE"; case 0x7E1: return "TRANS"; case 0x726: return "BODY";
+  case 0x730: return "STEER"; case 0x760: return "ABS"; }
+  switch(ms_group(h->id)){ case 18: return "ENGINE"; case 21: return "TRANS"; case 32: return "STEER"; case 43: return "BRAKES";
+  case 51: return "LAMPS"; case 55: return "METER"; case 57: return "AIRBAG"; case 61: return "HVAC"; case 66: return "AUDIO";
+  case 67: return "ELEC"; default: return ""; } }
 static void modules_enter(void){ header_static("MODULE SCAN"); ms_state=ms_at=ms_n=-1;
-  text(&FONT_SML,60,462,"ABOUT 20 S.  PARKED, IGNITION ON.  RAW ANSWERS IN THE LOG",110); }
+  text(&FONT_SML,60,462,"UP TO 40 S.  PARKED, IGNITION ON.  RAW ANSWERS IN THE LOG",110); }
 static int modules_input(int code){
-  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY)pending_action=ACT_SCAN; return 1; }
+  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING)pending_action=ACT_SCAN; return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
 static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->scan_n<0?0:c->scan_n>SCAN_MAX?SCAN_MAX:c->scan_n;
-  if(st!=ms_state||(st==SCAN_BUSY&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
+  if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
     if(st==SCAN_BUSY){ int at=c->scan_at<0x700?0x700:c->scan_at>0x800?0x800:c->scan_at, w=(at-0x700)*1160/256;
       rect(60,82,1160,10,PANEL); rect(60,82,w,10,VAC); snprintf(b,sizeof b,"ASKING %03X ...  %d FOUND",at>0x7FF?0x7FF:at,n); text(&FONT_MED,60,128,b,235); }
+    else if(st==SCAN_NAMING){ int at=c->scan_at<0?0:c->scan_at>n?n:c->scan_at;
+      rect(60,82,1160,10,PANEL); if(n)rect(60,82,at*1160/n,10,VAC);
+      snprintf(b,sizeof b,"ASKING WHO %03X IS ...  %d OF %d",at<n?c->scan[at].tx:0,at+1>n?n:at+1,n); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_IDLE)text(&FONT_MED,60,128,"PRESS THE KNOB TO SCAN",235);
     else if(st==SCAN_FAILED)text(&FONT_MED,60,128,"SCAN FAILED: NO ADAPTER?  PRESS TO RETRY",235);
-    else { snprintf(b,sizeof b,"%d MODULE%s.  PRESS TO SCAN AGAIN",n,n==1?"":"S"); text(&FONT_MED,60,128,b,235); } }
-  if(n<ms_n||(st==SCAN_BUSY&&ms_state!=SCAN_BUSY))rect(0,146,W,298,BG);           // a new scan: clear the cells
-  for(int i=n<ms_n||ms_n<0?0:ms_n;i<n&&i<MS_N;i++){ const ScanHit*h=&c->scan[i]; int x=60+i%4*295, y=150+i/4*56;
-    rect(x,y,275,48,PANEL); rect(x,y,8,48,h->code?AMB:GRN);
-    snprintf(b,sizeof b,"%03X %s",h->tx,ms_name(h->tx)); text(&FONT_SML,x+20,y+32,b,235);
-    snprintf(b,sizeof b,"%03X",h->rx); text_r(&FONT_SML,x+262,y+32,b,130); }
-  if(n>MS_N&&n!=ms_n){ rect(0,428,W,20,BG); snprintf(b,sizeof b,"AND %d MORE (IN THE LOG)",n-MS_N); text_r(&FONT_SML,1220,444,b,200); }
+    else { int o=snprintf(b,sizeof b,"%d MODULE%s",n,n==1?"":"S"); if(n>MS_N)o+=snprintf(b+o,sizeof b-o," (%d ONLY IN THE LOG)",n-MS_N);
+      snprintf(b+o,sizeof b-o,".  PRESS TO SCAN AGAIN"); text(&FONT_MED,60,128,b,235); } }
+  int fresh=ms_n<0; if(n<ms_n||(st==SCAN_BUSY&&ms_state!=SCAN_BUSY)){ rect(0,146,W,298,BG); ms_named=0; fresh=1; }   // a new scan: clear the cells
+  for(int i=0;i<n&&i<MS_N;i++){ const ScanHit*h=&c->scan[i]; int x=60+i%4*295, y=148+i/4*42, named=h->id[0]!=0;
+    if(!fresh&&i<ms_n&&named==(int)(ms_named>>i&1))continue;                      // drawn already, and nothing new
+    rect(x,y,275,37,PANEL); rect(x,y,8,37,h->code?AMB:GRN);
+    snprintf(b,sizeof b,"%03X %s",h->tx,ms_name(h)); text(&FONT_SML,x+20,y+27,b,235); int lw=text_w(&FONT_SML,b);
+    if(named){ char id[16]; const char*p=h->id; if(ms_group(p)>=0)p+=p[4]=='-'?5:4;   // a part number: from the group on ("67-560")
+      snprintf(id,sizeof id,"%s",p); int k=(int)strlen(id);
+      while(k>0&&text_w(&FONT_SML,id)>262-(20+lw)-8)id[--k]=0;                       // cut to fit beside the name
+      text_r(&FONT_SML,x+262,y+27,id,170); ms_named|=1ull<<i; }
+    else { snprintf(b,sizeof b,"%03X",h->rx); text_r(&FONT_SML,x+262,y+27,b,130); ms_named&=~(1ull<<i); } }
   ms_state=st; ms_at=c->scan_at; ms_n=n; header(c); }
 static void icon_modules(int cx,int cy){ rect(cx-50,cy-3,100,6,WHT);                        // a bus with modules on it
   for(int i=0;i<3;i++){ int x=cx-48+i*36; rect(x+10,cy-26,4,26,WHT); rect(x,cy-46,24,20,i==1?AMB:GRN); rect(x+10,cy,4,24,WHT); rect(x,cy+24,24,20,GRN); } }

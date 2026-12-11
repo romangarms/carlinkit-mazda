@@ -328,8 +328,18 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   ISO 15765 channel for raw CAN (`ato5`, a pass filter for 700-7FF, as `optest`'s raw listen did on 2026-12-07),
   sends Tester Present (`02 3E 00`) to each address 700-7FF and waits 80 ms: about 20 s. Any frame back counts,
   a refusal too; the port is otherwise silent, so the frame belongs to the address just asked. Addresses already
-  seen answering are skipped (they are answer addresses). Then ISO 15765 again, with only the 7E0 and 7E1 filters
-  (other modules get theirs back when next asked). Every answer is logged raw: `module scan: 7e0 -> answer from 7e8: ...`.
+  seen answering are skipped (they are answer addresses). 7DF is skipped too: every engine-related module answers
+  it at once. Every answer is logged raw: `module scan: 7e0 -> answer from 7e8: ...`. The first run (car73,
+  2026-12-11, driving) found 28 modules, each answering at its address + 8, and no other frames.
+  Then each module found is asked who it is, still over raw CAN: `22 F113`, `F111`, `F188` and `F197` (part numbers,
+  software number, system name; a CX-5's modules answered the first three, `ref/`). `gauge` does the ISO 15765
+  framing itself (single frame out; first frame, our flow control `30 00 00`, consecutive frames back), so no
+  adapter filter per module is needed. Each frame is waited for 150 ms: 28 modules take 2-17 s. Every answer is
+  logged raw and as text: `module id: 726 F113 -> "BCKA-67-5X0" (raw 62 f1 13 ...)`, or `refused (code 31)`, or
+  `no answer`. The first answer that looks like a Mazda part number (4 letters or digits, then the 2-digit group:
+  18 engine, 21 transmission, 32 steering, 43 brakes, 51 lamps, 55 instrument cluster, 57 airbags, 61 air
+  conditioning, 66 audio, 67 body electrics) goes to the screen, which names the cell after the group. Then ISO
+  15765 again, with only the 7E0 and 7E1 filters (other modules get theirs back when next asked).
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`

@@ -71,7 +71,9 @@ moment instead. Fixing it would make this dongle usable full time.
 - [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. A full scan of 7E0 takes 10-15 minutes; shelved. PROBE (the 137 unnamed identifiers a CX-5 answered) ran one pass in car55 (83 answers) and was removed 2026-12-10 without a before-and-after oil change
 - [ ] Oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet
 - [x] TESTS > SCAN: which modules answer on this car. Tester Present to every 11-bit address 700-7FF over raw CAN, ~20 s (2026-12-10, simulator; car test pending)
-- [ ] Run SCAN parked, ignition on: does the raw CAN channel open next to the gateway, and is the head unit (CMU) reachable from the OBD port?
+- [x] Run SCAN: car73 (2026-12-11) ran it while driving. The raw CAN channel opened next to the gateway; 28 modules answered Tester Present (706 707 720 721 726 730 733-737 740 741 750 754 760 764 784 7B2 7B7 7C1 7C2 7C4 7C5 7C7 7E0 7E1 7F1, each at its address + 8), and no other frames came. 7DF (every engine-related module answers it at once) is skipped from now on. Which of them is the head unit (CMU) is the next item
+- [x] SCAN asks each module found who it is: `22 F113`, `F111`, `F188`, `F197` over raw CAN with our own ISO 15765 framing; the cell shows a name guessed from the part number's group (2026-12-11, simulator; car test pending)
+- [ ] Check the `module id:` lines of the next SCAN: which identifiers answer, do the part numbers carry a group code, and which module is the head unit (CMU, group 66?)
 - [ ] Identifier sweeps of the modules SCAN finds, starting with the head unit: the commander knob's touch sensor (shown in Mazda's developer menu, unused by CarPlay) may be a readable value. Sweep with and without a finger on the knob and compare
 
 ## Later

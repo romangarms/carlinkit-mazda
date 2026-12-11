@@ -163,7 +163,7 @@ static void fill(double t){
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
-static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car
+static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car, then 0.4 s a module naming them
 static double ds1_at=-1;                                  // RADAR LOG: started then; finds the "DS1" after 3 s, a made-up alert every 15 s
 static void act(int a){
   if(a==ACT_DS1_LOG){ if(ds1_at<0){ ds1_at=car.t; car.ds1=DS1_LOOKING; car.ds1_alerts=0; car.ds1_last[0]=0; } else { ds1_at=-1; car.ds1=DS1_OFF; } return; }
@@ -174,10 +174,16 @@ static void act(int a){
   if(a==ACT_MIRROR){ screen_mirror_refused(); return; }     // the simulator has no AirPlay receiver
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
 static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
-  if(scan_t0>=0){ static const ScanHit D[]={{0x706,0x70E,0},{0x720,0x728,0},{0x726,0x72E,0},{0x730,0x738,0},{0x760,0x768,0},{0x7E0,0x7E8,0},{0x7E1,0x7E9,0x11}};
-    int at=0x700+(int)((car.t-scan_t0)/20*256); car.scan_at=at>0x800?0x800:at; car.scan_n=0;
-    for(int i=0;i<(int)(sizeof D/sizeof*D);i++)if(D[i].tx<car.scan_at)car.scan[car.scan_n++]=D[i];
-    if(at>=0x800){ car.scan_state=SCAN_DONE; scan_t0=-1; } }
+  if(scan_t0>=0){ static const uint16_t A[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,0x750,   // the 28 of car73
+      0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7E0,0x7E1,0x7F1};
+    static const char*ID[]={"BDTS-67-XC0","BDTS-67-XD0","BCKA-55-430","BCKA-55-431","BCKA-67-560","BCKA-32-881","BCKA-61-190","","BCKA-57-K30",   // made up
+      "BCKA-67-Y90","BCKA-57-K31","BCKA-66-9U0","BCKA-66-DV0","BCKA-51-0L0","BCKA-67-9Y0","BCKA-43-7A0","PEU1-3A","BCKA-67-UA0","BCKA-67-XB0",
+      "BCKA-67-XB1","BCKA-67-5V0","BCKA-67-5V1","BCKA-66-9T0","BCKA-67-D20","BCKA-61-450","PX3J-18-881","PY8W-21-1C0",""};
+    int na=(int)(sizeof A/sizeof*A); double e=car.t-scan_t0; int at=0x700+(int)(e/20*256); car.scan_n=0;
+    for(int i=0;i<na;i++)if(A[i]<at){ ScanHit*h=&car.scan[car.scan_n++]; *h=(ScanHit){A[i],(uint16_t)(A[i]+8),A[i]==0x7E1?0x11:0,""};
+      if(e>=20&&(e-20)/0.4>i+1)snprintf(h->id,sizeof h->id,"%s",ID[i]); }
+    if(at<0x800)car.scan_at=at; else if(e<20+0.4*na){ car.scan_state=SCAN_NAMING; car.scan_at=(int)((e-20)/0.4); }
+    else { car.scan_at=0x800; car.scan_state=SCAN_DONE; scan_t0=-1; } }
   if(ds1_at>=0&&car.t-ds1_at>3){ int n=(int)((car.t-ds1_at-3)/15); car.ds1=DS1_CONNECTED;
     if(n!=car.ds1_alerts){ static const char*A[]={"K 24.125 STRENGTH 2","KA 34.712 STRENGTH 5","X 10.525 STRENGTH 1","LASER 0 STRENGTH 9"}; car.ds1_alerts=n; snprintf(car.ds1_last,sizeof car.ds1_last,"%s",A[(n-1)%4]); } }
   if(!dtc_job||car.t<dtc_at)return;
