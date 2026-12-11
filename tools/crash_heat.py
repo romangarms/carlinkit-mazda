@@ -4,8 +4,10 @@
 CCRS is public domain: every reported crash with latitude, longitude and the primary collision factor as a Vehicle
 Code section. A crash blamed on speed (unsafe speed 22350, over the limit 22349/22348/22356, trucks 22406, reckless
 23103/23104) marks a place where people speed and where CHP has reason to patrol. This counts them on a 300 m grid,
-smooths each point over a mile (nearer counting more, as AREA RISK does with our own places) and scales the result
-so the busiest 1% of points score 100. Points scoring under 10 are left out.
+smooths each point over a mile (nearer counting more, as AREA RISK does with our own places) and scores it on a
+square-root scale: 100 x sqrt(heat / the busiest 1%'s heat). Linear, city freeways (traffic) swamp everything: the
+Hwy 17 summit scored 16 against 100 for I-405; square root gives 17 about 45 and quiet rural roads 15-20. Weighting
+crashes by injuries and deaths changed almost nothing (2026-12-11). Points scoring under 20 are left out.
 
 Output, one point a line (docs/radar.md):  risk <lat> <lon> <score 0-100> <speed crashes within a mile>
 It goes on the stick as risk.txt (stick/make_stick.sh copies build/risk.txt); gauge reads it at start.
@@ -24,7 +26,7 @@ API = "https://data.ca.gov/api/3/action/"
 SPEED = ["22350", "22349", "22348", "22356", "22406", "23103", "23104"]
 CELL = 300.0          # grid spacing, metres
 MILE = 1609.0
-KEEP = 10             # leave out points scoring under this
+KEEP = 20             # leave out points scoring under this
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def get(action, **q):
@@ -100,13 +102,13 @@ def main():
     vals = sorted(heat.values()); top = vals[int(len(vals) * 0.99)] or 1
     out = []
     for k, h in heat.items():
-        s = min(100, round(100 * h / top))
+        s = min(100, round(100 * math.sqrt(h / top)))
         if s >= KEEP: out.append((k[1] * CELL / ky, k[0] * CELL / kx, s, near[k]))
     out.sort()
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, "w", newline="\n") as f:
         f.write(f"# speed-crash heat for RADAR's AREA RISK (tools/crash_heat.py): CCRS {y0}-{y1}, counties {a.counties}\n")
-        f.write(f"# {len(pts)} speed crashes; {CELL:.0f} m grid, smoothed over a mile, 100 = busiest 1%\n")
+        f.write(f"# {len(pts)} speed crashes; {CELL:.0f} m grid, smoothed over a mile, score 100 x sqrt(heat / busiest 1%)\n")
         f.write("# risk <lat> <lon> <score> <speed crashes within a mile>\n")
         for la, lo, s, n in out: f.write(f"risk {la:.5f} {lo:.5f} {s} {n}\n")
     print(f"{len(pts)} speed crashes -> {len(out)} points scoring {KEEP}+ in {a.out} ({os.path.getsize(a.out)//1024} KB)", file=sys.stderr)

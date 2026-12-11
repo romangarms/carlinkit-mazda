@@ -180,10 +180,13 @@ places within a mile where an alert once scored HIGH (60+) and that are not lock
 crash in the state with its position and primary collision factor, public domain, a file a year from 2016.
 `tools/crash_heat.py` (run on a computer; the dongle has no internet in the car) takes the crashes blamed on speed
 (Vehicle Code 22350 unsafe speed, 22348/22349/22356 over the limit, 22406 trucks, 23103/23104 reckless), counts them
-on a 300 m grid, smooths each point over a mile, and scales so the state's busiest 1% of points score 100. Points
-under 10 are left out. The output, `build/risk.txt`, is sorted by latitude, one point a line:
+on a 300 m grid, smooths each point over a mile, and scores it 100 x sqrt(heat / the state's busiest 1%), at most
+100; points under 20 are left out. A linear scale let city freeways (traffic volume) swamp everything: the Hwy 17
+summit scored 16 against 100 for I-405. With the square root, 2019-2025 (680,000 speed crashes, 247,000 points,
+7.6 MB): Hwy 17 summit 40 and Laurel Curve 38 (MEDIUM once x 0.9), Hwy 1 at Soquel 90, I-880 in Oakland 58, I-405 in
+Los Angeles 100, Big Sur nothing. Weighting crashes by injuries and deaths changed almost nothing. The output, `build/risk.txt`, is sorted by latitude, one point a line:
 `risk <lat> <lon> <score> <speed crashes within a mile>`. `make_stick.sh` copies it to the stick; `gauge` reads it at
-start (`crash map read: N KB`), and RADAR finds the nearest point within 250 m by a binary search on latitude.
+start, after the OBD thread, since parsing it takes a few seconds (`crash map read: N KB in S s`), and RADAR finds the nearest point within 250 m by a binary search on latitude.
 The raw downloads stay on the computer in `build/ccrs/speed-<year>.json` (position, county, time, weekday, cited,
 cause, road, freeway, injured, killed), for other cuts later, such as by time of day.
 

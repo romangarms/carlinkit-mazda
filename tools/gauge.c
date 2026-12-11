@@ -811,8 +811,9 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   if(fps<1)fps=1; if(fps>30)fps=30;
   for(int k=0;k<T_COUNT;k++)E.tile[k]=NOVAL; strcpy(E.status,demo?"DEMO VALUES":"NO OBD ADAPTER"); pub=E;
   LOG("gauge starting: %g frames/s%s%s",fps,demo?", demo values":"",nobg?", nothing read while hidden":"");
-  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); risk_load(); }   // demo and -o runs neither read nor write them
+  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); }   // demo and -o runs neither read nor write them
   { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
+  if(!demo&&!out)risk_load();                                                          // a few seconds for all of California: after OBD has started
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
   if(start_screen&&!screen_select(start_screen))LOG("no screen called %s",start_screen);
