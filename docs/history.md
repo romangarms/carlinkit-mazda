@@ -98,7 +98,7 @@ Kept because the dead ends save time.
     hunt is removed, the MANIFOLD line (the same as boost) dropped, and the wheels roll instead of showing mph.
 28. **False fill-up (2026-12-10, logs/car67)**: TANK reset itself 1.1 miles into a drive, with no press: a stop at a
     light on a slope read as a 10-point rise. TANK then showed 40 mpg on a downhill few miles, and with TANK under 20
-    miles the range fell back to 26 mpg: 168 miles at half a tank. A fill-up now needs the engine off, and the range
+    miles the range fell back to 26 mpg: 168 miles at half a tank. A fill-up now needs the engine off and a quarter tank (was 10 points), and the range
     uses the last 200 miles (RECENT) across fill-ups.
 
 ## Open questions

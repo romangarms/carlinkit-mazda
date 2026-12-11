@@ -509,7 +509,7 @@ static void go(int a); static int eat_release;          // the shell, further do
 // own figure), or where that is not offered from airflow and commanded lambda (01 10, 01 44). Both are integrated
 // sample to sample, so the totals do not depend on how often this runs. Three sets of totals: TRIP (since the car,
 // and so the dongle, started), LAST (the trip before) and TANK (since the last fill-up). A fill-up is the smoothed
-// fuel level 10 points (about 1.3 gallons) above the level when the engine stopped: at start against the level
+// fuel level 25 points (a quarter tank, about 3.2 gallons) above the level when the engine stopped: at start against the level
 // stored at switch-off, or with the engine off and the car standing, for 20 s (at the pump with the ignition on).
 // Never with the engine running: standing at a light on a slope tips the fuel to the sender, and on 2026-12-10 that
 // read as a fill-up 1.1 miles into a drive. TANK can also be reset by hand. LAST, TANK, RECENT and the fuel level
@@ -525,7 +525,7 @@ static Trip trip[TR_N];
 static double fs_t=-1, fs_mph, ff_t=-1, ff_gps;        // the last speed and fuel samples integrated
 static double inst_mph, inst_gps, inst_t=-1; static int f_live;   // smoothed over about a second, for the instant figure
 static double lvl=-1, lvl_saved=-1, lvl_t=-1, lvl_base=-1; static int lvl_n;   // fuel level %, smoothed; as stored last time; when the engine stopped
-#define FILL_PTS 10
+#define FILL_PTS 25             /* a quarter tank: smaller top-ups are reset by hand (owner, 2026-12-10) */
 static double fill_t=-1;                               // since when the level has stood FILL_PTS above lvl_base, engine off and standing
 static char f_event[120];                              // a line for the platform's log (screen_event)
 #define HIST 30
