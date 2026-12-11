@@ -118,7 +118,8 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 
 - The update-image format, keys, the patched UPX and the `dropbear` build come from
   [ludwig-v/wireless-carplay-dongle-reverse-engineering](https://github.com/ludwig-v/wireless-carplay-dongle-reverse-engineering).
-- The hub protocol matches the one documented by pycarplay / node-CarPlay for the wired "Autobox" dongles.
+- The hub protocol matches the one documented by [pycarplay](https://github.com/electric-monk/pycarplay) /
+  [node-CarPlay](https://github.com/rhysmorgan134/node-CarPlay) for the wired "Autobox" dongles.
 - [Havne](https://github.com/erickramer42/havne) (Eric) helped with the Mazda side: a list of the identifiers a
   CX-5 2.5T answers (shared privately, not in this repo), the tip that the car answers several values in one
   request, and the idea behind the simulator's drive loop (its mock drive cycle). Ideas only; no Havne code or data
