@@ -355,6 +355,35 @@ static int scan_ident(void){ static const uint16_t dids[]={0xF113,0xF111,0xF188,
       if(*p&&(bp==0||(pl&&bp<2))){ snprintf(best,sizeof best,"%s",p); for(char*c=best;*c;c++)*c=(char)toupper((unsigned char)*c); bp=pl?2:1; } }
     memcpy(h->id,best,sizeof h->id); publish(); }
   return 0; }
+// Which values the modules we want to read hold (scan_probe): the instrument cluster (720), the head-up display (7B2)
+// and the head unit (784, car78). Mode 22 to every identifier F100-F1FF (the standard's identification block) and
+// DD00-DDFF (Ford's global values, which Mazda kept: DD01 is the odometer on a CX-5's cluster), then UDS 24 (read
+// scaling data: the format and unit of a value, from the module itself) for each one that answered. A refusal comes
+// back in 10-20 ms (car78), so a module takes 5-15 s; one that stays silent to the first 16 is left. Everything is
+// logged raw: `module probe: 784 22 DD01 -> 62 dd 01 ...`, `module probe: 784 24 DD01 -> refused (code 11)`.
+static const uint16_t PROBE[]={0x720,0x7B2,0x784};
+static void probe_log(uint32_t tx,int svc,int did,const uint8_t*a,int n){ char t[100],hx[400]; int tn=0,pr=n>3;
+  for(int j=3;j<n&&tn<(int)sizeof t-1;j++){ if(a[j]>=0x20&&a[j]<0x7F)t[tn++]=(char)a[j]; else if(a[j]&&a[j]!=0xFF)pr=0; } t[tn]=0;
+  hx[0]=0; for(int j=0;j<n&&j<128;j++)sprintf(hx+3*j,"%02x ",a[j]);
+  if(pr&&tn>=3)LOG("module probe: %03x %02X %04X -> \"%s\" (raw %s)",tx,svc,did,t,hx); else LOG("module probe: %03x %02X %04X -> %s",tx,svc,did,hx); }
+static int scan_probe(void){ uint8_t a[160]; static uint16_t hit[512];
+  for(int p=0;p<(int)(sizeof PROBE/sizeof*PROBE);p++){ int i=0; while(i<E.scan_n&&E.scan[i].tx!=PROBE[p])i++; if(i>=E.scan_n)continue;
+    const ScanHit*h=&E.scan[i]; int nh=0,heard=0,ref=0; double t1=now();
+    E.scan_state=SCAN_PROBING; E.scan_at=i<<12; publish(); LOG("module probe: %03x, identifiers F100-F1FF and DD00-DDFF",h->tx);
+    for(int k=0;k<512;k++){ int did=k<256?0xF100+k:0xDD00+k-256; const uint8_t q[3]={0x22,(uint8_t)(did>>8),(uint8_t)did};
+      if(!(k&15)){ E.scan_at=i<<12|k; publish(); }
+      int n=can_ask(h->tx,h->rx,q,3,a,sizeof a); if(n==-9)return -9;
+      if(n!=-1)heard=1; else if(!heard&&k>=15){ LOG("module probe: %03x does not answer, left",h->tx); break; }
+      if(n==-3){ ref++; continue; } if(n<3)continue;
+      probe_log(h->tx,0x22,did,a,n); hit[nh++]=(uint16_t)did; }
+    E.scan_at=i<<12|512; publish();
+    for(int k=0;k<nh;k++){ const uint8_t q[3]={0x24,(uint8_t)(hit[k]>>8),(uint8_t)hit[k]};
+      int n=can_ask(h->tx,h->rx,q,3,a,sizeof a); if(n==-9)return -9;
+      if(n==-3)LOG("module probe: %03x 24 %04X -> refused (code %02x)",h->tx,hit[k],a[0]);
+      else if(n<0)LOG("module probe: %03x 24 %04X -> no answer",h->tx,hit[k]); else probe_log(h->tx,0x24,hit[k],a,n);
+      if(n==-3&&k==2&&a[0]==0x11){ LOG("module probe: %03x does not know service 24, the rest not asked",h->tx); break; } }
+    LOG("module probe: %03x done, %d answered, %d refused, %.1f s",h->tx,nh,ref,now()-t1); }
+  return 0; }
 static void scan_end(int st){ E.scan_state=st; publish();
   if(op_ok){ op_can_close(); fmods_n=0; if(op_iso_open()){ LOG("module scan: the ISO 15765 channel would not open again"); lost(); } } }
 static void scan_run(void){ uint8_t seen[256]={0};
@@ -375,7 +404,7 @@ static void scan_run(void){ uint8_t seen[256]={0};
         if(E.scan_n<SCAN_MAX)E.scan[E.scan_n++]=(ScanHit){(uint16_t)tx,(uint16_t)x.id,code,""}; publish(); }
       double left=end-now(); if(left<=0)break; fill((int)(left*1000)+1); } }
   E.scan_at=0x800; LOG("module scan: done, %d module%s",E.scan_n,E.scan_n==1?"":"s");
-  if(scan_ident()){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
+  if(scan_ident()||scan_probe()){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
   scan_end(SCAN_DONE); }
 
 // ---------------------------------------------------------------- demo (-demo): made-up values, on the OBD thread

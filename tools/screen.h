@@ -52,7 +52,7 @@ typedef struct { uint16_t tx, rx; uint8_t code; char id[16]; } ScanHit;
 typedef struct { char band[8], freq[12]; int rssi, loud; } Ds1Alert;
 #define DS1_AN 4
 #define SCAN_MAX 48
-enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED, SCAN_NAMING };   // Car.scan_state; SCAN_NAMING: after the sweep, asking each module found who it is
+enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED, SCAN_NAMING, SCAN_PROBING };   // Car.scan_state; SCAN_NAMING: after the sweep, asking each module found who it is; SCAN_PROBING: reading the values of a few (scan_at: index in scan[] << 12 | step of 512)
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
 enum { STICK_IN_USE, STICK_WAIT, STICK_SAFE, STICK_BUSY, STICK_NONE };   // Car.stick: waiting for read-only; read-only (pull it); still writable after 10 s; no stick
 #define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */

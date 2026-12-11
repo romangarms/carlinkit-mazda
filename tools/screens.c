@@ -1769,22 +1769,25 @@ static int ms_state=-1, ms_at=-1, ms_n=-1; static uint64_t ms_named;   /* ms_nam
 static int ms_group(const char*s){ for(int i=0;i<4;i++){ char c=s[i]; if(!((c>='A'&&c<='Z')||(c>='0'&&c<='9')))return -1; }
   if(s[4]=='-')s++; return s[4]>='0'&&s[4]<='9'&&s[5]>='0'&&s[5]<='9'?(s[4]-'0')*10+s[5]-'0':-1; }
 static const char*ms_name(const ScanHit*h){ switch(h->tx){ case 0x7E0: return "ENGINE"; case 0x7E1: return "TRANS"; case 0x726: return "BODY";
-  case 0x730: return "STEER"; case 0x760: return "ABS"; }
+  case 0x730: return "STEER"; case 0x760: return "ABS"; case 0x720: return "METER"; case 0x7B2: return "HUD"; case 0x784: return "HEAD"; }
   switch(ms_group(h->id)){ case 18: return "ENGINE"; case 21: return "TRANS"; case 32: return "STEER"; case 43: return "BRAKES";
   case 51: return "LAMPS"; case 55: return "METER"; case 57: return "AIRBAG"; case 61: return "HVAC"; case 66: return "AUDIO";
   case 67: return "ELEC"; default: return ""; } }
 static void modules_enter(void){ header_static("MODULE SCAN"); ms_state=ms_at=ms_n=-1;
-  text(&FONT_SML,60,462,"UP TO 40 S.  PARKED, IGNITION ON.  RAW ANSWERS IN THE LOG",110); }
+  text(&FONT_SML,60,462,"UP TO 90 S.  PARKED, IGNITION ON.  RAW ANSWERS IN THE LOG",110); }
 static int modules_input(int code){
-  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING)pending_action=ACT_SCAN; return 1; }
+  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING&&ms_state!=SCAN_PROBING)pending_action=ACT_SCAN; return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
 static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->scan_n<0?0:c->scan_n>SCAN_MAX?SCAN_MAX:c->scan_n;
-  if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
+  if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING||st==SCAN_PROBING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
     if(st==SCAN_BUSY){ int at=c->scan_at<0x700?0x700:c->scan_at>0x800?0x800:c->scan_at, w=(at-0x700)*1160/256;
       rect(60,82,1160,10,PANEL); rect(60,82,w,10,VAC); snprintf(b,sizeof b,"ASKING %03X ...  %d FOUND",at>0x7FF?0x7FF:at,n); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_NAMING){ int at=c->scan_at<0?0:c->scan_at>n?n:c->scan_at;
       rect(60,82,1160,10,PANEL); if(n)rect(60,82,at*1160/n,10,VAC);
       snprintf(b,sizeof b,"ASKING WHO %03X IS ...  %d OF %d",at<n?c->scan[at].tx:0,at+1>n?n:at+1,n); text(&FONT_MED,60,128,b,235); }
+    else if(st==SCAN_PROBING){ int i=c->scan_at>>12, k=c->scan_at&4095; if(k>512)k=512;
+      rect(60,82,1160,10,PANEL); rect(60,82,k*1160/512,10,VAC);
+      snprintf(b,sizeof b,"READING %03X ...",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_IDLE)text(&FONT_MED,60,128,"PRESS THE KNOB TO SCAN",235);
     else if(st==SCAN_FAILED)text(&FONT_MED,60,128,"SCAN FAILED: NO ADAPTER?  PRESS TO RETRY",235);
     else { int o=snprintf(b,sizeof b,"%d MODULE%s",n,n==1?"":"S"); if(n>MS_N)o+=snprintf(b+o,sizeof b-o," (%d ONLY IN THE LOG)",n-MS_N);

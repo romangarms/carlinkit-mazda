@@ -340,6 +340,17 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   18 engine, 21 transmission, 32 steering, 43 brakes, 51 lamps, 55 instrument cluster, 57 airbags, 61 air
   conditioning, 66 audio, 67 body electrics) goes to the screen, which names the cell after the group. Then ISO
   15765 again, with only the 7E0 and 7E1 filters (other modules get theirs back when next asked).
+  car78 (2026-12-11) answered `F113`, `F111` and `F188` on 27 modules; all refused `F197`, 7F1 refused all four.
+  `F113` is the hardware part number with a real group (720 `BFWM-55430` cluster, 737 `BHAA-57K30` airbags, 760
+  `BCKA-437A0` brakes, 7E0 `PX4L-18881`). `F188` is the software number and mostly reads `xxxx-66Sxx`, so its 66 says
+  nothing. The head unit is 784 (`BGMC-669C0`, software `7000C0A-NA06_12016`, the format of Mazda's head unit
+  updates). The head-up display is probably 7B2 (`BGKP-55HU0`). 707, 726 and 750 share `DN4J-67560-D` (body control).
+  FORScan does not support this car and the head unit's update packages are encrypted, so the way to the values of
+  these modules is OBD. Next, after naming, SCAN reads what the cluster (720), head-up display (7B2) and head unit
+  (784) hold: mode 22 to every identifier `F100-F1FF` (the standard's identification block) and `DD00-DDFF` (Ford's
+  global values, which Mazda kept: `DD01` is the odometer on a CX-5's cluster), then UDS `24` (read scaling data: a
+  value's format and unit, from the module itself) for each that answered. A module silent to the first 16 is left.
+  Logged raw: `module probe: 784 22 DD01 -> 62 dd 01 ...`. Added 2026-12-11, car test pending.
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`

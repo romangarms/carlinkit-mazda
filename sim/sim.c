@@ -172,7 +172,7 @@ static void fill(double t){
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
-static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car, then 0.4 s a module naming them
+static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car, then 0.4 s a module naming them, then 3 s a module reading three
 static double ds1_at=-1, ds1_set_at=-1; static int ds1_muted, ds1_set_n, ds1_set_v;   // ...; a setting written then (it "takes" 0.3 s later)
 // the settings bytes of our DS1 as read on 2026-12-11 (logs/car77)
 static const uint8_t DS1_SET[81]={1,0,1,40,0,1,1,0,0,0,0,0,5,0,1,2,1,0,1,0,1,1,1,1,1,0,0,1,1,0,0,1,0,5,7,6,1,3,0,2,4,3,1,1,1,1,0,0,1,1,1,0,0,0,0,0,4,0,0,0,1,1,2,1,0,3,0,3,0,0,0,0,40,0,0,1,40,0,1,0,0};            // RADAR: radar switched on then (finds the "DS1" after 3 s); a press muted the alert now
@@ -210,13 +210,17 @@ static void radar_step(void){ static int had;
 static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
   if(scan_t0>=0){ static const uint16_t A[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,0x750,   // the 28 of car73
       0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7E0,0x7E1,0x7F1};
-    static const char*ID[]={"BDTS-67-XC0","BDTS-67-XD0","BCKA-55-430","BCKA-55-431","BCKA-67-560","BCKA-32-881","BCKA-61-190","","BCKA-57-K30",   // made up
-      "BCKA-67-Y90","BCKA-57-K31","BCKA-66-9U0","BCKA-66-DV0","BCKA-51-0L0","BCKA-67-9Y0","BCKA-43-7A0","PEU1-3A","BCKA-67-UA0","BCKA-67-XB0",
-      "BCKA-67-XB1","BCKA-67-5V0","BCKA-67-5V1","BCKA-66-9T0","BCKA-67-D20","BCKA-61-450","PX3J-18-881","PY8W-21-1C0",""};
+    static const char*ID[]={"DFR5-67XCX-","DN4J-67560-D","BFWM-55430-","BGDP-67890-","DN4J-67560-D","BCKA-6788Z-","BDGF-61590-",   // car78's F113
+      "BGDP-5102X-","BGDP-67890-","B0J9-67UU0-","BHAA-57K30-","BCKA-675L0-G","BCKA-675M0-G","DN4J-67560-D","BGMC-67CM0-","BCKA-437A0-B",
+      "B0N2-67XA0-E","BGMC-669C0-F","BGKP-55HU0-","D42A-675Z0-","DHB4-66UU0-C","DFR5-675U0-","B0J9-67Y30-D","B0J9-67Y30-D","BGED-61190-",
+      "PX4L-18881-","FZ21-21EM1-G",""};
     int na=(int)(sizeof A/sizeof*A); double e=car.t-scan_t0; int at=0x700+(int)(e/20*256); car.scan_n=0;
     for(int i=0;i<na;i++)if(A[i]<at){ ScanHit*h=&car.scan[car.scan_n++]; *h=(ScanHit){A[i],(uint16_t)(A[i]+8),A[i]==0x7E1?0x11:0,""};
       if(e>=20&&(e-20)/0.4>i+1)snprintf(h->id,sizeof h->id,"%s",ID[i]); }
-    if(at<0x800)car.scan_at=at; else if(e<20+0.4*na){ car.scan_state=SCAN_NAMING; car.scan_at=(int)((e-20)/0.4); }
+    static const int P[]={2,18,17};                                                     // then 3 s reading each of 720, 7B2, 784
+    double ep=e-20-0.4*na; int np=(int)(sizeof P/sizeof*P);
+    if(at<0x800)car.scan_at=at; else if(ep<0){ car.scan_state=SCAN_NAMING; car.scan_at=(int)((e-20)/0.4); }
+    else if(ep<3*np){ car.scan_state=SCAN_PROBING; car.scan_at=P[(int)(ep/3)]<<12|(int)(fmod(ep,3)/3*512); }
     else { car.scan_at=0x800; car.scan_state=SCAN_DONE; scan_t0=-1; } }
   radar_step();
   if(!dtc_job||car.t<dtc_at)return;
