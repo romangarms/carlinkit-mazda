@@ -105,6 +105,10 @@ Kept because the dead ends save time.
     went mid-write. Now the stick is read-only except for about a second once a minute (desk.sh logsync), the fuel
     totals live in RAM between copies, and EJECT (Back held 5 s) writes what is waiting, then holds it read-only.
     car69's car and gauge logs never reached the stick.
+30. **PROBE removed, MODE 22 added (2026-12-10)**: PROBE asked the 137 identifiers a CX-5 answered that nobody had
+    named, to find oil level and life. One pass ran (logs/car55, 83 answers); the before-and-after oil change that
+    would single out the level never happened. TESTS > MODE 22 replaces it: several mode 22 identifiers per request,
+    run by a press instead of once per start.
 
 ## Open questions
 

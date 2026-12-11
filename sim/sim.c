@@ -138,9 +138,6 @@ static void fill(double t){
   if(odo_t>=0)odo_km+=ckph*(t-odo_t)/3600; odo_t=t;
   static const double tire_off[4]={0.2,-0.4,-1.0,-0.6};
   for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&car.x[i]; d->t=t; d->n=1; car.xkey[i]=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; car.xno[i]=0;
-    if(i==X_PROBE){ int id=XREQ[i].did; if(id%7==3){ d->n=0; car.xno[i]=1; continue; }        // PROBE: some refused, the rest made up from the
-      d->b[0]=(uint8_t)(id*37>>3); d->b[1]=(uint8_t)(id==0x0496?71+(int)(t/20)%3:id*11);       //   identifier; 7E0 0496 drifts like an oil level
-      d->n=1+id%3; continue; }
     if(i==X_STEER){ int v=0x1ED7+(int)(wheel_deg*(0x2221-0x1ED7)/180); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }   // as the car: 180 degrees left = 2221
     if(i==X_BRAKE_P){ int v=brake?1800:40+(int)(3*w); d->b[0]=(uint8_t)(v>>8); d->b[1]=(uint8_t)v; d->n=2; continue; }
     if(i==X_AC){ d->b[0]=(uint8_t)ac; continue; }
@@ -164,13 +161,20 @@ static void fill(double t){
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
+static double multi_at=-1;                                // TESTS > MODE 22: made-up results, one set every 1.5 s
 static void act(int a){
+  if(a==ACT_MULTI_TEST){ memset(car.multi,0,sizeof car.multi); car.multi_state=MT_RUNNING; multi_at=car.t; return; }
   if(a==ACT_EJECT){ if(eject_at<0){ eject_at=car.t; car.stick=STICK_WAIT; } return; }
   if(a==ACT_EJECT_CANCEL){ eject_at=-1; car.stick=STICK_IN_USE; return; }
   if(a==ACT_DOOM_START){ doom_on=0; return; }
   if(a==ACT_MIRROR){ screen_mirror_refused(); return; }     // the simulator has no AirPlay receiver
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
 static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
+  if(car.multi_state==MT_RUNNING){ int k=(int)((car.t-multi_at)/1.5);
+    for(int i=0;i<MULTI_N&&i<8&&i<k;i++){ MultiRes*r=&car.multi[i]; if(r->st)continue;
+      if(MULTI[i].tx==0x760){ r->st=MR_REFUSED; r->code=0x31; continue; }                   // one refusal, to see how it looks
+      r->st=MR_OK; r->found=i==2?4:MULTI[i].n; r->ms_comb=(uint16_t)(14+3*MULTI[i].n); r->ms_single=(uint16_t)(12*MULTI[i].n); }
+    if(k>=MULTI_N)car.multi_state=MT_DONE; }
   if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
   else car.dtc_clear=0;

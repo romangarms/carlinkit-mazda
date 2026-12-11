@@ -160,22 +160,14 @@ car. The first answer to each is logged
 |---|---|---|
 | Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The CX-5's body module does not answer them, so expect `--`. The gauge adds an adapter filter for 726 the first time |
 | Tire temperature | `22 D926`-`D929` at 726 = A - 50 C | not tried |
-| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. TESTS > PROBE (below) looks for it. CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0, and OUTSIDE drops off (8 slots) |
-| Oil life | `22 054B` at 7E0 = A % | not tried; the CX-5 does not answer it. PROBE also looks for it |
+| Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. PROBE (removed 2026-12-10, see history) did not find it. CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0, and OUTSIDE drops off (8 slots) |
+| Oil life | `22 054B` at 7E0 = A % | not tried; the CX-5 does not answer it |
 | Oil temperature | `22 1310` at 7E0 | verified |
 | Oil pressure | `22 0415` at 7E0 = (A*256+B)/100 bar, shown in psi under the oil temperature | not tried; answers on the CX-5 |
 | Battery | volts `22 402A` at 726 = (A*256+B)/1000, else `01 42`; charge `22 4028` at 726 = A %; current `22 402B` at 726 = (A<<16\|B<<8\|C)/1000 - 2000 A | not tried; 4027-402B answer at the body module on the CX-5 (4028 was asked at 7E0 before). Which sign is charging: see the first log |
 | Mileage | `22 DD01` at 7E0 = 24-bit km | not tried |
 | Trans fluid | the header's transmission temperature (W_TEMPS: 7E1 `22 1E1C`) | works. It replaced the rear diff temperature on 2026-12-09: 761 `22 1943` (CX-5) is silent and 7E0 `22 070D` refused on this car, so that is no longer asked |
 | Fuel level, outside, coolant | `01 2F`, `01 46`, `01 05` | offered |
-
-**TESTS > PROBE** looks for oil level and oil life among the identifiers the CX-5 answered that nobody has named:
-75 at the engine computer (7E0) and 62 at the instrument cluster (720), each 4 bytes or fewer, plus the cluster's
-10-byte DB70-DB79. A press asks each once through one spare request (`XREQ[X_PROBE]`); a pass takes about 15 s in
-the simulator. Cells show the raw answer, NO for a refusal, `--` for silence. From the second pass, a value that
-differs from the pass before turns amber. Every answer is in the gauge log (`first answer, probe (7e0 22 0496): ...`),
-refusals as `probe 7e0 22 0202: refused`. For oil level: ignition on, engine off, run two passes to see which values
-move on their own, add or drain a little oil, run a third.
 
 ## DOOM
 
@@ -344,11 +336,12 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - CAR: every mode 22 request, and whether the Tactrix takes a third filter (726)
 - EJECT (`docs/stick.md`): Back held 5 s during CarPlay brings up our screens on EJECT, and the stick goes read-only
   with the engine running
-- Several mode 22 identifiers in one request (`multi_test()`, once per run after the survey; mode 01 pairs already
-  work). Each `multi` log line says whether the set was answered, how many identifiers came back, and one combined
-  request's time against the singles. Sets: engine 2, 4 and 6 identifiers, transmission 4, ABS 760 four wheels.
-  Eric (Havne) says the once-a-second limit seen with MazdaEdit is that tool's, not the car's. If combined
-  requests work, `poll_xwanted()` can bundle per module and drop the 4-per-pass limit; then remove the test
+- Several mode 22 identifiers in one request: TESTS > MODE 22 (developer mode), press to run; ignition on is
+  enough. Each row fills in as its set is done: how many identifiers came back (green: all), one combined request's
+  time and the same identifiers asked one by one. The gauge log has the raw answers (`multi ...` lines). Sets
+  (`MULTI[]` in screens.c): engine 2, 4 and 6 identifiers, transmission 4, ABS 760 four wheels; mode 01 pairs
+  already work. Eric (Havne) says the once-a-second limit seen with MazdaEdit is that tool's, not the car's. If
+  combined requests work, `poll_xwanted()` can bundle per module and drop the 4-per-pass limit; then remove the test
 
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug

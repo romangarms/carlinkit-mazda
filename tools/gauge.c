@@ -83,7 +83,8 @@ static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; r
 static double interval(int r){ return r>=R_FAST?0.05:r==R_MED?0.2:1.0; }
 static int oil_src, iat2_src, trans_src, trans_div; static double coolant_c=-100; static double tile_t[4];
 static void hexs(char*o,const uint8_t*b,int n){ o[0]=0; for(int i=0;i<n&&i<16;i++)sprintf(o+3*i,"%02x ",b[i]); }
-static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }
+static int multi_req;
+static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; if(multi_req)pub.multi_state=MT_RUNNING; pthread_mutex_unlock(&mu); }
 static int fmods_n;                                   // extra modules with a filter on the open channel (xmodule)
 static void obd_connect(void){ char ver[200];
   if(op_ok||now()<next_try)return; next_try=now()+3;
@@ -196,7 +197,7 @@ static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[
   for(int k=0;k<4&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
     for(int i=0;i<X_COUNT;i++){ if(!xwant[i]||!XREQ[i].did||(E.xdead>>i&1))continue; double l=(t-xdue[i])/interval(xwant[i]); if(l>=0&&(best<0||l>bl)){ best=i; bl=l; } }
     if(best<0)return;
-    XReq rc=XREQ[best]; const XReq*r=&rc; if(((uint32_t)r->tx<<16|r->did)!=key[best])return;   // a copy: PROBE may change XREQ meanwhile
+    XReq rc=XREQ[best]; const XReq*r=&rc; if(((uint32_t)r->tx<<16|r->did)!=key[best])return;   // a copy: a screen may change XREQ meanwhile
     if(!xmodule(r->tx)){ xdue[best]=now()+30; continue; }
     int m21=r->mode==0x21, qn=m21?2:3; char rq[12]; uint8_t q[3]; q[0]=m21?0x21:0x22;    // mode 21: one-byte identifier
     if(m21){ q[1]=(uint8_t)r->did; snprintf(rq,sizeof rq,"21 %02x",r->did&0xFF); } else { q[1]=(uint8_t)(r->did>>8); q[2]=(uint8_t)r->did; snprintf(rq,sizeof rq,"22 %04x",r->did); }
@@ -204,39 +205,33 @@ static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[
     if(n==-9)return;
     if(n>qn&&a[qn-1]==q[qn-1]){ Pid*d=&E.x[best]; d->n=n-qn>(int)sizeof d->b?(int)sizeof d->b:n-qn; memcpy(d->b,a+qn,d->n); d->t=now()-t0; E.xno[best]=0; xrefused[best]=0; xsilent[best]=0;
       xdue[best]=now()+interval(xwant[best]); if(!xlogged[best]++){ hexs(hx,a,n); LOG("first answer, %s (%03x %s): %s",r->what,r->tx,rq,hx); } publish(); }
-    else if(n==-3){ E.xno[best]=1; publish(); if(best==X_PROBE)LOG("probe %03x %s: refused (code %02x)",r->tx,rq,a[0]);
+    else if(n==-3){ E.xno[best]=1; publish();
       if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
-    else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best])); if(n==-1){ E.xno[best]=2; publish(); if(best==X_PROBE)LOG("probe %03x %s: no answer",r->tx,rq); }
+    else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best])); if(n==-1){ E.xno[best]=2; publish(); }
       if(n==-1&&++xsilent[best]>=6){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s): no answer 6 times; not asking again",r->what,r->tx,rq); } } } }
-// Several mode 22 identifiers in one request (ISO 14229 allows it; mode 01 pairs already work here). Once per run,
-// after the survey: each set asked whole, then its identifiers one by one, 3 rounds, timed. Read-only. The log says,
-// per set, whether every identifier came back in the answer and how long one combined request takes against the
-// singles. 760 gets an adapter filter through xmodule() like any other module.
-typedef struct { uint16_t tx; int n; uint16_t did[6]; const char*what; } MultiSet;
-static const MultiSet MULTI[]={
-  {0x7E0,2,{0x1310,0x0496},"engine: oil temp, wide MAP"},
-  {0x7E0,4,{0x1310,0x0496,0x070C,0xF40C},"engine: oil temp, wide MAP, rear coupling, rpm"},
-  {0x7E0,6,{0x1310,0x0496,0x070C,0xF40C,0xF40D,0xF405},"engine: six"},
-  {0x7E1,4,{0x1E1C,0x1E12,0x1E13,0x1E24},"transmission: temp, gear, turbine, lock-up"},
-  {0x760,4,{0x2B06,0x2B07,0x2B08,0x2B09},"ABS: four wheel speeds"},
-};
-static int multi_done;
-static void multi_test(void){ uint8_t q[16],a[64]; char hx[60],rq[64]; multi_done=1; LOG("multi: several mode 22 identifiers per request");
-  for(unsigned s=0;s<sizeof MULTI/sizeof*MULTI;s++){ const MultiSet*m=&MULTI[s]; int qn=1+2*m->n; q[0]=0x22;
-    if(!xmodule(m->tx)){ LOG("multi %03x (%s): no filter for the module; skipped",m->tx,m->what); continue; }
+// TESTS > MODE 22 (screen.h, sets in MULTI[] in screens.c): each set asked whole, then its identifiers one by one,
+// 3 rounds, timed. Read-only. Each set's result goes to Car.multi[] as it is known, and to the log with the raw
+// answer. A module other than 7E0/7E1 gets an adapter filter through xmodule() like any other.
+static void multi_test(void){ uint8_t q[16],a[64]; char hx[60],rq[64];
+  memset(E.multi,0,sizeof E.multi); E.multi_state=MT_RUNNING; publish(); LOG("multi: several mode 22 identifiers per request");
+  for(int s=0;s<MULTI_N&&s<8;s++){ const MultiSet*m=&MULTI[s]; MultiRes*R=&E.multi[s]; int qn=1+2*m->n; q[0]=0x22;
+    if(!xmodule(m->tx)){ R->st=MR_NO_FILTER; publish(); LOG("multi %03x (%s): no filter for the module; skipped",m->tx,m->what); continue; }
     int o=snprintf(rq,sizeof rq,"22"); for(int i=0;i<m->n;i++){ q[1+2*i]=m->did[i]>>8; q[2+2*i]=(uint8_t)m->did[i]; o+=snprintf(rq+o,sizeof rq-o," %04x",m->did[i]); }
     double tm=0,ts=0; int okm=0,oks=0,n=0,last=0;
     for(int round=0;round<3;round++){
-      double t=now(); n=req(m->tx,m->tx+8u,q,qn,a,200); t=now()-t; if(n==-9)return;
+      double t=now(); n=req(m->tx,m->tx+8u,q,qn,a,200); t=now()-t; if(n==-9){ E.multi_state=MT_NO_CAR; publish(); return; }
       if(n>0){ okm++; tm+=t; last=n; if(round==0){ hexs(hx,a,n); } }
-      else { if(n==-3)LOG("multi %03x %s (%s): refused (code %02x)",m->tx,rq,m->what,a[0]); else LOG("multi %03x %s (%s): no answer",m->tx,rq,m->what); break; }
-      for(int i=0;i<m->n;i++){ uint8_t q1[3]={0x22,q[1+2*i],q[2+2*i]}; uint8_t b[64]; double t1=now(); int k=req(m->tx,m->tx+8u,q1,3,b,200); t1=now()-t1; if(k==-9)return; if(k>0){ oks++; ts+=t1; } } }
-    if(!okm)continue;
-    // walk the answer: 62, then each identifier we asked for followed by its data; count the ones found in order
-    int found=0,p=1; for(int i=0;i<m->n;i++){ for(int j=p;j+1<last;j++)if(a[j]==q[1+2*i]&&a[j+1]==q[2+2*i]){ found++; p=j+2; break; } }
-    LOG("multi %03x %s (%s): answered, %d bytes, %d of %d identifiers in it; %.0f ms per combined request vs %.0f ms for the %d singles (%d of %d answered): %s%s",
-        m->tx,rq,m->what,last,found,m->n,tm/okm*1000,oks?ts/oks*m->n*1000:0,m->n,oks,3*m->n,hx,last>16?"...":""); }
-  LOG("multi: done"); }
+      else { if(n==-3){ R->st=MR_REFUSED; R->code=a[0]; LOG("multi %03x %s (%s): refused (code %02x)",m->tx,rq,m->what,a[0]); }
+             else { R->st=MR_SILENT; LOG("multi %03x %s (%s): no answer",m->tx,rq,m->what); } break; }
+      for(int i=0;i<m->n;i++){ uint8_t q1[3]={0x22,q[1+2*i],q[2+2*i]}; uint8_t b[64]; double t1=now(); int k=req(m->tx,m->tx+8u,q1,3,b,200); t1=now()-t1; if(k==-9){ E.multi_state=MT_NO_CAR; publish(); return; } if(k>0){ oks++; ts+=t1; } } }
+    if(okm){
+      // walk the answer: 62, then each identifier we asked for followed by its data; count the ones found in order
+      int found=0,p=1; for(int i=0;i<m->n;i++){ for(int j=p;j+1<last;j++)if(a[j]==q[1+2*i]&&a[j+1]==q[2+2*i]){ found++; p=j+2; break; } }
+      R->st=MR_OK; R->found=(uint8_t)found; R->bytes=(uint8_t)last; R->ms_comb=(uint16_t)(tm/okm*1000+0.5); R->ms_single=(uint16_t)(oks?ts/oks*m->n*1000+0.5:0); R->singles_ok=(uint8_t)oks; R->singles_n=(uint8_t)(3*m->n);
+      LOG("multi %03x %s (%s): answered, %d bytes, %d of %d identifiers in it; %.0f ms per combined request vs %.0f ms for the %d singles (%d of %d answered): %s%s",
+          m->tx,rq,m->what,last,found,m->n,tm/okm*1000,oks?ts/oks*m->n*1000:0,m->n,oks,3*m->n,hx,last>16?"...":""); }
+    publish(); }
+  E.multi_state=MT_DONE; publish(); LOG("multi: done"); }
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
   if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
@@ -335,7 +330,6 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
     else if(i==X_BATT_V){ w16(d->b,14200); d->n=2; }
     else if(i==X_BATT_I){ int a=2000000+(int)(6000*sin(t*0.1)); d->b[0]=a>>16; d->b[1]=a>>8; d->b[2]=a; d->n=3; }
     else if(i==X_RDIFF_T){ w16(d->b,32768+60); d->n=2; }
-    else if(i==X_PROBE)d->n=0;
     else if(i>=X_WH_FR&&i<=X_WH_RL)d->b[0]=(uint8_t)(mph*1.609);
     else if(i==X_OIL_TEMP){ w16(d->b,(96+40)*100); d->n=2; }
     else if(i==X_STEER){ w16(d->b,0x1ED7+(int)(400*sin(t*0.5))); d->n=2; }                      // swinging about 85 degrees either way
@@ -359,18 +353,19 @@ static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?150000
 
 // ---------------------------------------------------------------- the OBD thread
 static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
-  for(;;){ double ps=now(), pass=0.05; int dr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
-    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; pthread_mutex_unlock(&mu);
+  for(;;){ double ps=now(), pass=0.05; int dr, mr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
+    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; mr=multi_req; multi_req=0; pthread_mutex_unlock(&mu);
     // screens ask only for values the survey says are offered, so until it has run they may want nothing (DATA does):
     // while our screen shows, finding the engine computer and surveying it counts as wanted
     if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
-    if(demo){ if(dr)demo_dtc(dr); demo_step(); publish(); }
+    if(demo){ if(dr)demo_dtc(dr); if(mr){ E.multi_state=MT_NO_CAR; publish(); } demo_step(); publish(); }
     else { obd_connect();
       if(dr)dtc_run(dr);
+      else if(mr){ if(op_ok&&!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,300); }   // TESTS > MODE 22
+        if(op_ok&&ecu_ok)multi_test(); else { E.multi_state=MT_NO_CAR; publish(); LOG("multi: the engine computer is not answering; not run"); } }
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: ask the car nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
-        if(surveyed&&!multi_done&&ecu_ok)multi_test();
         if(ecu_ok&&(wflags&W_BOOST))boost_step(); else if(ecu_ok&&(wflags&W_TEMPS))temps_step();
         poll_wanted(); poll_xwanted(); }
       set_status(); publish(); }
@@ -563,6 +558,7 @@ static int act(int a){
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
   if(a==ACT_SETTINGS)settings_save();
+  if(a==ACT_MULTI_TEST){ LOG("screen asked for the mode 22 test"); pthread_mutex_lock(&mu); multi_req=1; pub.multi_state=MT_RUNNING; memset(pub.multi,0,sizeof pub.multi); pthread_mutex_unlock(&mu); }
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
