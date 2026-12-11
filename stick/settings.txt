@@ -20,6 +20,9 @@ temps = on
 # The time at the top of every screen
 clock = on
 
+# Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)
+fps = 20
+
 # Developer mode: the TESTS apps and OBD readings per second (default off)
 developer = off
 

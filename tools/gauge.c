@@ -485,11 +485,14 @@ static int stick_open(void){ int i; for(i=0;i<20&&mkdir("/tmp/stick.lock",0755);
 static void stick_close(int was){ if(was==-2)return; sync(); if(was==1&&system("mount -o remount,ro /mnt/UPAN 2>/dev/null"))LOG("stick could not be made read-only again"); rmdir("/tmp/stick.lock"); }
 // settings.txt on the stick: read once at start, rewritten (the same safe way) when the SETTINGS screen changes one
 static const char*settings="/mnt/UPAN/settings.txt", *desk_sh; static int keep_settings;
+// frames a second: the fps setting (10-30, SETTINGS > FRAME RATE, applied at once), unless -f gave one
+static double fps=20; static int fps_arg;
+static void fps_apply(void){ int f=screen_setting("fps"); if(fps_arg||f<10||f>30||f==fps)return; fps=f; LOG("frame rate: %d frames a second (settings.txt fps)",f); }
 static void settings_load(void){ char b[4096]; size_t n=0; FILE*f=fopen(settings,"r");
   if(f){ n=fread(b,1,sizeof b-1,f); fclose(f); LOG("settings read from %s",settings); } else LOG("no settings at %s; everything on",settings);
-  b[n]=0; screen_settings_load(b); nobg=nobg_arg||!screen_setting("fuel_background"); if(nobg&&!nobg_arg)LOG("fuel_background = off: nothing read while hidden"); }
+  b[n]=0; screen_settings_load(b); fps_apply(); nobg=nobg_arg||!screen_setting("fuel_background"); if(nobg&&!nobg_arg)LOG("fuel_background = off: nothing read while hidden"); }
 static void settings_save(void){ char b[4096],tmp[300]; int n=screen_settings_save(b,sizeof b);
-  nobg=nobg_arg||!screen_setting("fuel_background");
+  nobg=nobg_arg||!screen_setting("fuel_background"); fps_apply();
   if(!keep_settings)return; if(n<=0){ LOG("settings do not fit; not saved"); return; }
   int was=stick_open(); if(was==-2)return;
   snprintf(tmp,sizeof tmp,"%s.new",settings); FILE*f=fopen(tmp,"w"); int ok=0;
@@ -498,7 +501,7 @@ static void settings_save(void){ char b[4096],tmp[300]; int n=screen_settings_sa
     if(!ok||rename(tmp,settings)){ LOG("writing %s failed",settings); ok=0; } }
   stick_close(was);
   if(!ok)return;
-  LOG("settings saved to %s: ssh %d airplay %d fuel_background %d nav_fix %d",settings,screen_setting("ssh"),screen_setting("airplay"),screen_setting("fuel_background"),screen_setting("nav_fix"));
+  LOG("settings saved to %s: ssh %d airplay %d fuel_background %d nav_fix %d fps %d",settings,screen_setting("ssh"),screen_setting("airplay"),screen_setting("fuel_background"),screen_setting("nav_fix"),screen_setting("fps"));
   // desk.sh apply runs detached (forked twice), so it never becomes a zombie and waitpid for doom stays exact
   pid_t p=fork(); if(p==0){ if(fork()==0){ execl("/bin/sh","sh",desk_sh,"apply",(char*)0); _exit(127); } _exit(0); } if(p>0)waitpid(p,0,0); }
 // The stop-light question (docs/gauge.md, POWER): does the automatic let go of the drive at a standstill in D, and
@@ -631,9 +634,9 @@ static int act(int a){
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
 
-int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; double fps=20; int nframes=100;
+int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; int nframes=100;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
-  for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atof(argv[++i]); else if(!strcmp(argv[i],"-demo"))demo=1;
+  for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc){ fps=atof(argv[++i]); fps_arg=1; } else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-tw")&&i+1<argc)trips_w=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
     else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1; else if(!strcmp(argv[i],"-pace"))pace=1;

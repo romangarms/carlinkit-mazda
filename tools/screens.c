@@ -1390,11 +1390,13 @@ static void pw_stop_wants(uint8_t*want,uint8_t*xw){ if(!pw_moved||pw_stop_at<0||
   static const int X[]={X_GEAR,X_LEVER,X_LINE_P,X_TURBINE,X_TCC,X_TQ_ACT}; for(unsigned i=0;i<sizeof X/sizeof*X;i++)if(!xw[X[i]])xw[X[i]]=R_SLOW; }
 
 // ---------------------------------------------------------------- SETTINGS
-// The switches in settings.txt on the stick (docs/stick.md), one "name = on" or "name = off" a line. The platform
+// The settings in settings.txt on the stick (docs/stick.md), one "name = on" or "name = off" a line; a setting with
+// a list of values (ch) is "name = number" instead, and a press steps to the next value. The platform
 // passes the file's text once at start (screen_settings_load). A change here asks it to store the file and apply what
 // it can at once (ACT_SETTINGS); it gets the new text from screen_settings_save. Lines this code does not know are
 // kept as they are, so notes written into the file on a computer survive.
-typedef struct { const char*key,*label,*desc,*note; int def, shown, live; } Setting;
+typedef struct { const char*key,*label,*desc,*note; int def, shown, live; const int*ch; } Setting;   // ch: values, 0-ended
+static const int FPS_CH[]={10,15,20,25,30,0};
 static const Setting SET[]={
   //  name             on the screen                description under it                                                   note written above it in the file                         default shown live
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 1, 1 },
@@ -1403,6 +1405,7 @@ static const Setting SET[]={
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 1, 0 },
   { "temps",           "TEMPERATURES AT THE TOP",   "COOLANT, OIL, TRANS AND IAT2 ON EVERY SCREEN BUT BOOST",              "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "CLOCK",                     "THE TIME AT THE TOP OF EVERY SCREEN",                                  "The time at the top of every screen",                                     1, 1, 1 },
+  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS", "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 1, 1, FPS_CH },
   { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA) AND OBD READINGS PER SECOND",           "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 1, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
@@ -1411,14 +1414,16 @@ static const Setting SET[]={
 static int set_val[NSET], set_boot[NSET], set_ok;              // now; as read at start; values set (defaults until loaded)
 static char set_txt[4096];                                     // the file as read, for the lines this code does not know
 static void set_defaults(void){ if(set_ok)return; for(int i=0;i<NSET;i++)set_val[i]=set_boot[i]=SET[i].def; set_ok=1; }
-// the setting a line is about (-1 none) and its value (-1: neither on nor off)
+// the setting a line is about (-1 none) and its value (-1: neither on nor off, or not one of its values)
 static int set_line(const char*s,const char*e,int*val){ char k[32],v[8]; int n=0;
   while(s<e&&(*s==' '||*s=='\t'))s++;
   while(s<e&&n<31&&*s!='='&&*s>' ')k[n++]=(char)(*s>='A'&&*s<='Z'?*s+32:*s),s++; k[n]=0;
   while(s<e&&(*s==' '||*s=='\t'))s++; if(s>=e||*s!='=')return -1; s++;
   while(s<e&&(*s==' '||*s=='\t'))s++; n=0; while(s<e&&n<7&&*s>' ')v[n++]=(char)(*s>='A'&&*s<='Z'?*s+32:*s),s++; v[n]=0;
   *val=!strcmp(v,"on")||!strcmp(v,"yes")||!strcmp(v,"1")||!strcmp(v,"true")?1:!strcmp(v,"off")||!strcmp(v,"no")||!strcmp(v,"0")||!strcmp(v,"false")?0:-1;
-  for(int i=0;i<NSET;i++)if(!strcmp(k,SET[i].key))return i; return -1; }
+  for(int i=0;i<NSET;i++)if(!strcmp(k,SET[i].key)){ if(SET[i].ch){ int x=atoi(v); *val=-1; for(const int*c=SET[i].ch;*c;c++)if(*c==x)*val=x; } return i; }
+  return -1; }
+static const char*set_str(int i){ static char b[12]; if(SET[i].ch){ snprintf(b,sizeof b,"%d",set_val[i]); return b; } return set_val[i]?"on":"off"; }
 void screen_settings_load(const char*t){ set_ok=0; set_defaults(); snprintf(set_txt,sizeof set_txt,"%s",t?t:"");
   for(const char*s=set_txt;*s;){ const char*e=strchr(s,'\n'); if(!e)e=s+strlen(s); int v,i=set_line(s,e,&v); if(i>=0&&v>=0)set_val[i]=set_boot[i]=v; s=*e?e+1:e; } }
 int screen_settings_save(char*b,int max){ int n=0, seen[NSET]={0}; set_defaults();
@@ -1427,9 +1432,9 @@ int screen_settings_save(char*b,int max){ int n=0, seen[NSET]={0}; set_defaults(
     PUT("# Read when the dongle starts. The SETTINGS app in the car rewrites the values; other lines are kept.\n");
     PUT("# If a setting breaks something, change it here on a computer and put the stick back in.\n"); }
   for(const char*s=set_txt;*s;){ const char*e=strchr(s,'\n'); if(!e)e=s+strlen(s); int v,i=set_line(s,e,&v);
-    if(i>=0){ seen[i]=1; PUT("%s = %s\n",SET[i].key,set_val[i]?"on":"off"); } else { int l=(int)(e-s); if(l&&s[l-1]=='\r')l--; PUT("%.*s\n",l,s); }
+    if(i>=0){ seen[i]=1; PUT("%s = %s\n",SET[i].key,set_str(i)); } else { int l=(int)(e-s); if(l&&s[l-1]=='\r')l--; PUT("%.*s\n",l,s); }
     s=*e?e+1:e; }
-  for(int i=0;i<NSET;i++)if(!seen[i])PUT("\n# %s\n%s = %s\n",SET[i].note,SET[i].key,set_val[i]?"on":"off");
+  for(int i=0;i<NSET;i++)if(!seen[i])PUT("\n# %s\n%s = %s\n",SET[i].note,SET[i].key,set_str(i));
 #undef PUT
   if(n>=max)return 0; snprintf(set_txt,sizeof set_txt,"%s",b); return n; }
 int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))return set_val[i]; return -1; }
@@ -1438,20 +1443,24 @@ int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!s
 static int st_row[NSET], st_n, st_sel, st_drawn[NSET], st_page;
 static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_n=0; for(int i=0;i<NSET;i++)if(SET[i].shown)st_row[st_n++]=i;
   for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_page=-1;
-  text(&FONT_SML,60,470,"PRESS TO SWITCH.   KEPT IN settings.txt ON THE STICK.",150); }
+  text(&FONT_SML,60,470,"PRESS TO SWITCH OR STEP.   KEPT IN settings.txt ON THE STICK.",150); }
 static int settings_input(int code){
   if(code==IN_LEFT||code==IN_TILT_UP){ if(st_sel>0)st_sel--; return 1; }
   if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<st_n-1)st_sel++; return 1; }
-  if(code==IN_PRESS){ int i=st_row[st_sel]; set_val[i]^=1; pending_action=ACT_SETTINGS; return 1; }
+  if(code==IN_PRESS){ int i=st_row[st_sel];
+    if(SET[i].ch){ const int*c=SET[i].ch; while(*c&&*c!=set_val[i])c++; set_val[i]=*c&&c[1]?c[1]:SET[i].ch[0]; }   // the next value, round to the first
+    else set_val[i]^=1;
+    pending_action=ACT_SETTINGS; return 1; }
   return code==IN_RELEASE||code==IN_TILT_LEFT||code==IN_TILT_RIGHT; }
 static void settings_draw(const Car*c){ int pg=st_sel/ST_PER, np=(st_n+ST_PER-1)/ST_PER;
   if(pg!=st_page){ st_page=pg; rect(0,78,W,358,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
     rect(1000,446,240,34,BG); if(np>1){ char b[16]; snprintf(b,sizeof b,"PAGE %d/%d",pg+1,np); text_r(&FONT_SML,1220,470,b,150); } }
-  for(int r=pg*ST_PER;r<st_n&&r<(pg+1)*ST_PER;r++){ int i=st_row[r], nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]|(r==st_sel)<<1|nx<<2, y=86+(r-pg*ST_PER)*88;
+  for(int r=pg*ST_PER;r<st_n&&r<(pg+1)*ST_PER;r++){ int i=st_row[r], nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<3|(r==st_sel)<<1|nx<<2, y=86+(r-pg*ST_PER)*88;
     if(k==st_drawn[r])continue; st_drawn[r]=k;
     rect(54,y-6,W-108,92,BG); if(r==st_sel)rrect(54,y-6,W-108,92,14,VAC); rrect(60,y,W-120,80,10,PANEL);
     text(&FONT_MED,90,y+40,SET[i].label,r==st_sel?235:190); text(&FONT_SML,90,y+70,SET[i].desc,140);
-    rrect(1060,y+16,130,48,10,set_val[i]?GRN:OFF); text_c(&FONT_MED,1125,y+57,set_val[i]?"ON":"OFF",set_val[i]?16:200);
+    if(SET[i].ch){ char b[12]; snprintf(b,sizeof b,"%d",set_val[i]); rrect(1060,y+16,130,48,10,VAC); text_c(&FONT_MED,1125,y+57,b,235); }
+    else { rrect(1060,y+16,130,48,10,set_val[i]?GRN:OFF); text_c(&FONT_MED,1125,y+57,set_val[i]?"ON":"OFF",set_val[i]?16:200); }
     if(nx)text_r(&FONT_SML,1040,y+48,"AT NEXT START",200); }
   header(c); }
 

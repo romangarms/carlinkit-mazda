@@ -341,7 +341,8 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   Comparing whole frames instead of marking cost 9-17 ms (musl's `memcmp` goes a byte at a time). `-nomb` turns
   the flags off, `-mbcheck` compares every block and logs any that changed without being marked (none on any
   screen, 2026-12-10); such a block would stay stale on the car's screen.
-- **Frame rate.** 20 frames/s by default since 2026-12-10 (was 10; `GAUGE_FPS` in `desk.sh`, `-f`), run at
+- **Frame rate.** 20 frames/s by default since 2026-12-10 (was 10), set by `fps` in `settings.txt` (SETTINGS > FRAME
+  RATE: 10, 15, 20, 25, 30, applied at once; `-f` or `GAUGE_FPS` override it), run at
   `nice 10` so CarPlay's audio keeps its CPU. At the desk with music playing through the stand-in head unit
   (docs/testing.md), every screen held 20 (BOOST 18-19, the others 19-20); asked for 25-30, BOOST got 19-21, POWER
   23-27, HOME 23-29. Alone, BOOST and POWER top out near 23, the rest near 30. The audio frames (one every 60 ms)
