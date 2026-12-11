@@ -4,7 +4,7 @@
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt up/down to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test; DATA, every value the engine
-// computer offers; MODE 22, several values per request; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
+// computer offers; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). EJECT makes the stick safe to pull. An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home opens HOME. HOME is the
 // top: there Home and Back only go back to its first page, never into an app.
@@ -1394,7 +1394,7 @@ static const Setting SET[]={
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 1, 0 },
   { "temps",           "TEMPERATURES AT THE TOP",   "COOLANT, OIL, TRANS AND IAT2 ON EVERY SCREEN BUT BOOST",              "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "CLOCK",                     "THE TIME AT THE TOP OF EVERY SCREEN",                                  "The time at the top of every screen",                                     1, 1, 1 },
-  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA, MODE 22) AND OBD READINGS PER SECOND",           "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 1, 1 },
+  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA) AND OBD READINGS PER SECOND",           "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 1, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1542,43 +1542,6 @@ static void accel_draw(const Car*c){ char b[48];
   for(int k=0;k<AK_N;k++){ ac_cell(5+k,975,k,run?&ac_cur:&ac_last); ac_cell(10+k,1206,k,&ac_best); }
   header(c); }
 
-// ---------------------------------------------------------------- TESTS > MODE 22
-// Several mode 22 identifiers in one request (screen.h). A press runs the sets below once (gauge.c multi_test);
-// each row fills in as its set is done: how many identifiers came back, one combined request's time and the same
-// identifiers asked one by one. If combined requests work, the gauge can bundle its mode 22 reading per module.
-const MultiSet MULTI[]={
-  {0x7E0,2,{0x1310,0x0496},"ENGINE: OIL TEMP, WIDE MAP"},
-  {0x7E0,4,{0x1310,0x0496,0x070C,0xF40C},"ENGINE: + REAR COUPLING, RPM"},
-  {0x7E0,6,{0x1310,0x0496,0x070C,0xF40C,0xF40D,0xF405},"ENGINE: + SPEED, COOLANT"},
-  {0x7E1,4,{0x1E1C,0x1E12,0x1E13,0x1E24},"TRANS: TEMP, GEAR, TURBINE, LOCK-UP"},
-  {0x760,4,{0x2B06,0x2B07,0x2B08,0x2B09},"ABS: FOUR WHEEL SPEEDS"},
-};
-const int MULTI_N=(int)(sizeof MULTI/sizeof*MULTI);
-static char mt_k[8][64], mt_foot[96];
-static void multi_enter(void){ header_static("MODE 22"); memset(mt_k,1,sizeof mt_k); mt_foot[0]=1; }
-static int multi_input(int code){ if(code==IN_PRESS){ pending_action=ACT_MULTI_TEST; return 1; }
-  return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
-static void multi_draw(const Car*c){ char b[96],k[64]; int run=c->multi_state==MT_RUNNING, cur=-1;
-  if(run)for(int i=0;i<MULTI_N&&i<8;i++)if(c->multi[i].st==MR_NONE){ cur=i; break; }
-  for(int i=0;i<MULTI_N&&i<8;i++){ const MultiSet*m=&MULTI[i]; const MultiRes*r=&c->multi[i]; Col bg=PANEL; int dark=0;
-    if(r->st==MR_OK&&r->found==m->n){ snprintf(b,sizeof b,"ALL %d BACK  %d MS  (ONE BY ONE %d MS)",m->n,r->ms_comb,r->ms_single); bg=GRN; dark=1; }
-    else if(r->st==MR_OK){ snprintf(b,sizeof b,"%d OF %d BACK  %d MS",r->found,m->n,r->ms_comb); bg=AMB; dark=1; }
-    else if(r->st==MR_REFUSED){ snprintf(b,sizeof b,"REFUSED (CODE %02X)",r->code); bg=RED; dark=1; }
-    else if(r->st==MR_SILENT){ strcpy(b,"NO ANSWER"); bg=RED; dark=1; }
-    else if(r->st==MR_NO_FILTER){ strcpy(b,"ADAPTER HAS NO FILTER LEFT"); bg=AMB; dark=1; }
-    else if(i==cur){ strcpy(b,"ASKING..."); bg=VAC; }
-    else strcpy(b,"--");
-    snprintf(k,sizeof k,"%s|%d",b,i==cur); if(!strcmp(k,mt_k[i]))continue; strcpy(mt_k[i],k);
-    int y=80+i*68; rect(54,y,W-108,62,BG); rrect(60,y,W-120,60,10,PANEL);
-    snprintf(k,sizeof k,"%03X  %d IDS",m->tx,m->n); text(&FONT_SML,84,y+26,k,140); text(&FONT_SML,84,y+50,m->what,200);
-    rrect(640,y+8,W-120-600,44,8,bg); text_c(&FONT_SML,640+(W-120-600)/2,y+38,b,dark?16:200); }
-  const char*f=run?"ASKING THE CAR...  ABOUT 10 SECONDS":c->multi_state==MT_DONE?"DONE (ALSO IN THE GAUGE LOG).  PRESS TO RUN AGAIN":
-               c->multi_state==MT_NO_CAR?"THE ENGINE COMPUTER IS NOT ANSWERING: ADAPTER IN, IGNITION ON?  PRESS TO TRY AGAIN":"PRESS TO RUN.  READ-ONLY; IGNITION ON IS ENOUGH";
-  if(strcmp(f,mt_foot)){ strcpy(mt_foot,f); rect(0,440,W,40,BG); text_c(&FONT_SML,W/2,468,f,run?220:150); }
-  header(c); }
-static void icon_multi(int cx,int cy){ for(int i=0;i<3;i++)rect(cx-50,cy-38+i*26,36,18,i<2?GRN:AMB);   // three values into one request
-  for(int i=0;i<3;i++)line(cx-12,cy-29+i*26,cx+18,cy-3,4,WHT); rrect(cx+18,cy-18,34,30,6,WHT); }
-
 // ---------------------------------------------------------------- icons
 static void icon_settings(int cx,int cy){ for(int k=0;k<8;k++){ double a=k*M_PI/4; disc(cx+(int)(40*cos(a)),cy+(int)(40*sin(a)),11,WHT); }   // a gear
   disc(cx,cy,38,WHT); disc(cx,cy,16,PANEL); }
@@ -1614,7 +1577,7 @@ static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_MULTI, A_EJECT };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_EJECT };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -1631,7 +1594,6 @@ static const App APPS[]={
   { "commander",   "KNOB",     "SHOWS WHAT EVERY KNOB AND BUTTON SENDS",                          APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
   { "settings",    "SETTINGS", "SSH, AIRPLAY AND OTHER SWITCHES, KEPT IN settings.txt ON THE STICK",  APP,    A_HOME,   0, icon_settings, settings_enter, settings_input, settings_draw },
-  { "mode 22",     "MODE 22",  "SEVERAL MODE 22 VALUES IN ONE REQUEST: DOES THE CAR ANSWER, AND HOW FAST",  APP,  A_TESTS,  0, icon_multi, multi_enter, multi_input, multi_draw },
   { "eject",       "EJECT",    "MAKE THE STICK SAFE TO PULL.  SHORTCUT: HOLD BACK FOR 5 SECONDS",  APP,  A_HOME,  0, icon_eject, eject_enter, eject_input, eject_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))

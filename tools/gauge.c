@@ -83,8 +83,7 @@ static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; r
 static double interval(int r){ return r>=R_FAST?0.05:r==R_MED?0.2:1.0; }
 static int oil_src, iat2_src, trans_src, trans_div; static double coolant_c=-100; static double tile_t[4];
 static void hexs(char*o,const uint8_t*b,int n){ o[0]=0; for(int i=0;i<n&&i<16;i++)sprintf(o+3*i,"%02x ",b[i]); }
-static int multi_req;
-static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; if(multi_req)pub.multi_state=MT_RUNNING; pthread_mutex_unlock(&mu); }
+static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }
 static int fmods_n;                                   // extra modules with a filter on the open channel (xmodule)
 static void obd_connect(void){ char ver[200];
   if(op_ok||now()<next_try)return; next_try=now()+3;
@@ -94,13 +93,14 @@ static void lost(void){ LOG("lost the adapter (USB); will look for it again"); c
 // Every request to the car goes through here. Any answer, even a refusal, means the car is awake; only timeouts
 // count as misses. Every mode 01 answer from the engine computer is kept in E.pid, whoever asked for it.
 static void spd_note(int kmh,double t){ int i=E.spd_n%SPD_N; E.spd_t[i]=t; E.spd_kmh[i]=(uint8_t)kmh; E.spd_n++; }
+static void pid_got(int p,const uint8_t*b,int n){ Pid*d=&E.pid[p]; d->n=n>(int)sizeof d->b?(int)sizeof d->b:n; memcpy(d->b,b,d->n); d->t=now()-t0;
+  if(p==0x0D)spd_note(d->b[0],d->t); if(want[p])due[p]=now()+interval(want[p]); }
 static int req(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int ms){
   if(!op_ok)return -9;
   int n=obd_to(tx,rx,q,qn,a,ms);
   if(n==-9){ lost(); return -9; }
   if(n>0||n==-3){ if(!ecu_ok)LOG("engine computer is answering"); ecu_ok=E.have=1; misses=0; samples++; rate_n++;
-    if(n>=2&&qn==2&&q[0]==0x01&&rx==0x7E8){ int p=q[1]; Pid*d=&E.pid[p]; d->n=n-2>(int)sizeof d->b?(int)sizeof d->b:n-2; memcpy(d->b,a+2,d->n); d->t=now()-t0; if(p==0x0D)spd_note(d->b[0],d->t);
-      if(want[p])due[p]=now()+interval(want[p]); }
+    if(n>=2&&qn==2&&q[0]==0x01&&rx==0x7E8)pid_got(q[1],a+2,n-2);
     publish(); }
   else if(++misses>12&&ecu_ok){ LOG("engine computer stopped answering"); ecu_ok=E.have=0; }
   return n; }
@@ -154,35 +154,61 @@ static void temp_read(void){ uint8_t a[64]; int n; static int turn; int k=turn++
     else if(k==4&&(turn/5)%20==1){ const uint8_t q[]={0x01,0x33}; n=req(0x7E0,0x7E8,q,2,a,60); if(n>=3&&a[2]>60&&a[2]<110)baro=a[2]; } }
 // the four temperatures alone, for the header of every screen but BOOST: each about every 2 s
 static void temps_step(void){ static double last; if(now()-last<0.4)return; last=now(); temp_read(); }
+// Several values per request (2026-12-10, logs/car69): the engine (7E0) and transmission (7E1) computers answer
+// several mode 01 or mode 22 values in one request, in the order asked. A request whose answer fits one or two CAN
+// frames (up to 13 bytes) costs little more than a single one (oil temperature and manifold pressure: 13 ms against
+// 21 ms asked apart); longer answers gain little (4 values, 16 bytes: 34 ms against 33). The ABS module (760) refuses (code 31).
+// So values are bundled per module up to a 13-byte answer, and only values that answered before (their length is
+// known, so the answer can be split). Values read together are also read at the same moment.
+#define BUNDLE_MAX 13
+// Mode 01 values in one request: up to 6 (SAE J1979). Returns req()'s answer length, -5 if the answer does not split
+// as expected. After 3 such failures in a row every value is asked alone for the rest of the run.
+static int b01_bad, b01_off, b01_ok;
+static int ask01(const int*ps,int np,int ms){ uint8_t q[8],a[64]; q[0]=0x01; for(int i=0;i<np;i++)q[1+i]=(uint8_t)ps[i];
+  int n=req(0x7E0,0x7E8,q,1+np,a,ms); if(np==1||n==-9)return n;                        // req() keeps a single answer itself
+  if(n<=0){ if((n==-3||++b01_bad>=3)&&!b01_off){ b01_off=1; LOG("mode 01: several values per request %s; one at a time from now",n==-3?"refused":"unanswered 3 times"); } return n; }
+  int pos=1,ok=a[0]==0x41; for(int i=0;i<np&&ok;i++){ int L=E.pid[ps[i]].n; if(pos+1+L>n||a[pos]!=ps[i])ok=0; else pos+=1+L; }
+  if(!ok){ char hx[60]; hexs(hx,a,n); if(++b01_bad>=3&&!b01_off){ b01_off=1; LOG("mode 01: several values per request did not split 3 times (last: %s); one at a time from now",hx); } return -5; }
+  b01_bad=0; if(!b01_ok++)LOG("mode 01: several values per request: works (%d in one)",np);
+  pos=1; for(int i=0;i<np;i++){ int L=E.pid[ps[i]].n; pid_got(ps[i],a+pos+1,L); pos+=1+L; }
+  samples+=np-1; rate_n+=np-1; publish(); return n; }
 static void boost_step(void){ uint8_t a[64]; int n; static double last;
   if(now()-last<interval(R_FAST)-0.005)return; last=now();          // a pass takes at least 50 ms: this runs every pass
-  { const uint8_t q[]={0x01,0x0B}; n=req(0x7E0,0x7E8,q,2,a,80); }
-  if(n>=3)map_kpa=a[2];
+  // 0B and the wide pressure in one request once both have answered alone (see BUNDLE_MAX), else one after the other
+  int ext=ext_pid&&!ext_bad, both=0, m=0;
+  if(ext&&!b01_off&&E.pid[0x0B].n==1&&E.pid[ext_pid].n&&3+1+E.pid[ext_pid].n<=BUNDLE_MAX){ const int ps[2]={0x0B,ext_pid};
+    n=ask01(ps,2,80); if(n==-9)return; both=n>0; if(both){ map_kpa=E.pid[0x0B].b[0]; m=2+E.pid[ext_pid].n; memcpy(a+2,E.pid[ext_pid].b,E.pid[ext_pid].n); } }
+  if(!both){ { const uint8_t q[]={0x01,0x0B}; n=req(0x7E0,0x7E8,q,2,a,80); }
+    if(n>=3)map_kpa=a[2]; }
   if(!ecu_ok)return;
-  if(ext_pid&&!ext_bad){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; int m=req(0x7E0,0x7E8,q,2,a,60); double v=-1;
-    if(m==-9)return;
+  if(ext){ double v=-1;
+    if(!both){ const uint8_t q[]={0x01,(uint8_t)ext_pid}; m=req(0x7E0,0x7E8,q,2,a,60); if(m==-9)return; }   // a[2..]: the wide value's data either way
     if(ext_pid==0x87&&m>=5)v=(a[3]*256+a[4])/32.0; else if(ext_pid==0x70&&m>=7)v=(a[5]*256+a[6])/32.0;
     if(v>=0){ static int disagree; if(map_kpa<245&&fabs(v-map_kpa)>12){ if(++disagree>5){ ext_bad=1; map_ext=-1; LOG("PID %02x disagrees with PID 0B (%.1f vs %d kPa); ignoring it",ext_pid,v,map_kpa); } } else { disagree=0; map_ext=v; } } }
   temp_read();
   E.boost_psi=((map_ext>=0?map_ext:map_kpa)-baro)*0.145038;
 }
-// The mode 01 values the screens want, most overdue first (relative to their interval), at most 6 per pass so the
-// boost set and new wants are not starved. A value that times out is left alone for 2 s: each miss costs 80 ms.
-// Torque and rpm in one request (01 62 0C, answer 41 62 A 0C B C) whenever both are wanted: hp is their product, and
-// read apart they are 25-50 ms out of step during a pull. If the engine computer will not answer the pair, they are
-// asked apart for the rest of the run (3 misses before it ever worked; a timeout counts).
-static int pair_fail; static void pid_store(int p,const uint8_t*b,int n){ Pid*d=&E.pid[p]; d->n=n; memcpy(d->b,b,n); d->t=now()-t0; due[p]=now()+interval(want[p]); }
-static void poll_wanted(void){ uint8_t a[64];
-  if(pair_fail<3&&want[0x62]&&want[0x0C]&&(!E.sup_n||(has(0x62)&&has(0x0C)))&&ecu_ok&&now()>=due[0x62]-0.01&&now()>=due[0x0C]-0.01){
-    const uint8_t q[]={0x01,0x62,0x0C}; int n=req(0x7E0,0x7E8,q,3,a,80); if(n==-9)return;
-    if(n>=6&&a[1]==0x62&&a[3]==0x0C){ if(pair_fail>=0){ LOG("torque and rpm in one request: works"); pair_fail=-1; } pid_store(0x62,a+2,1); pid_store(0x0C,a+4,2); publish(); }
-    else if(pair_fail>=0&&++pair_fail>=3){ char hx[60]; hexs(hx,a,n>0?n:1); LOG("torque and rpm in one request: not answered as a pair (%d: %s); asking apart",n,hx); } }
+// The mode 01 values the screens want, most overdue first (relative to their interval), at most 6 requests per pass
+// so the boost set and new wants are not starved. Each request takes along the other wanted values that are due or
+// nearly due (from 30% of their interval early) while the answer stays within BUNDLE_MAX. Torque and rpm always go
+// together: hp is their product, and read apart they are 25-50 ms out of step during a pull. A value that times out
+// is left alone for 2 s: each miss costs 80 ms.
+static int w01(int p){ return want[p]&&(!E.sup_n||has(p)); }
+static void poll_wanted(void){
   for(int k=0;k<6&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
-    for(int p=0;p<256;p++){ if(!want[p]||(E.sup_n&&!has(p)))continue; double l=(t-due[p])/interval(want[p]); if(l>=0&&(best<0||l>bl)){ best=p; bl=l; } }
+    for(int p=0;p<256;p++){ if(!w01(p))continue; double l=(t-due[p])/interval(want[p]); if(l>=0&&(best<0||l>bl)){ best=p; bl=l; } }
     if(best<0)return;
-    const uint8_t q[]={0x01,(uint8_t)best}; int n=req(0x7E0,0x7E8,q,2,a,80);
-    if(n==-9)return;
-    if(n<2)due[best]=now()+(n==-1?2.0:interval(want[best])); } }   // an answer already set due[] in req()
+    int ps[6]={best},np=1,bytes=1+1+E.pid[best].n;
+    if(!b01_off&&E.pid[best].n){
+      int pr=best==0x62?0x0C:best==0x0C?0x62:-1;
+      if(pr>=0&&w01(pr)&&E.pid[pr].n&&bytes+1+E.pid[pr].n<=BUNDLE_MAX){ ps[np++]=pr; bytes+=1+E.pid[pr].n; }
+      while(np<6){ int c=-1; double cl=0;
+        for(int p=0;p<256;p++){ if(!w01(p)||!E.pid[p].n||bytes+1+E.pid[p].n>BUNDLE_MAX)continue; int in=0; for(int i=0;i<np;i++)in|=ps[i]==p; if(in)continue;
+          double l=(t-due[p])/interval(want[p]); if(l>=-0.3&&(c<0||l>cl)){ c=p; cl=l; } }
+        if(c<0)break; ps[np++]=c; bytes+=1+E.pid[c].n; } }
+    int n=ask01(ps,np,80); if(n==-9)return;
+    if(np>1&&n<0){ np=1; n=ask01(ps,1,80); if(n==-9)return; }                          // the bundle failed: the most overdue alone
+    if(np==1&&n<2)due[best]=now()+(n==-1?2.0:interval(want[best])); } }                  // an answer already set due[] in pid_got()
 // Mode 22 values (XREQ in screens.c), the same way, at most 4 per pass. The engine (7E0) and transmission (7E1) have
 // filters from op_connect; any other module (the body module 726 for the tires) gets one the first time it is
 // asked. A value refused 3 times in a row, or unanswered 6 times in a row, is not asked again this run (Car.xdead);
@@ -192,46 +218,49 @@ static int xmodule(uint16_t tx){ if(tx==0x7E0||tx==0x7E1)return 1;
   for(int i=0;i<fmods_n;i++)if(fmods[i]==tx)return fmods_ok[i];
   if(fmods_n>=8)return 0; int id=op_filter_add(tx,tx+8u); fmods[fmods_n]=tx; fmods_ok[fmods_n]=id>=0||id==-4;
   LOG("filter for module %03x -> %03x: %s",tx,tx+8,id>=0||id==-4?"set":id==-2?"refused by the adapter":"no reply"); return fmods_ok[fmods_n++]; }
-static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[X_COUNT];
+// Mode 22 bundles, per module: unknown until the first one, then on; a refusal (the ABS module) turns them off for
+// that module for the run, and so do 3 answers in a row that do not split as expected.
+static uint16_t xbm[8]; static int8_t xbad[8], xboff[8]; static int xbm_n;
+static int xbslot(uint16_t tx){ for(int i=0;i<xbm_n;i++)if(xbm[i]==tx)return i; if(xbm_n>=8)return -1; xbm[xbm_n]=tx; xbad[xbm_n]=xboff[xbm_n]=0; return xbm_n++; }
+// a value arrived (alone or in a bundle): keep it, and log the first raw answer
+static void xgot(int i,const uint8_t*b,int len,const uint8_t*raw,int rn,const char*rq){ char hx[60]; Pid*d=&E.x[i];
+  d->n=len>(int)sizeof d->b?(int)sizeof d->b:len; memcpy(d->b,b,d->n); d->t=now()-t0; E.xno[i]=0; xrefused[i]=0; xsilent[i]=0;
+  xdue[i]=now()+interval(xwant[i]); if(!xlogged[i]++){ hexs(hx,raw,rn); LOG("first answer, %s (%03x %s): %s",XREQ[i].what,XREQ[i].tx,rq,hx); } }
+static int xok(int i,const uint32_t*key){ return xwant[i]&&XREQ[i].did&&!(E.xdead>>i&1)&&((uint32_t)XREQ[i].tx<<16|XREQ[i].did)==key[i]; }
+static void poll_xwanted(void){ uint8_t a[64]; static uint32_t key[X_COUNT];
   for(int i=0;i<X_COUNT;i++){ uint32_t k=(uint32_t)XREQ[i].tx<<16|XREQ[i].did; if(k!=key[i]){ key[i]=k; xrefused[i]=xsilent[i]=xlogged[i]=0; E.xdead&=~(1ull<<i); E.x[i].n=0; E.xno[i]=0; E.xkey[i]=k; xdue[i]=0; publish(); } }   // a request changed
   for(int k=0;k<4&&ecu_ok;k++){ int best=-1; double bl=0,t=now();
-    for(int i=0;i<X_COUNT;i++){ if(!xwant[i]||!XREQ[i].did||(E.xdead>>i&1))continue; double l=(t-xdue[i])/interval(xwant[i]); if(l>=0&&(best<0||l>bl)){ best=i; bl=l; } }
+    for(int i=0;i<X_COUNT;i++){ if(!xok(i,key))continue; double l=(t-xdue[i])/interval(xwant[i]); if(l>=0&&(best<0||l>bl)){ best=i; bl=l; } }
     if(best<0)return;
-    XReq rc=XREQ[best]; const XReq*r=&rc; if(((uint32_t)r->tx<<16|r->did)!=key[best])return;   // a copy: a screen may change XREQ meanwhile
+    XReq rc=XREQ[best]; const XReq*r=&rc;                                                  // a copy: a screen may change XREQ meanwhile
     if(!xmodule(r->tx)){ xdue[best]=now()+30; continue; }
+    // a bundle: other due or nearly due values of the same module that answered before, up to BUNDLE_MAX bytes
+    int bs=r->mode!=0x21?xbslot(r->tx):-1, ids[4]={best}, ni=1, bytes=1+2+E.x[best].n;
+    if(bs>=0&&!xboff[bs]&&xlogged[best]&&E.x[best].n&&E.x[best].n<(int)sizeof E.x[best].b){
+      while(ni<4){ int c=-1; double cl=0;
+        for(int i=0;i<X_COUNT;i++){ if(!xok(i,key)||XREQ[i].tx!=r->tx||XREQ[i].mode==0x21||!xlogged[i]||!E.x[i].n||E.x[i].n>=(int)sizeof E.x[i].b||E.xno[i])continue;
+          if(bytes+2+E.x[i].n>BUNDLE_MAX)continue; int in=0; for(int m=0;m<ni;m++)in|=ids[m]==i||XREQ[ids[m]].did==XREQ[i].did; if(in)continue;
+          double l=(t-xdue[i])/interval(xwant[i]); if(l>=-0.3&&(c<0||l>cl)){ c=i; cl=l; } }
+        if(c<0)break; ids[ni++]=c; bytes+=2+E.x[c].n; } }
+    if(ni>1){ uint8_t q[12]; char rq[40]; int o=snprintf(rq,sizeof rq,"22"); q[0]=0x22;
+      for(int m=0;m<ni;m++){ q[1+2*m]=(uint8_t)(XREQ[ids[m]].did>>8); q[2+2*m]=(uint8_t)XREQ[ids[m]].did; o+=snprintf(rq+o,sizeof rq-o," %04x",XREQ[ids[m]].did); }
+      int n=req(r->tx,r->tx+8u,q,1+2*ni,a,100); if(n==-9)return;
+      int pos=1,ok=n>0&&a[0]==0x62; for(int m=0;m<ni&&ok;m++){ int L=E.x[ids[m]].n; if(pos+2+L>n||a[pos]!=q[1+2*m]||a[pos+1]!=q[2+2*m])ok=0; else pos+=2+L; }
+      if(ok){ pos=1; for(int m=0;m<ni;m++){ int L=E.x[ids[m]].n; xgot(ids[m],a+pos+2,L,a,n,rq); pos+=2+L; }
+        xbad[bs]=0; samples+=ni-1; rate_n+=ni-1; publish(); continue; }
+      char hx[60]; hexs(hx,a,n>0?n:0);
+      if(n==-3){ xboff[bs]=1; LOG("module %03x refuses several values in one request (code %02x); one at a time from now",r->tx,a[0]); }
+      else if(++xbad[bs]>=3){ xboff[bs]=1; LOG("module %03x: several values per request failed 3 times (%d: %s); one at a time from now",r->tx,n,hx); } }
+    // one value alone (or the bundle failed)
     int m21=r->mode==0x21, qn=m21?2:3; char rq[12]; uint8_t q[3]; q[0]=m21?0x21:0x22;    // mode 21: one-byte identifier
     if(m21){ q[1]=(uint8_t)r->did; snprintf(rq,sizeof rq,"21 %02x",r->did&0xFF); } else { q[1]=(uint8_t)(r->did>>8); q[2]=(uint8_t)r->did; snprintf(rq,sizeof rq,"22 %04x",r->did); }
     int n=req(r->tx,r->tx+8u,q,qn,a,100);
     if(n==-9)return;
-    if(n>qn&&a[qn-1]==q[qn-1]){ Pid*d=&E.x[best]; d->n=n-qn>(int)sizeof d->b?(int)sizeof d->b:n-qn; memcpy(d->b,a+qn,d->n); d->t=now()-t0; E.xno[best]=0; xrefused[best]=0; xsilent[best]=0;
-      xdue[best]=now()+interval(xwant[best]); if(!xlogged[best]++){ hexs(hx,a,n); LOG("first answer, %s (%03x %s): %s",r->what,r->tx,rq,hx); } publish(); }
+    if(n>qn&&a[qn-1]==q[qn-1]){ xgot(best,a+qn,n-qn,a,n,rq); publish(); }
     else if(n==-3){ E.xno[best]=1; publish();
       if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
     else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best])); if(n==-1){ E.xno[best]=2; publish(); }
       if(n==-1&&++xsilent[best]>=6){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s): no answer 6 times; not asking again",r->what,r->tx,rq); } } } }
-// TESTS > MODE 22 (screen.h, sets in MULTI[] in screens.c): each set asked whole, then its identifiers one by one,
-// 3 rounds, timed. Read-only. Each set's result goes to Car.multi[] as it is known, and to the log with the raw
-// answer. A module other than 7E0/7E1 gets an adapter filter through xmodule() like any other.
-static void multi_test(void){ uint8_t q[16],a[64]; char hx[60],rq[64];
-  memset(E.multi,0,sizeof E.multi); E.multi_state=MT_RUNNING; publish(); LOG("multi: several mode 22 identifiers per request");
-  for(int s=0;s<MULTI_N&&s<8;s++){ const MultiSet*m=&MULTI[s]; MultiRes*R=&E.multi[s]; int qn=1+2*m->n; q[0]=0x22;
-    if(!xmodule(m->tx)){ R->st=MR_NO_FILTER; publish(); LOG("multi %03x (%s): no filter for the module; skipped",m->tx,m->what); continue; }
-    int o=snprintf(rq,sizeof rq,"22"); for(int i=0;i<m->n;i++){ q[1+2*i]=m->did[i]>>8; q[2+2*i]=(uint8_t)m->did[i]; o+=snprintf(rq+o,sizeof rq-o," %04x",m->did[i]); }
-    double tm=0,ts=0; int okm=0,oks=0,n=0,last=0;
-    for(int round=0;round<3;round++){
-      double t=now(); n=req(m->tx,m->tx+8u,q,qn,a,200); t=now()-t; if(n==-9){ E.multi_state=MT_NO_CAR; publish(); return; }
-      if(n>0){ okm++; tm+=t; last=n; if(round==0){ hexs(hx,a,n); } }
-      else { if(n==-3){ R->st=MR_REFUSED; R->code=a[0]; LOG("multi %03x %s (%s): refused (code %02x)",m->tx,rq,m->what,a[0]); }
-             else { R->st=MR_SILENT; LOG("multi %03x %s (%s): no answer",m->tx,rq,m->what); } break; }
-      for(int i=0;i<m->n;i++){ uint8_t q1[3]={0x22,q[1+2*i],q[2+2*i]}; uint8_t b[64]; double t1=now(); int k=req(m->tx,m->tx+8u,q1,3,b,200); t1=now()-t1; if(k==-9){ E.multi_state=MT_NO_CAR; publish(); return; } if(k>0){ oks++; ts+=t1; } } }
-    if(okm){
-      // walk the answer: 62, then each identifier we asked for followed by its data; count the ones found in order
-      int found=0,p=1; for(int i=0;i<m->n;i++){ for(int j=p;j+1<last;j++)if(a[j]==q[1+2*i]&&a[j+1]==q[2+2*i]){ found++; p=j+2; break; } }
-      R->st=MR_OK; R->found=(uint8_t)found; R->bytes=(uint8_t)last; R->ms_comb=(uint16_t)(tm/okm*1000+0.5); R->ms_single=(uint16_t)(oks?ts/oks*m->n*1000+0.5:0); R->singles_ok=(uint8_t)oks; R->singles_n=(uint8_t)(3*m->n);
-      LOG("multi %03x %s (%s): answered, %d bytes, %d of %d identifiers in it; %.0f ms per combined request vs %.0f ms for the %d singles (%d of %d answered): %s%s",
-          m->tx,rq,m->what,last,found,m->n,tm/okm*1000,oks?ts/oks*m->n*1000:0,m->n,oks,3*m->n,hx,last>16?"...":""); }
-    publish(); }
-  E.multi_state=MT_DONE; publish(); LOG("multi: done"); }
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
   if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
@@ -353,16 +382,14 @@ static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?150000
 
 // ---------------------------------------------------------------- the OBD thread
 static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
-  for(;;){ double ps=now(), pass=0.05; int dr, mr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
-    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; mr=multi_req; multi_req=0; pthread_mutex_unlock(&mu);
+  for(;;){ double ps=now(), pass=0.05; int dr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
+    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; pthread_mutex_unlock(&mu);
     // screens ask only for values the survey says are offered, so until it has run they may want nothing (DATA does):
     // while our screen shows, finding the engine computer and surveying it counts as wanted
     if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
-    if(demo){ if(dr)demo_dtc(dr); if(mr){ E.multi_state=MT_NO_CAR; publish(); } demo_step(); publish(); }
+    if(demo){ if(dr)demo_dtc(dr); demo_step(); publish(); }
     else { obd_connect();
       if(dr)dtc_run(dr);
-      else if(mr){ if(op_ok&&!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,300); }   // TESTS > MODE 22
-        if(op_ok&&ecu_ok)multi_test(); else { E.multi_state=MT_NO_CAR; publish(); LOG("multi: the engine computer is not answering; not run"); } }
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: ask the car nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
@@ -558,7 +585,6 @@ static int act(int a){
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
   if(a==ACT_SETTINGS)settings_save();
-  if(a==ACT_MULTI_TEST){ LOG("screen asked for the mode 22 test"); pthread_mutex_lock(&mu); multi_req=1; pub.multi_state=MT_RUNNING; memset(pub.multi,0,sizeof pub.multi); pthread_mutex_unlock(&mu); }
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }

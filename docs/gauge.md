@@ -89,8 +89,7 @@ the hp it implies (1.25-1.35 hp per g/s at full load, independent of the torque 
 one pull in 3rd to redline on the BOOST page 2, from a cool IAT2 (under 100 F) if possible.
 
 The page reads rpm as often as torque (it was 5 a second) and asks for both in one request, `01 62 0C`, so hp is not
-the product of two readings 25-50 ms apart. If the engine computer does not answer the pair, `gauge` logs so after 3
-tries and asks for them apart. A MazdaEdit log of the same tune (2026-12-09, two pulls) agrees with the page: about
+the product of two readings 25-50 ms apart (see "Several values per request" below). A MazdaEdit log of the same tune (2026-12-09, two pulls) agrees with the page: about
 200-210 hp at the wheels from the acceleration, about 240 at the crank from airflow (187 g/s peak), boost falling from
 20 psi at 3800 rpm to 5-7 psi above 5600 with the wastegate opening, and IAT2 102-124 F.
 
@@ -301,8 +300,21 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   (at most 20/s), plus the boost set (`W_BOOST`: 0B, the wide pressure and one of the five slow values, 10 times
   a second, the same as the frame rate). Every mode 01 answer lands raw in `Car.pid[]` with its time; screens decode what they show. A PID
   that times out is left alone for 2 s. Until the survey has run, a showing screen counts as wanting it.
-- **Mode 22 values.** `xwant[X_..]` from `screen_wants()`, at most 4 per pass, 100 ms timeout. A timeout leaves
-  the value alone for 5 s.
+- **Mode 22 values.** `xwant[X_..]` from `screen_wants()`, at most 4 requests per pass, 100 ms timeout. A timeout
+  leaves the value alone for 5 s.
+- **Several values per request** (since 2026-12-10). The engine (7E0) and transmission (7E1) computers answer
+  several mode 01 or mode 22 values in one request, in the order asked; the ABS module (760) refuses (code 31).
+  Measured in the car (logs/car69, three rounds each, one combined request against the same values one by one):
+  7E0 oil temp + wide MAP (8-byte answer) 13 ms against 21; 7E0 four values (16 bytes) 34 against 33; 7E0 six
+  (22 bytes) 49 against 58; 7E1 temp, gear, turbine, lock-up (15 bytes) 28 against 37. An answer of one or two CAN
+  frames (up to 13 bytes, `BUNDLE_MAX`) costs little more than a single value; past that the adapter and module trade
+  a frame for every 7 bytes and the saving is gone. So each request takes along the other wanted values of the same
+  module that are due or nearly due (30% of their interval early) while the answer stays within 13 bytes: up to 6
+  mode 01 values, up to 4 mode 22. Only values that answered alone before go in a bundle, so the answer can be split
+  by their known lengths. Torque and rpm always go together; on BOOST the manifold pressure (`0B`) and the wide
+  pressure (`87`) are one request 20 times a second. A module that refuses a bundle, or whose bundles fail 3 times
+  in a row, is asked one value at a time for the rest of the run (`gauge` logs it). OBD/s at the top right counts
+  values, so it rises with bundling. Values read together are also read at the same moment.
 - **Only answers, no bus traffic.** The OBD port's CAN pins (6/14) sit behind a gateway: everything we get is
   an answer to something we asked. `optest`'s raw listen on 2026-12-07 (stick `obd_result.txt`) opened a
   pass-everything filter with the engine running (pin 16 at 14.2 V) and heard 0 frames in 1.5 s; a broadcast
@@ -336,12 +348,9 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 - CAR: every mode 22 request, and whether the Tactrix takes a third filter (726)
 - EJECT (`docs/stick.md`): Back held 5 s during CarPlay brings up our screens on EJECT, and the stick goes read-only
   with the engine running
-- Several mode 22 identifiers in one request: TESTS > MODE 22 (developer mode), press to run; ignition on is
-  enough. Each row fills in as its set is done: how many identifiers came back (green: all), one combined request's
-  time and the same identifiers asked one by one. The gauge log has the raw answers (`multi ...` lines). Sets
-  (`MULTI[]` in screens.c): engine 2, 4 and 6 identifiers, transmission 4, ABS 760 four wheels; mode 01 pairs
-  already work. Eric (Havne) says the once-a-second limit seen with MazdaEdit is that tool's, not the car's. If
-  combined requests work, `poll_xwanted()` can bundle per module and drop the 4-per-pass limit; then remove the test
+- Several values per request in normal reading: the `mode 01: several values per request: works` line, OBD/s
+  against the 15-18 of logs/car69, and nothing in the log about bundles failing or a module being asked one at a time
+  (760 is expected to be)
 
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug

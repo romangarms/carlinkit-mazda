@@ -105,10 +105,14 @@ Kept because the dead ends save time.
     went mid-write. Now the stick is read-only except for about a second once a minute (desk.sh logsync), the fuel
     totals live in RAM between copies, and EJECT (Back held 5 s) writes what is waiting, then holds it read-only.
     car69's car and gauge logs never reached the stick.
-30. **PROBE removed, MODE 22 added (2026-12-10)**: PROBE asked the 137 identifiers a CX-5 answered that nobody had
-    named, to find oil level and life. One pass ran (logs/car55, 83 answers); the before-and-after oil change that
-    would single out the level never happened. TESTS > MODE 22 replaces it: several mode 22 identifiers per request,
-    run by a press instead of once per start.
+30. **PROBE removed (2026-12-10)**: PROBE asked the 137 identifiers a CX-5 answered that nobody had named, to find
+    oil level and life. One pass ran (logs/car55, 83 answers); the before-and-after oil change that would single out
+    the level never happened.
+31. **Several values per request (2026-12-10, logs/car69)**: a one-off test (TESTS > MODE 22, removed the same day)
+    asked sets of 2-6 mode 22 values in one request. 7E0 and 7E1 answer all of them in order; 760 refuses. Answers of
+    up to two CAN frames save time, longer ones do not (numbers in docs/gauge.md). Eric (Havne) pointed out that
+    MazdaEdit's once-a-second rate is that tool's limit, not the car's. `gauge` now bundles values per module up to a
+    13-byte answer, mode 01 and mode 22 alike; the log read 15-18 OBD requests a second before.
 
 ## Open questions
 

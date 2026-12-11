@@ -144,7 +144,7 @@
     logAction();
   }
   // what the screen asked the dongle to do, after an input or a frame; the simulator itself answers 3 and 4
-  var ACTS = { 1: " (back to CarPlay)", 2: " (read trouble codes)", 3: " (clear trouble codes)", 4: " (start doom again)", 5: " (stop CarPlay for screen mirroring)", 7: " (eject: make the stick read-only)", 8: " (undo eject)", 9: " (mode 22 test; the simulator makes up results)" };
+  var ACTS = { 1: " (back to CarPlay)", 2: " (read trouble codes)", 3: " (clear trouble codes)", 4: " (start doom again)", 5: " (stop CarPlay for screen mirroring)", 7: " (eject: make the stick read-only)", 8: " (undo eject)" };
   function logAction(quiet) {
     var act = x.sim_action(); if (!act && quiet) return; if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (ACTS[act] || ""));
     lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n");

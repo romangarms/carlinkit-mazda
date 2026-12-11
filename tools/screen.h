@@ -44,15 +44,6 @@ typedef struct { uint16_t tx, did; const char *what; uint8_t mode; } XReq;
 extern XReq XREQ[X_COUNT];
 
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
-// TESTS > MODE 22: several mode 22 identifiers in one request (ISO 14229 allows it; mode 01 pairs already work).
-// The sets are in screens.c; the gauge asks each whole, then its identifiers one by one, 3 rounds, timed, when the
-// screen asks (ACT_MULTI_TEST). Read-only. Car.multi[i] is set i's result.
-#define MULTI_MAX 6
-typedef struct { uint16_t tx; uint8_t n; uint16_t did[MULTI_MAX]; const char *what; } MultiSet;
-extern const MultiSet MULTI[]; extern const int MULTI_N;
-enum { MT_IDLE, MT_RUNNING, MT_DONE, MT_NO_CAR };                          // Car.multi_state
-enum { MR_NONE, MR_OK, MR_REFUSED, MR_SILENT, MR_NO_FILTER };              // MultiRes.st
-typedef struct { uint8_t st, code, found, bytes, singles_ok, singles_n; uint16_t ms_comb, ms_single; } MultiRes;   // code: refusal; ms_single: all the set's singles together
 enum { STICK_IN_USE, STICK_WAIT, STICK_SAFE, STICK_BUSY, STICK_NONE };   // Car.stick: waiting for read-only; read-only (pull it); still writable after 10 s; no stick
 #define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */
 typedef struct {
@@ -72,7 +63,6 @@ typedef struct {
   uint32_t xkey[X_COUNT];             // tx<<16|did of the request that x[i] and xno[i] belong to (XREQ[i] can change)
   uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
   int stick;                          // after ACT_EJECT: STICK_.. (0 while not asked)
-  int multi_state; MultiRes multi[8];   // TESTS > MODE 22 (MT_.., results per set of MULTI[])
   int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
 } Car;
 
@@ -87,8 +77,7 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_DOOM_START,                                 // start doom again (after it quit, or after a missing WAD was put back)
        ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
        ACT_SETTINGS,                                   // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
-       ACT_EJECT, ACT_EJECT_CANCEL,
-       ACT_MULTI_TEST };                               // TESTS > MODE 22: run the several-identifiers-per-request test                  // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
+       ACT_EJECT, ACT_EJECT_CANCEL };                  // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
 int screen_action(void);
 void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),

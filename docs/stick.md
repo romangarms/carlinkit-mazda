@@ -46,7 +46,7 @@ the file; it keeps notes and lines it does not know. If a setting breaks somethi
 | `nav_fix` | Pass the car's turn-by-turn claim through unchanged (see `docs/protocol.md`) | Next start |
 | `temps` | No coolant/oil/trans/IAT2 at the top of the screens (BOOST still shows them) | At once |
 | `clock` | No time at the top of the screens | At once |
-| `developer` | Off by default. On: the TESTS folder (KNOB, DATA, MODE 22) on Home, and OBD readings per second at the top right where the temperatures are not shown | At once |
+| `developer` | Off by default. On: the TESTS folder (KNOB, DATA) on Home, and OBD readings per second at the top right where the temperatures are not shown | At once |
 | `gauge` | No gauge program; the toggle shows the test clip instead. File only: off, SETTINGS is gone too | Next start |
 
 `stick/once.sh` and `tools/desk.sh` read the file with the same small `setting` function; `gauge` reads it at start
