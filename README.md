@@ -56,10 +56,8 @@ In the car:
 - **CarPlay** comes up as usual.
 - **Hold call-decline** for most of a second to switch to our screens and back.
 - Our screens open on BOOST. **Home** opens a grid of apps (BOOST, FUEL, CAR, POWER, 0-60, MIRROR,
-  RADAR and TESTS in developer mode; DOOM, CARPLAY, SETTINGS and EJECT on the second page): **turn** the knob to pick, **press** to open, **Back** to go
+  TESTS in developer mode; DOOM, CARPLAY, SETTINGS and EJECT on the second page): **turn** the knob to pick, **press** to open, **Back** to go
   up a level. On BOOST, press resets the peak. Call buttons, track skip and Siri still go to the phone.
-- **Radar detector:** in developer mode, with `radar = on` (SETTINGS > RADAR), RADAR shows the Radenso DS1's alerts and cameras; the
-  hang-up button mutes an alert from any screen (`docs/radar.md`).
 - **Screen mirroring:** about half a minute after start, "Mazda Mirror" appears under Screen Mirroring on the
   phone. Use it parked. Landscape is the orientation that fits; see `docs/airplay.md` for what gets cropped.
 
@@ -100,12 +98,11 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
 | `tools/hu.c`, `tools/optest.c`, `tools/encbench.c` | Stand-in head unit for desk tests, OBD link test, encoder benchmark |
-| `tools/ds1test.c` | Radenso DS1 radar detector over Bluetooth LE: connect, alerts and camera data for RADAR, mute (`docs/radar.md`) |
 | `tools/build_all.sh` and the `build*.sh` beside it | Build from source |
 | `clip/` | Make a test clip the car can decode in the middle of a CarPlay session |
 | `re/` | Small reverse-engineering helpers (Ghidra headless scripts, cross-reference finder) |
 | `prebuilt/` | Ready-built programs, test clip and stick image |
-| `docs/` | `device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `radar`, `stick`, `testing`, `history` |
+| `docs/` | `device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `stick`, `testing`, `history` |
 
 ## Rules we have kept
 
