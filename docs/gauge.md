@@ -130,7 +130,7 @@ and fuel level once a second **also while CarPlay shows**, so the totals cover t
 first time the gauge asks the car anything while hidden; `fuel_background = off` (SETTINGS, or `settings.txt`) stops it.
 
 FUEL has two pages; turning the knob flips between them. The second, TIPS, shows where this drive's fuel went
-(cruising, under boost, idling: they add up to the trip's gallons) and mpg in five speed bands on the left, and one
+(cruising, under boost, idling: they add up to the trip's gallons) and mpg in five speed bands (40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted) on the left, and one
 tip on the right: a headline and a line or two. Tips change every 10 s; a press shows the next one. While there are
 tips, the first page's bottom line says how many. Simulator only so far (2026-12-08). The tips:
 
@@ -139,7 +139,7 @@ tips, the first page's bottom line says how many. Simulator only so far (2026-12
 - A/C on below 65 F outside. The A/C is 7E0 `22 099B` (0 off, 1 on), listed by OBDb for the 2023 Mazda 3 but not
   yet seen on this car; the gauge log shows its first answer, or that it was refused.
 - Share of the drive's fuel burnt under boost, from 25% on (manifold pressure above the barometer).
-- MPG by speed band on this drive, when a band of 65 mph and up is 2 mpg or more worse than a slower one (2 miles in each).
+- MPG by speed band on this drive, when a band of 60 mph and up is 2 mpg or more worse than a slower one (2 miles in each).
 - Share of the drive's fuel spent idling, from 15% on.
 - What the A/C costs, in gallons an hour: fuel rate standing still with a warm engine, A/C on against off, 30 s of each.
 

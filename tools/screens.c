@@ -557,20 +557,20 @@ const char*screen_event(void){ static char b[sizeof f_event]; if(!*f_event)retur
 #define TIRE_LOW 3             /* ...or more get a tip */
 #define WARM_C 70              /* coolant below this: still warming up (the engine runs about 92 C warm, car22) */
 #define AC_COOL_F 65           /* A/C on below this outside gets a tip; above it only its cost shows, last */
-enum { TB_45, TB_55, TB_65, TB_75, TB_UP, TB_N };       // speed bands: under 45 mph, 45-55, 55-65, 65-75, 75 and up
-static const char*TB_NAME[TB_N]={"UNDER 45 MPH","45-55 MPH","55-65 MPH","65-75 MPH","OVER 75 MPH"};
+enum { TB_40, TB_50, TB_60, TB_70, TB_UP, TB_N };       // speed bands: 40-50 mph, 50-60, 60-70, 70-80, 80 and up; under 40 is not counted
+static const char*TB_NAME[TB_N]={"40-50 MPH","50-60 MPH","60-70 MPH","70-80 MPH","OVER 80 MPH"};
 static int tp_boost_scr, tp_want;                       // the boost screen shows; which slow values are due (TW_ bits)
 enum { TW_COOL=1, TW_OUT=2, TW_BARO=4, TW_TIRE=8, TW_AC=16 };
 static double tp_psi=NOVAL, tp_cool=NOVAL, tp_out=NOVAL; static int tp_ac=-1;   // boost psi, coolant C, outside C, A/C 0/1: now, or unknown
 static double tp_gal, tp_boost_gal, tp_cruise_gal, tp_idle_gal, tp_bmi[TB_N], tp_bgal[TB_N], tp_idle_s[2], tp_idle_g[2], tp_stand_s;   // idle: [A/C off, on], warm engine only
 #define TP_MAX 7
 static char tp_head[TP_MAX][40], tp_body[TP_MAX][128]; static int tp_n, tp_sel; static double tp_sel_t;   // the active tips: a headline (FONT_MED characters only) and a line or two; the one showing, since when
-static int tb_of(double mph){ return mph<45?TB_45:mph<55?TB_55:mph<65?TB_65:mph<75?TB_75:TB_UP; }
-static void tips_dist(double mi_,double mph){ tp_bmi[tb_of(mph)]+=mi_; }
+static int tb_of(double mph){ return mph<40?-1:mph<50?TB_40:mph<60?TB_50:mph<70?TB_60:mph<80?TB_70:TB_UP; }
+static void tips_dist(double mi_,double mph){ int b=tb_of(mph); if(b>=0)tp_bmi[b]+=mi_; }
 static void tips_fuel(double g,double dt,int standing){ tp_gal+=g;
   if(standing)tp_idle_gal+=g; else if(tp_psi!=NOVAL&&tp_psi>0.5)tp_boost_gal+=g; else tp_cruise_gal+=g;   // one of the three, so they add up
   if(standing){ tp_stand_s+=dt; if(tp_cool!=NOVAL&&tp_cool>=WARM_C&&tp_ac>=0){ tp_idle_s[tp_ac]+=dt; tp_idle_g[tp_ac]+=g; } }
-  else { tp_stand_s=0; tp_bgal[tb_of(fs_mph)]+=g; } }
+  else { tp_stand_s=0; int b=tb_of(fs_mph); if(b>=0)tp_bgal[b]+=g; } }
 static double tb_mpg_min(int b,double mi_){ return tp_bmi[b]>=mi_&&tp_bgal[b]>0.005?fmin(tp_bmi[b]/tp_bgal[b],99):-1; }
 static double tb_mpg(int b){ return tb_mpg_min(b,2); }
 static double ac_gph(void){ if(tp_idle_s[0]<30||tp_idle_s[1]<30)return -1;   // what the A/C costs at idle, from this drive
@@ -601,8 +601,8 @@ static void tips_update(const Car*c){ static const char*TN[4]={"FRONT LEFT","FRO
     else BODY("OFF SAVES FUEL UNLESS YOU NEED TO DEFOG."); }
   if(tp_gal>=0.1&&tp_boost_gal/tp_gal>=0.25){ TIP("%.0f%% UNDER BOOST",tp_boost_gal/tp_gal*100);       // 4 boost
     BODY("OF THIS DRIVE'S FUEL WAS BURNT ABOVE 0 PSI (%.2f GAL). SOFTER STARTS AND EARLIER LIFTS KEEP IT DOWN.",tp_boost_gal); }
-  { int hi=-1,lo=-1; for(int b=TB_UP;b>=TB_65&&hi<0;b--)if(tb_mpg(b)>0)hi=b;                           // 5 speed
-    for(int b=TB_45;b<=TB_65;b++)if(b!=hi&&tb_mpg(b)>0&&(lo<0||tb_mpg(b)>tb_mpg(lo)))lo=b;
+  { int hi=-1,lo=-1; for(int b=TB_UP;b>=TB_60&&hi<0;b--)if(tb_mpg(b)>0)hi=b;                           // 5 speed
+    for(int b=TB_40;b<=TB_60;b++)if(b!=hi&&tb_mpg(b)>0&&(lo<0||tb_mpg(b)>tb_mpg(lo)))lo=b;
     if(hi>=0&&lo>=0&&lo<hi&&tb_mpg(hi)<=tb_mpg(lo)-2){ TIP("%s: %.0f MPG",TB_NAME[hi],tb_mpg(hi));
       BODY("AGAINST %.0f MPG AT %s ON THIS DRIVE (%.0f AND %.0f MILES).",tb_mpg(lo),TB_NAME[lo],tp_bmi[hi],tp_bmi[lo]); } }
   if(tp_gal>=0.1&&tp_idle_gal>=0.03&&tp_idle_gal/tp_gal>=0.15){ TIP("IDLING: %.0f%% OF FUEL",tp_idle_gal/tp_gal*100);   // 6 idling
@@ -682,7 +682,7 @@ static void wrap(const Font*f,int x,int y,int w,int lh,int maxl,const char*s,int
 #define TP_BX 60                                       /* TIPS: the speed bars, one column per band */
 #define TP_BW 98
 #define TP_BY 404                                      /* their bottom; 70 px is 50 mpg */
-static const char*TB_SHORT[TB_N]={"<45","45-55","55-65","65-75","75+"};
+static const char*TB_SHORT[TB_N]={"40-50","50-60","60-70","70-80","80+"};
 static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
   if(fu_page){ header_static("FUEL  TIPS");
     text(&FONT_SML,60,100,"WHERE THIS DRIVE'S FUEL WENT",150); text(&FONT_SML,60,300,"MPG BY SPEED, THIS DRIVE",150);
