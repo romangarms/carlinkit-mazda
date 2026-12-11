@@ -1711,7 +1711,6 @@ static void tile(int a,int i,int sel){ int x=TX(i),y=TY(i); const App*p=&APPS[a]
   rect(x-6,y-6,TW+12,th+12,BG); if(sel)rrect(x-6,y-6,TW+12,th+12,14,VAC); rrect(x,y,TW,th,10,PANEL);
   if(p->icon)p->icon(x+TW/2,y+(th-36)/2);
   const Font*f=text_w(&FONT_MED,p->label)<=TW-20?&FONT_MED:&FONT_SML; text_c(f,x+TW/2,y+th-14-(th-160)/4,p->label,sel?235:170); }
-static void menu_enter(void){ header_static(APPS[cur].label); drawn_sel=-1; }
 // the selected tile's description, in avail pixels from x 60. One too long scrolls smoothly: 2 s still at the
 // start, then DSC_PXS pixels a second to its end, 2 s still, back to the start. Text is clipped to the strip.
 // Only the strip is redrawn, and only when the text has moved a whole pixel.
@@ -1729,6 +1728,7 @@ static void menu_desc(const Car*c,const char*d,int avail){ int over=text_w(&FONT
     x=t<2?0:t<2+run?(int)((t-2)*DSC_PXS):over; }
   if(x==dsc_x)return; dsc_x=x;
   rect(0,446,60+avail+4,34,BG); text_clip(&FONT_SML,60-x,470,d,150,60,60+avail); }
+static void menu_enter(void){ header_static(APPS[cur].label); drawn_sel=-1; }
 static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), page=s/(COLS*ROWS); layout(n);
   if(drawn_sel<0||page!=drawn_page){ rect(0,70,W,H-70,BG); for(int i=page*COLS*ROWS;i<n&&i<(page+1)*COLS*ROWS;i++)tile(k[i],i,i==s); }
   else if(s!=drawn_sel){ tile(k[drawn_sel],drawn_sel,0); tile(k[s],s,1); }
