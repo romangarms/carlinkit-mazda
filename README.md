@@ -55,8 +55,8 @@ In the car:
 
 - **CarPlay** comes up as usual.
 - **Hold call-decline** for most of a second (or press it twice) to switch to our screens and back.
-- Our screens open on BOOST. **Home** opens a grid of apps (BOOST, FUEL, CAR, POWER, 0-60, RADAR, DOOM,
-  MIRROR; CARPLAY, SETTINGS and EJECT on the second page): **turn** the knob to pick, **press** to open, **Back** to go
+- Our screens open on BOOST. **Home** opens a grid of apps (BOOST, FUEL, CAR, POWER, 0-60, RADAR, MIRROR,
+  TESTS in developer mode; DOOM, CARPLAY, SETTINGS and EJECT on the second page): **turn** the knob to pick, **press** to open, **Back** to go
   up a level. On BOOST, press resets the peak. Call buttons, track skip and Siri still go to the phone.
 - **Radar detector:** with `radar = on` (SETTINGS > RADAR), RADAR shows the Radenso DS1's alerts and cameras; the
   hang-up button mutes an alert from any screen (`docs/radar.md`).
