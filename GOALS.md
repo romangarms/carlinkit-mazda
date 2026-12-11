@@ -89,7 +89,8 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] Pair (DS1 in pairing mode, kernel "Just Works") and reconnect later with the saved key, no pairing mode (2026-12-10)
 - [ ] Alerts arrive; learn the band names, frequency units and strength range from real ones
 - [ ] Etc line: firmware 1.21 sends eight fields, not Nexus's ten; decode them from a drive log
-- [ ] Phone stays linked while the DS1 is connected; does the DS1 still take the phone app as well
+- [x] CarPlay stays connected while the dongle holds the DS1 link (2026-12-10, desk, 60 s)
+- [ ] Does the DS1 still take the phone app while the dongle is connected
 - [ ] Alerts on our screens (a strip, a RADAR screen, switch to it for Ka/laser or a camera ahead)
 
 ## Goofy

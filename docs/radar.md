@@ -110,7 +110,8 @@ To check first:
 1. It connects and the firmware prints (done 2026-12-10).
 2. Pairing, then reconnecting with the saved key outside pairing mode (done 2026-12-10).
 3. Alerts arrive. The DS1 has a demo mode; a K-band door opener or radar gun works too.
-4. The phone stays linked through the dongle while `ds1test` is connected (classic and LE on one radio).
+4. The phone stays linked through the dongle while `ds1test` is connected (classic and LE on one radio). Done
+   2026-12-10: CarPlay stayed up through a 60 s connection at the desk.
 5. Whether the DS1 still takes the phone app while the dongle is connected. If it takes only one, the dongle
    costs DS1 Companion's SpotLocks.
 
