@@ -1437,7 +1437,7 @@ static const Setting SET[]={
   { "radar",           "RADAR DETECTOR",            "CONNECT TO THE RADENSO DS1 (KEY IN ds1key.txt ON THE STICK)",           "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 4, 1 },
   { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
-  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA, SCAN) AND OBD READINGS PER SECOND",                  "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
+  { "developer",       "DEVELOPER MODE",            "RADAR, THE TESTS APPS AND OBD READINGS PER SECOND",                          "Developer mode: RADAR, the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1468,16 +1468,19 @@ int screen_settings_save(char*b,int max){ int n=0, seen[NSET]={0}; set_defaults(
   for(int i=0;i<NSET;i++)if(!seen[i])PUT("\n# %s\n%s = %s\n",SET[i].note,SET[i].key,set_str(i));
 #undef PUT
   if(n>=max)return 0; snprintf(set_txt,sizeof set_txt,"%s",b); return n; }
-int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))return set_val[i]; return -1; }
+static int set_dev(void){ for(int i=0;i<NSET;i++)if(!strcmp(SET[i].key,"developer"))return set_val[i]; return 0; }
+// radar and radar_show count only in developer mode: off there, they read as off (the file keeps their values)
+int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))
+    return !strncmp(key,"radar",5)&&!set_dev()?0:set_val[i]; return -1; }
 // The screen: tabs along the top (tilt left/right; turning stays within the tab), one row a setting.
 // A press switches an on/off setting. A setting with values (FRAME RATE) is selected by a press: then turning raises
 // or lowers it, in effect at once (the platform reads screen_setting), and a press or Back stores it. A change that
 // only counts from the next start says so.
 static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","RADAR"};
-#define ST_NT 4
-static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_fdrawn=-1;
+#define ST_NT (set_dev()?4:3)                                  // the RADAR tab only in developer mode
+static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_ndrawn=-1, st_fdrawn=-1;
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
-static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
+static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=0; } for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
 static int st_step(int i,int d){ const int*c=SET[i].ch; int k=0; while(c[k]&&c[k]!=set_val[i])k++; if(!c[k])k=0;   // the next value up or down, stopping at the ends
   k+=d; if(k<0)k=0; if(!c[k])k--; return c[k]; }
 static int settings_input(int code){ int o[NSET], n=st_rows(st_tab,o);
@@ -1494,7 +1497,7 @@ static int settings_input(int code){ int o[NSET], n=st_rows(st_tab,o);
   if(code==IN_PRESS&&n){ int i=o[st_sel]; if(SET[i].ch)st_edit=1; else { set_val[i]^=1; pending_action=ACT_SETTINGS; } return 1; }
   return code==IN_RELEASE; }
 static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o);
-  if(st_tab!=st_tdrawn){ st_tdrawn=st_tab; rect(0,62,W,H-62-40,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
+  if(st_tab!=st_tdrawn||ST_NT!=st_ndrawn){ st_tdrawn=st_tab; st_ndrawn=ST_NT; rect(0,62,W,H-62-40,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
     for(int t=0;t<ST_NT;t++){ int x=60+t*250; rrect(x,66,230,48,10,t==st_tab?VAC:PANEL); text_c(&FONT_SML,x+115,98,ST_TABS[t],t==st_tab?235:150); } }
   for(int r=0;r<n;r++){ int i=o[r], sel=r==st_sel, ed=sel&&st_edit, nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<4|sel<<1|nx<<2|ed<<3, y=132+r*100;
     if(k==st_drawn[r])continue; st_drawn[r]=k;
@@ -1943,7 +1946,7 @@ static int th, ty0;                                            // tile height an
 #define TX(i) (60+((i)%COLS)*(TW+30))
 #define TY(i) (ty0+((i)/COLS%ROWS)*(th+20))
 static void layout(int n){ if(n<=COLS){ th=240; ty0=135; } else { th=160; ty0=88; } }
-static int kids(int m,int*out){ int n=0; for(int i=0;i<NAPPS;i++)if(APPS[i].parent==m&&(i!=A_TESTS||screen_setting("developer")==1))out[n++]=i; return n; }
+static int kids(int m,int*out){ int n=0; for(int i=0;i<NAPPS;i++)if(APPS[i].parent==m&&((i!=A_TESTS&&i!=A_RADAR)||screen_setting("developer")==1))out[n++]=i; return n; }
 static int slot(int m,int a){ int k[NAPPS],n=kids(m,k); for(int i=0;i<n;i++)if(k[i]==a)return i; return 0; }
 static int drawn_sel, drawn_page;                              // what the grid on screen shows; -1: redraw all
 static void tile(int a,int i,int sel){ int x=TX(i),y=TY(i); const App*p=&APPS[a];

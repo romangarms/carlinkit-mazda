@@ -128,7 +128,8 @@ To check first:
 
 ## The RADAR app
 
-RADAR is on Home. `radar = on` in SETTINGS > RADAR (off by default, since the detector is not always in this car)
+RADAR is on Home in developer mode only (`developer = on`); without it the tile and the SETTINGS > RADAR tab are hidden and
+`radar` and `radar_show` count as off, whatever the file says. `radar = on` in SETTINGS > RADAR (off by default, since the detector is not always in this car)
 makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, with its output in
 `/tmp/log/ds1.log`. `desk.sh logsync` copies that to `logs/carN.ds1.log` once a minute. Turning it off stops it.
 
