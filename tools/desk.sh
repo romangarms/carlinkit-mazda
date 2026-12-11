@@ -89,7 +89,7 @@ car)
   if [ -x $T/gauge ] && setting gauge on; then
     NI=""; nice -n 10 true 2>/dev/null && NI="nice -n 10"
     TW=""; [ -f $T/log/direct ] || TW="-tw $T/log/trips.txt"          # fuel totals to RAM; logsync copies them
-    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-10} $TW >> $GL 2>&1 &)
+    (nohup $NI $T/gauge -s $T/gauge.sock -f ${GAUGE_FPS:-20} $TW >> $GL 2>&1 &)
   fi
   # AirPlay receiver 25 s later, unless airplay = off in settings.txt
   setting airplay on && start_mirror 25

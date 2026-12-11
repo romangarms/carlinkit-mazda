@@ -12,7 +12,16 @@ SSH in, then on the dongle:
 
     /tmp/desk.sh pausetest       # does borrowing the screen pause the phone's video? result -> pausetest.txt on the stick
 
-`record`, `inject` and `pausetest` stop `fakeiOSDevice`. **Desk only.**
+`record`, `inject` and `pausetest` stop `fakeiOSDevice`. **Desk only.** Afterwards, power-cycle the dongle.
+
+**Audio under load.** With `record` running, the phone linked and music playing, `hu.log` gets a line every 10 s:
+`audio gaps: 167 frames in 10 s, mean 60.0 ms, longest 64 ms; over 60 ms: .., over 120: 0, over 250: 0`. Audio
+frames come every 60 ms, so "over 60" is normal jitter; gaps over 120 or 250 ms are stalls. To load the CPU like
+the car, run the gauge offline at its target rate and priority:
+
+    nice -n 10 /tmp/gauge -demo -screen boost -pace -f 20 -o /dev/null -n 600   # ends with the frame rate it got
+
+2026-12-10: no gap over 120 ms with the gauge at 10, 15, 20, 25 fps or flat out (docs/gauge.md, Frame rate).
 
 Encoder benchmark: put `stick/bench.txt` on the stick; it runs once, 20 s after the stick is read,
 and appends to `bench_result.txt`. First result (2026-12-06, phone linked but sending no video):

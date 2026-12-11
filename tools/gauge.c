@@ -7,6 +7,7 @@
 //         [-t file  where the fuel totals are kept, default /mnt/UPAN/trips.txt]  [-tw file  write them there instead (car mode: RAM, desk.sh logsync copies them)]  [-nobg  ask the car nothing while hidden]
 //         [-c file  settings, default /mnt/UPAN/settings.txt]
 //         [-screen name  start on that screen]  [-parked  demo: the car stands still]  [-nomb  no unchanged-block hints to x264]
+//         [-pace  with -o: keep to -f frames a second, as when shown (to load the CPU like the car at the desk)]
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
 // Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
@@ -411,7 +412,7 @@ static x264_t*enc; static x264_picture_t pic; static int have_pic, fn_bits=12, p
 // being marked: that would stay stale on the car's screen. (The comparison itself costs ~9 ms, so only for tests.)
 #define MBW (W/16)
 #define MBH (H/16)
-static int mb_check; static uint8_t mbinfo[MBW*MBH], *prev_y, *prev_u, *prev_v; static int mb_on=1, have_prev; static double st_cmp; static long st_static, mb_missed;
+static int mb_check, pace; static double run_t0; static uint8_t mbinfo[MBW*MBH], *prev_y, *prev_u, *prev_v; static int mb_on=1, have_prev; static double st_cmp; static long st_static, mb_missed;
 // musl's memcmp goes a byte at a time; 8 bytes at a time instead (lengths and offsets are multiples of 8)
 static int same8(const uint8_t*a,const uint8_t*b,int n){ const uint64_t*x=(const uint64_t*)(const void*)a,*y=(const uint64_t*)(const void*)b;
   for(int i=0;i<n/8;i++)if(x[i]!=y[i])return 0; return 1; }
@@ -630,12 +631,12 @@ static int act(int a){
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
 
-int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; double fps=10; int nframes=100;
+int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; double fps=20; int nframes=100;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc)fps=atof(argv[++i]); else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-tw")&&i+1<argc)trips_w=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
-    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1;
+    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1; else if(!strcmp(argv[i],"-pace"))pace=1;
     else if(!strcmp(argv[i],"-doom")&&i+1<argc)doom_prog=argv[++i]; else if(!strcmp(argv[i],"-wad")&&i+1<argc)doom_wad=argv[++i]; }
   { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge
     if(sl){ snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); snprintf(ds,sizeof ds,"%.*s/desk.sh",(int)(sl-argv[0]),argv[0]); } else { strcpy(dp,"/tmp/doom"); strcpy(ds,"/tmp/desk.sh"); }
@@ -648,7 +649,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
   if(start_screen&&!screen_select(start_screen))LOG("no screen called %s",start_screen);
-  double st_t=now(), st_enc=0; int st_n=0;
+  double st_t=now(), st_enc=0; int st_n=0; run_t0=now();
   for(;;){
     if(!fo){
       if(sock<0){ sock=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un a; memset(&a,0,sizeof a); a.sun_family=AF_UNIX; strncpy(a.sun_path,sp,sizeof a.sun_path-1);
@@ -680,9 +681,9 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
       if(fo)fwrite(nal[0].p_payload,1,sz,fo);
       else { uint8_t h[5]; uint32_t l=sz; memcpy(h,&l,4); h[4]=key; if(wr(sock,h,5)||wr(sock,nal[0].p_payload,sz)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } }
     frame++;
-    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s, %.1f ms per frame to encode, %.1f ms to mark; %.0f%% of blocks unchanged%s; %ld blocks changed unmarked%s",frame,out,st_enc/st_n*1000,st_cmp/st_n*1000,100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)"); return 0; }
+    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s in %.1f s (%.1f frames/s), %.1f ms per frame to encode, %.1f ms to mark; %.0f%% of blocks unchanged%s; %ld blocks changed unmarked%s",frame,out,now()-run_t0,frame/(now()-run_t0),st_enc/st_n*1000,st_cmp/st_n*1000,100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)"); return 0; }
     // the OBD thread's counters are read without the lock: only for this log line
     if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each (%.0f%% of blocks unchanged); boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,100.0*st_static/st_n/(MBW*MBH),view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; }
-    double left=fs+1.0/fps-now(); if(left>0&&!fo)usleep((useconds_t)(left*1e6));
+    double left=fs+1.0/fps-now(); if(left>0&&(!fo||pace))usleep((useconds_t)(left*1e6));
   }
 }

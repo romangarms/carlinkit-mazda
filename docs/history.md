@@ -118,6 +118,9 @@ Kept because the dead ends save time.
     mb_info; no patch), and x264 runs at a constant quantizer instead of CRF. Measured on the dongle at the desk:
     BOOST 61 -> 40 ms a frame, HOME 58 -> 31. A hand-written encoder (raw blocks in a P frame) was considered and
     dropped: full redraws would be too big, and mixing it with x264 would drift.
+33. **20 frames a second (2026-12-10)**: with the faster encoder every screen holds 20 at the desk with music
+    playing through the stand-in head unit, and the audio never ran late, even with the gauge flat out. Default
+    raised from 10 to 20. `hu` now logs audio gaps; `gauge -pace` loads the CPU like the car without one.
 
 ## Open questions
 

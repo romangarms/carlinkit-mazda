@@ -1087,7 +1087,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   shaft(DT_RX-4,114,8,DT_CY-28-114,-dir,rear,fc); shaft(DT_RX-4,DT_CY+28,8,396-DT_CY-28,dir,rear,fc);   // rear axle
   // wheels, seen from above: the tread runs forward (left) as they roll, faster with speed, and the tyre turns amber
   // when it turns 2.5 mph or more faster than the slowest (spinning). The step per frame stays under half the tread
-  // pitch at the dongle's 10 frames/s (WH_PXS), or the tread would seem to run backwards; past ~40 mph they look alike.
+  // pitch from 10 frames/s up (WH_PXS), or the tread would seem to run backwards; past ~40 mph they look alike.
   { static double ph[4], wt=-1; double dt=wt<0?0:fmin(0.5,T-wt); wt=T;
     double lo=1e9; for(int i=0;i<4;i++)if(!isnan(d.wh[i])&&d.wh[i]<lo)lo=d.wh[i];
     int back=d.lever>=0&&lever_ch(d.lever)=='R';

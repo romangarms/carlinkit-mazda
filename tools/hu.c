@@ -74,7 +74,13 @@ int main(int argc,char**argv){
       } else if(len){ if(len>(64u<<20)){LOG("absurd len %u",len);break;} data=malloc(len); if(readn(c,data,len)){LOG("short payload");break;} }
       if(type==6&&data&&len>=20){uint32_t*v=(uint32_t*)data; fwrite(data+20,1,len-20,vf); fflush(vf); vframes++; vbytes+=len-20;
         if(vframes<=5||vframes%60==0)LOG("<- VideoFrame #%lu %ux%u flags=%u u1=%u u2=%u h264=%u bytes%s",vframes,v[0],v[1],v[2],v[3],v[4],len-20,pfd>=0?" (shm)":"");}
-      else if(type==7){static unsigned long ac; if(++ac<=3||ac%500==0)LOG("<- AudioFrame #%lu len=%u",ac,len);}
+      else if(type==7){static unsigned long ac; if(++ac<=3||ac%500==0)LOG("<- AudioFrame #%lu len=%u",ac,len);
+        // stutter check: the gaps between audio data frames (over 32 bytes; shorter ones are stream commands). Every
+        // 10 s: frames, mean and longest gap, and how many gaps ran past 60, 120 and 250 ms. A gap over 2 s is a pause.
+        static double al=0,at=0,asum=0,amax=0; static unsigned long an=0,g60=0,g120=0,g250=0; double t=now();
+        if(len>32){ if(al>0&&t-al<2.0){ double g=t-al; asum+=g; if(g>amax)amax=g; an++; g60+=g>0.06; g120+=g>0.12; g250+=g>0.25; } al=t; }
+        if(!at)at=t; if(t-at>=10&&an){ LOG("audio gaps: %lu frames in %.0f s, mean %.1f ms, longest %.0f ms; over 60 ms: %lu, over 120: %lu, over 250: %lu",an,t-at,asum/an*1000,amax*1000,g60,g120,g250);
+          at=t; asum=amax=0; an=g60=g120=g250=0; } }
       else if(type==40){static unsigned long pc; if(++pc<=2||pc%100==0)LOG("<- iAP2 plist #%lu len=%u",pc,len);}
       else if(type==0x99&&data&&len>8){uint32_t nl; memcpy(&nl,data,4); if(nl<200&&nl+8<=len){uint32_t cl2; memcpy(&cl2,data+4+nl,4); LOG("<- SendFile \"%.*s\" %u bytes magic=%08x%s",(int)nl,data+4,cl2,hd[0],pfd>=0?" (shm)":""); if(cl2<=16)hexdump(data+8+nl,cl2,16);} }
       else {LOG("<- type=%u(0x%x) len=%u magic=%08x fd=%d off=%u maplen=%lu",type,type,len,hd[0],pfd,off,(unsigned long)maplen); if(data)hexdump(data,len,48);}
