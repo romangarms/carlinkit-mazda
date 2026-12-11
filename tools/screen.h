@@ -12,7 +12,8 @@
 // commander inputs, as the car sends them (docs/protocol.md). Tilt right (112) is a guess until seen in a log; up (113) was seen 2026-12-08.
 enum { IN_LEFT=100, IN_RIGHT=101, IN_PRESS=104, IN_RELEASE=105, IN_BACK=106,
        IN_TILT_LEFT=111, IN_TILT_RIGHT=112, IN_TILT_UP=113, IN_TILT_DOWN=114, IN_HOME=200,
-       IN_NAV=0x10001, IN_MEDIA=0x10002, IN_OTHER_KEY=0x10003 };   // the last three are our own numbers for the keys that open an app in CarPlay
+       IN_NAV=0x10001, IN_MEDIA=0x10002, IN_OTHER_KEY=0x10003,      // our own numbers for the keys that open an app in CarPlay
+       IN_EJECT=0x10004 };                                             // our own: Back held 5 s (mitm times it): open EJECT
 
 // One standard OBD-II value (mode 01) as the engine computer last gave it: the data bytes after "41 <pid>", kept
 // raw so each screen decodes what it shows. n = 0: never read. t: when it arrived, on the same clock as Car.t.
@@ -44,6 +45,7 @@ typedef struct { uint16_t tx, did; const char *what; uint8_t mode; } XReq;
 extern XReq XREQ[X_COUNT];
 
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
+enum { STICK_IN_USE, STICK_WAIT, STICK_SAFE, STICK_BUSY, STICK_NONE };   // Car.stick: waiting for read-only; read-only (pull it); still writable after 10 s; no stick
 #define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */
 typedef struct {
   int have;                           // engine data is arriving
@@ -61,6 +63,7 @@ typedef struct {
   uint64_t xdead;                     // bit i: XREQ[i] was refused 3 times and is not asked again this run
   uint32_t xkey[X_COUNT];             // tx<<16|did of the request that x[i] and xno[i] belong to (XREQ[i] can change)
   uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
+  int stick;                          // after ACT_EJECT: STICK_.. (0 while not asked)
   int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
 } Car;
 
@@ -74,7 +77,8 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_READ_DTC, ACT_CLEAR_DTC,                    // read trouble codes into Car.dtc*; clear them (mode 04), then read again
        ACT_DOOM_START,                                 // start doom again (after it quit, or after a missing WAD was put back)
        ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
-       ACT_SETTINGS };                                 // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
+       ACT_SETTINGS,                                   // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
+       ACT_EJECT, ACT_EJECT_CANCEL };                  // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
 int screen_action(void);
 void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),

@@ -163,11 +163,15 @@ static void fill(double t){
 // trouble codes: a read or clear takes a moment, like on the car
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
+static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
 static void act(int a){
+  if(a==ACT_EJECT){ if(eject_at<0){ eject_at=car.t; car.stick=STICK_WAIT; } return; }
+  if(a==ACT_EJECT_CANCEL){ eject_at=-1; car.stick=STICK_IN_USE; return; }
   if(a==ACT_DOOM_START){ doom_on=0; return; }
   if(a==ACT_MIRROR){ screen_mirror_refused(); return; }     // the simulator has no AirPlay receiver
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
-static void dtc_step(void){ if(!dtc_job||car.t<dtc_at)return;
+static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
+  if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
   else car.dtc_clear=0;
   car.dtc_n=0;

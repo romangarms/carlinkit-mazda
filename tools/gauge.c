@@ -30,7 +30,7 @@
 //   'K'                               next frame must be a key frame
 //   'N'                               mirroring refused: no AirPlay receiver is connected, CarPlay was left running
 //   'I' <uint32 code>                 a commander input that was kept from the phone while we are shown (100/101 turn
-//                                     left/right, 104/105 press/release, 106 back, 111-114 tilt). Passed to the current screen (tools/screens.c).
+//                                     left/right, 104/105 press/release, 106 back, 111-114 tilt; 0x10004 Back held 5 s). Passed to the current screen (tools/screens.c).
 // gauge -> mitm: <uint32 length> <uint8 1 if key frame> <Annex-B access unit>
 //                <uint32 0> 'C'      no frame: the screen asked to put CarPlay back (the CARPLAY tile on Home)
 //                <uint32 0> 'M'      no frame: the MIRROR screen asked to stop CarPlay for screen mirroring
@@ -484,18 +484,31 @@ static void pull_log(const Car*c,uint8_t*w,int f){ static double last; char b[30
 // log ended up inside other files). After the engine has run this boot and then been off for 5 s (rpm 0, or the
 // engine computer silent), save the fuel totals, flush, and create /tmp/quiet: gauge drops its routine lines and
 // totals, mitm its message lines, desk.sh its copies of the dongle's log. All resume when the engine runs again.
+static int eject; static double eject_at;              // EJECT asked (ACT_EJECT): quiet whatever the engine does, until ACT_EJECT_CANCEL
+static void quiet_enter(const char*why){ if(quiet)return; save_at=0; totals_save(); LOG("%s",why);
+  FILE*q=fopen("/tmp/quiet","w"); if(q)fclose(q); quiet=1; sync(); }
+// EJECT: how far the stick is from safe to pull, from /proc/mounts once a second (desk.sh logsync remounts it)
+static int stick_state(void){ static double next, for_at; static int st, logged=-1; if(!eject)return STICK_IN_USE;
+  if(for_at!=eject_at){ for_at=eject_at; next=0; logged=-1; }                     // a new EJECT: nothing cached from the last one
+  if(now()<next)return st; next=now()+1;
+  char b[4096]; int n=-1; FILE*f=fopen("/proc/mounts","r"); if(f){ n=(int)fread(b,1,sizeof b-1,f); fclose(f); } if(n<0)n=0; b[n]=0;
+  char*m=strstr(b," /mnt/UPAN "); if(!m)st=STICK_NONE;
+  else { m=strchr(m+11,' '); st=m&&!strncmp(m+1,"ro",2)&&(m[3]==','||m[3]==' ')?STICK_SAFE:now()-eject_at>10?STICK_BUSY:STICK_WAIT; }
+  { if(st!=logged){ logged=st; if(st==STICK_SAFE)LOG("eject: the stick is read-only, safe to pull"); else if(st==STICK_BUSY)LOG("eject: the stick is still writable after 10 s (car.log lists programs with files open on it)"); else if(st==STICK_NONE)LOG("eject: no stick mounted"); } }
+  return st; }
 static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid*r=&c->pid[0x0C];
+  if(eject)return;                                                                // EJECT holds quiet, engine or not
   int fresh=r->n>=2&&c->t-r->t<3, rpm=fresh?(r->b[0]<<8|r->b[1]):-1;
   if(c->have&&rpm>0){ seen=c->t; off_at=-1; if(quiet){ quiet=0; unlink("/tmp/quiet"); LOG("engine running: logging as usual"); } return; }
   if(seen<0||quiet||(c->have&&rpm<0)){ off_at=-1; return; }                      // never ran this boot, already quiet, or not known
   if(off_at<0)off_at=c->t; if(c->t-off_at<5)return;
-  save_at=0; totals_save(); LOG("engine off for 5 s: quiet until it runs again (the stick can be pulled)");
-  FILE*q=fopen("/tmp/quiet","w"); if(q)fclose(q); quiet=1; sync(); }
+  quiet_enter("engine off for 5 s: quiet until it runs again (the stick can be pulled)"); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
+  view.stick=stick_state();
   screen_update(&view); { const char*e=screen_event(); if(e)LOG("%s",e); } quiet_step(&view); if(!quiet)stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
   if(!w[0x0C])w[0x0C]=R_SLOW;                                                   // rpm at least once a second: is the engine running (quiet_step)
@@ -544,6 +557,8 @@ static int act(int a){
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
   if(a==ACT_SETTINGS)settings_save();
+  if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
+  if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
 
 int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_screen=0; double fps=10; int nframes=100;

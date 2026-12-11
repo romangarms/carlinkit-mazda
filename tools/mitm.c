@@ -45,13 +45,19 @@ static int toggle_on, toggle_req; static double last301, last_toggle;
 // only 1 s after the screen is back if the phone has not sent one by itself; and the mirroring switch waits.
 static int car_screen, car_took, hub_car_owns;
 static void ask_toggle(const char*why){ if(now()-last_toggle<1.0)return; last_toggle=now(); toggle_req=1; LOG("toggle gesture: %s",why); }
-static void follow_ttylog(void){ static int fd=-1; static off_t pos; static char ln[400]; static int n; static double down; static int fired; static double lastopen;
+// Back held 5 s ("onButton: 0c, 224, 01" .. "00", the HID consumer key AC Back) = EJECT: gauge opens its EJECT screen
+// (input 0x10004, IN_EJECT in screen.h) and we show our screens if CarPlay is up. The press itself still goes to
+// whoever has the screen, as always. Without gauge we make /tmp/quiet ourselves, so the stick still goes read-only.
+static int eject_req;
+static void follow_ttylog(void){ static int fd=-1; static off_t pos; static char ln[400]; static int n; static double down, bdown; static int fired, bfired; static double lastopen;
   if(fd<0){ if(now()-lastopen<2)return; lastopen=now(); fd=open("/tmp/ttyLog",O_RDONLY); if(fd<0)return; pos=lseek(fd,0,SEEK_END); n=0; }
   struct stat st; if(fstat(fd,&st)||st.st_size<pos){ close(fd); fd=-1; return; }                      // log was rotated: reopen
   char b[4096]; ssize_t r;
   while(pos<st.st_size&&(r=pread(fd,b,sizeof b,pos))>0){ pos+=r;
-    for(ssize_t i=0;i<r;i++){ if(b[i]=='\n'){ ln[n]=0; n=0; char*q=strstr(ln,"onButton: 0b, 26, 0"); if(q){ if(q[19]=='1'){down=now();fired=0;} else down=0; } } else if(n<(int)sizeof ln-1)ln[n++]=b[i]; } }
+    for(ssize_t i=0;i<r;i++){ if(b[i]=='\n'){ ln[n]=0; n=0; char*q=strstr(ln,"onButton: 0b, 26, 0"); if(q){ if(q[19]=='1'){down=now();fired=0;} else down=0; }
+        q=strstr(ln,"onButton: 0c, 224, 0"); if(q){ if(q[20]=='1'){bdown=now();bfired=0;} else bdown=0; } } else if(n<(int)sizeof ln-1)ln[n++]=b[i]; } }
   if(down&&!fired&&now()-down>=0.7){ fired=1; ask_toggle("hang-up button held"); }
+  if(bdown&&!bfired&&now()-bdown>=5.0){ bfired=1; eject_req=1; }
 }
 // ---- log what the head-unit side sends towards the hub (knob, buttons, touch ...) without altering it ----
 // Bytes are relayed untouched; this only follows the 16-byte framing to print type + first payload bytes.
@@ -401,6 +407,11 @@ int main(int argc,char**argv){
       if(key_after_car&&now()>=key_after_car){ key_after_car=0;
         if(waitkey&&!car_screen){ uint32_t k[5]={0x55aa55aa,4,8,~8u,12}; writen(h,k,20); LOG("the screen is back but the phone sent no key frame: asked it for one"); } }
       if(toggle_on){ follow_ttylog();
+        if(eject_req){ eject_req=0;
+          if(live_fd<0){ FILE*q=fopen("/tmp/quiet","w"); if(q)fclose(q); LOG("Back held 5 s: no gauge connected, so /tmp/quiet made here (the stick goes read-only; nothing on screen)"); }
+          else { uint32_t code=0x10004; uint8_t c[5]={'I'}; memcpy(c+1,&code,4); if(write(live_fd,c,5)<0){}
+            if(!injecting&&!car_screen&&mir_state==MIR_IDLE&&!mir_phone_off){ toggle_req=1; LOG("Back held 5 s: EJECT, showing our screens"); }
+            else LOG("Back held 5 s: EJECT (the screen is left as it is)"); } }
         if(toggle_req&&car_screen){ toggle_req=0; LOG("toggle ignored: the car has the screen"); }
         if(toggle_req&&mir_phone_off&&mir_state==MIR_IDLE){ toggle_req=0; phone_carplay_on("call decline held while waiting for mirroring"); }
         if(toggle_req&&(mir_state==MIR_ON||mir_state==MIR_TO_MIRROR)){ toggle_req=0; mir_suspend=1; mq_clear(); mir_begin(MIR_TO_PHONE,u); LOG("toggle during mirroring: back to CarPlay until mirroring is started again on the phone"); }

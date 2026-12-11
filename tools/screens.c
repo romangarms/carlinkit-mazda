@@ -5,7 +5,7 @@
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test, and DATA, every value the engine
 // computer offers; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
-// (CARPLAY). An app can also sit
+// (CARPLAY). EJECT makes the stick safe to pull. An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home or Back on HOME
 // returns to the last app.
 // Fuel totals are kept whether or not anything shows (screen_update), and stored by the platform (screen_save).
@@ -163,7 +163,7 @@ static void boost_draw(const Car*v){ char b[48];
 static int knob, pressed, n_ev; static int ev[6];
 static const char*in_name(int c){ switch(c){ case IN_LEFT:return "TURN LEFT"; case IN_RIGHT:return "TURN RIGHT"; case IN_PRESS:return "PRESS"; case IN_RELEASE:return "RELEASE"; case IN_BACK:return "BACK";
   case IN_TILT_LEFT:return "TILT LEFT"; case IN_TILT_RIGHT:return "TILT RIGHT"; case IN_TILT_UP:return "TILT UP"; case IN_TILT_DOWN:return "TILT DOWN";
-  case IN_HOME:return "HOME"; case IN_NAV:return "NAV"; case IN_MEDIA:return "MEDIA"; case IN_OTHER_KEY:return "OTHER KEY"; default:return 0; } }
+  case IN_HOME:return "HOME"; case IN_NAV:return "NAV"; case IN_MEDIA:return "MEDIA"; case IN_OTHER_KEY:return "OTHER KEY"; case IN_EJECT:return "BACK HELD"; default:return 0; } }
 static void test_enter(void){ header_static("COMMANDER"); text(&FONT_SML,60,120,"TURN THE KNOB",150); text(&FONT_SML,660,120,"LAST INPUTS",150);
   text(&FONT_SML,60,440,"BACK: TESTS      HOME: ALL APPS      CALL DECLINE (HOLD): CARPLAY",110); }
 static int test_input(int code){ if(code==IN_BACK||code==IN_HOME)return 0;                 // those two leave; everything else is shown
@@ -1447,6 +1447,28 @@ static void settings_draw(const Car*c){ int pg=st_sel/ST_PER, np=(st_n+ST_PER-1)
     if(nx)text_r(&FONT_SML,1040,y+48,"AT NEXT START",200); }
   header(c); }
 
+// ---------------------------------------------------------------- EJECT: make the stick safe to pull
+// Opening it (the tile, or Back held 5 s anywhere: mitm sends IN_EJECT) asks the platform to stop writing to the stick
+// and remount it read-only whatever the engine does (ACT_EJECT); Car.stick says how that went. A press undoes it.
+// Leaving the screen keeps the stick read-only until a press here, or the next start.
+static int ej_on, ej_drawn;
+static void eject_enter(void){ header_static("EJECT"); ej_on=1; pending_action=ACT_EJECT; ej_drawn=-1; }
+static int eject_input(int code){
+  if(code==IN_PRESS){ ej_on^=1; pending_action=ej_on?ACT_EJECT:ACT_EJECT_CANCEL; return 1; }
+  return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
+static void eject_draw(const Car*c){ int st=ej_on?(c->stick==STICK_IN_USE?STICK_WAIT:c->stick):STICK_IN_USE;
+  if(st!=ej_drawn){ ej_drawn=st; static const char*big[]={"THE STICK IS IN USE","FINISHING WRITES...","SAFE TO REMOVE THE STICK","NOT SAFE YET","NO STICK"};
+    static const char*sub[]={"LOGS AND FUEL TOTALS ARE WRITTEN TO IT.  PRESS TO MAKE IT SAFE TO PULL",
+                             "SAVING THE FUEL TOTALS AND THE LAST LOG LINES, THEN READ-ONLY",
+                             "PRESS TO KEEP USING IT.  OTHERWISE READ-ONLY UNTIL THE NEXT START",
+                             "A PROGRAM HAS A FILE OPEN ON IT (SEE car.log).  PRESS TWICE TO RETRY",
+                             "NOTHING IS MOUNTED: IT IS ALREADY OUT, OR NEVER WAS IN"};
+    Col bg=st==STICK_SAFE?GRN:st==STICK_BUSY?AMB:st==STICK_WAIT?VAC:PANEL; int dark=st==STICK_SAFE||st==STICK_BUSY;
+    rect(0,78,W,H-78,BG); rrect(60,110,W-120,250,18,bg);
+    text_c(&FONT_MED,W/2,250,big[st],dark?16:235); rect(0,400,W,80,BG); text_c(&FONT_SML,W/2,440,sub[st],170); }
+  header(c); }
+static void icon_eject(int cx,int cy){ tri(cx,cy-40,cx-44,cy+6,cx+44,cy+6,WHT); rect(cx-44,cy+16,88,12,WHT); }
+
 // ---------------------------------------------------------------- screen 12: acceleration timer
 // 0-30 and 0-60 mph, 60 ft, 1/8 and 1/4 mile from a standing start, from vehicle speed (01 0D, whole km/h) read as
 // often as the bus allows, every reading (Car.spd_*), not only the one a frame sees. Standing still for AC_ARM s arms
@@ -1623,7 +1645,7 @@ static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_PROBE };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_PROBE, A_EJECT };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -1641,6 +1663,7 @@ static const App APPS[]={
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
   { "settings",    "SETTINGS", "SSH, AIRPLAY AND OTHER SWITCHES, KEPT IN settings.txt ON THE STICK",  APP,    A_HOME,   0, icon_settings, settings_enter, settings_input, settings_draw },
   { "probe",       "PROBE",    "ASKS THE ENGINE AND CLUSTER FOR UNNAMED VALUES, TO FIND OIL LEVEL AND LIFE",  APP,  A_TESTS,  0, icon_probe, probe_enter, probe_input, probe_draw, probe_wants },
+  { "eject",       "EJECT",    "MAKE THE STICK SAFE TO PULL.  SHORTCUT: HOLD BACK FOR 5 SECONDS",  APP,  A_HOME,  0, icon_eject, eject_enter, eject_input, eject_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
 static int cur=A_BOOST, entered, ret=A_BOOST;  // ret: the app Home returns to from HOME
@@ -1701,6 +1724,7 @@ int screen_doom_in(DoomIn*in,int shown){ int on=shown&&cur==A_DOOM;
 const char*screen_name(void){ return APPS[cur].name; }
 int screen_select(const char*name){ for(int i=0;i<NAPPS;i++)if(!strcmp(APPS[i].name,name)&&APPS[i].kind!=ACTION){ go(i); return 1; } return 0; }
 void screen_input(int code){
+  if(code==IN_EJECT){ if(cur!=A_EJECT)go(A_EJECT); else { ej_on=1; pending_action=ACT_EJECT; } return; }   // Back held 5 s
   if(code==IN_RELEASE&&eat_release){ eat_release=0; return; }       // the release of the press that opened this screen
   if(code==IN_PRESS)eat_release=0;
   if(APPS[cur].kind==MENU?menu_input(code):APPS[cur].input(code))return;

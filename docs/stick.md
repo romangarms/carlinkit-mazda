@@ -81,6 +81,13 @@ status lines and totals, `desk.sh` its log copies. Only events (a toggle, the ca
 still logged. Everything resumes when the engine runs. Wait about 10 s after switching off, then pull the stick.
 Without the Tactrix (or with `gauge = off`) there is no engine reading and no quiet mode.
 
+**EJECT, any time.** Holding Back for 5 s (anywhere, CarPlay included; `mitm` times it from the press and release in
+`/tmp/ttyLog`, `onButton: 0c, 224`) or the EJECT tile on Home opens the EJECT screen. It makes `/tmp/quiet` whatever
+the engine does and holds it, so the stick goes read-only as above, and it says when: FINISHING WRITES, then SAFE TO
+REMOVE THE STICK (green, `/proc/mounts` shows it read-only), or NOT SAFE YET (amber) if it is still writable after
+10 s. A press on the screen undoes it; otherwise it lasts until the next start. Without `gauge`, holding Back still
+makes `/tmp/quiet`, but nothing shows on screen.
+
 Stopping the writes was not enough: Linux marks a FAT stick "not properly unmounted" when it mounts it and clears
 the mark only on unmount or a switch to read-only, so Windows still offered to repair the stick (2026-12-10). So in
 car mode `mitm`, `gauge` and `airmirror` log to RAM (`/tmp/log`), and `desk.sh logsync` appends what is new to the
