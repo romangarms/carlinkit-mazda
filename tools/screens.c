@@ -1537,7 +1537,8 @@ static void icon_eject(int cx,int cy){ tri(cx,cy-40,cx-44,cy+6,cx+44,cy+6,WHT); 
 //   GPS database, the link and the DS1's volume. A press, or the wheel's hang-up button on
 //   any screen, mutes (ACT_RADAR_MUTE). Tilt down, or hang-up twice during an alert, locks the alert out: the DS1 is
 //   asked to remember it (ACT_RADAR_LOCK, its "mute memory") and we note the place as locked too.
-// DETECTOR: the DS1's own settings, read from it and written back one at a time (ACT_RADAR_SET).
+// DETECTOR: the DS1's settings in five tabs (tilt left/right; left of the first is ALERTS), written back one at a
+//   time (ACT_RADAR_SET).
 // Firmware 1.21 sends strength 1-3 so far (logs/car77), id 00 for every alert and no direction, so none is drawn.
 
 
@@ -1597,21 +1598,25 @@ static const char*risk_word(int r){ return r>=60?"HIGH":r>=30?"MEDIUM":"LOW"; }
 enum { DK_BOOL, DK_NUM, DK_LIST, DK_ACT };
 typedef struct { int num; const char*label; int kind, lo, hi, step, mul; const char*const*names; } DsSet;   // shown value = v * mul (mul 0: 1)
 static const char*const DS_MODE[]={"AUTO / CITY","CUSTOM"}, *const DS_LOCKB[]={"K AND X","ALL BANDS"};
-static const DsSet DSS[]={
+static const DsSet DSS[]={                                                       // in tab order, see DS_T0
   { 65,"VOLUME",DK_NUM,0,9,1 },                     { 61,"AUTO MUTE",DK_BOOL },
   { 62,"AUTO MUTE AFTER (BEEPS)",DK_NUM,0,2,1,-1 }, { 63,"AUTO MUTE VOLUME (%)",DK_NUM,0,5,1,10 },
-  { 3,"LOW SPEED MUTE BELOW",DK_NUM,0,60,5 },       { 79,"KA LOW SPEED MUTE BELOW",DK_NUM,0,60,5 },
+  { 3,"LOW SPEED MUTE BELOW",DK_NUM,0,60,5 }, { 79,"KA LOW SPEED MUTE BELOW",DK_NUM,0,60,5 },
   { 0,"MODE",DK_LIST,0,1,1,0,DS_MODE },
   { 5,"LASER",DK_BOOL }, { 6,"KA",DK_BOOL }, { 8,"K",DK_BOOL }, { 9,"X",DK_BOOL }, { 7,"MRCD PHOTO RADAR",DK_BOOL },
   { 27,"K FILTER (CAR SENSORS)",DK_BOOL }, { 26,"KA FILTER",DK_BOOL }, { 28,"TSR FILTER (TRAFFIC SENSORS)",DK_BOOL },
-  { 43,"GPS",DK_BOOL }, { 45,"AUTO LOCKOUTS (LEARNS FALSE ALERTS)",DK_BOOL }, { 69,"LOCKOUTS FOR",DK_LIST,0,1,1,0,DS_LOCKB },
+  { 43,"GPS",DK_BOOL },
   { 48,"RED LIGHT CAMERAS",DK_BOOL }, { 49,"SPEED CAMERAS",DK_BOOL }, { 50,"RED LIGHT + SPEED CAMERAS",DK_BOOL },
   { 4,"OVERSPEED WARNING ABOVE",DK_NUM,0,100,5 },
+  { 45,"AUTO LOCKOUTS (LEARNS FALSE ALERTS)",DK_BOOL }, { 69,"LOCKOUTS FOR",DK_LIST,0,1,1,0,DS_LOCKB },
   { 54,"DELETE THE DS1'S LOCKOUTS",DK_ACT },        { -1,"FORGET OUR PLACES (SEEN HERE, LOCKED)",DK_ACT },
 };
 #define DS_N ((int)(sizeof DSS/sizeof*DSS))
-#define DS_ROWS 6
-static int ds_sel, ds_top, ds_edit, ds_ev, ds_armed=-1, ds_req_n, ds_req_v, ds_want[DS_N]; static double ds_want_t[DS_N]; static char ds_k[DS_ROWS][96], ds_khead[64];
+#define DS_ROWS 6                                                                // the most rows a tab has
+static const char*const DS_TABS[]={"SOUND","BANDS","FILTERS","GPS","LOCKOUTS"};
+static const int DS_T0[]={0,6,12,15,20,DS_N};                                   // tab t is DSS[DS_T0[t]] .. DSS[DS_T0[t+1]-1]
+#define DS_NT 5
+static int ds_tab, ds_sel, ds_edit, ds_ev, ds_armed=-1, ds_req_n, ds_req_v, ds_want[DS_N]; static double ds_want_t[DS_N]; static char ds_k[DS_ROWS][96], ds_khead[64];
 static int ra_page;                                                // 0 ALERTS, 1 DETECTOR
 void screen_radar_setting(int*num,int*val){ *num=ds_req_n; *val=ds_req_v; }
 static int ds_val(const Car*c,int i){ int n=DSS[i].num; return n>=0&&n<c->ds1_set_n?c->ds1_set[n]:-1; }
@@ -1627,8 +1632,10 @@ static int ds_input(int code,int on){ const DsSet*d=&DSS[ds_sel];
     if(code==IN_PRESS){ ds_edit=0; ds_write(ds_sel,ds_ev); return 1; }
     if(code==IN_BACK){ ds_edit=0; return 1; }
     return code==IN_RELEASE||code==IN_TILT_UP||code==IN_TILT_DOWN||code==IN_TILT_LEFT||code==IN_TILT_RIGHT; }
-  if(code==IN_LEFT||code==IN_TILT_UP){ if(ds_sel>0)ds_sel--; ds_armed=-1; return 1; }
-  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(ds_sel<DS_N-1)ds_sel++; ds_armed=-1; return 1; }
+  if(code==IN_LEFT||code==IN_TILT_UP){ if(ds_sel>DS_T0[ds_tab])ds_sel--; ds_armed=-1; return 1; }
+  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(ds_sel<DS_T0[ds_tab+1]-1)ds_sel++; ds_armed=-1; return 1; }
+  if(code==IN_TILT_RIGHT){ if(ds_tab<DS_NT-1){ ds_tab++; ds_sel=DS_T0[ds_tab]; ds_armed=-1; } return 1; }
+  if(code==IN_TILT_LEFT){ ds_tab--; ds_sel=DS_T0[ds_tab]; ds_armed=-1; return 1; }  // radar_input takes it on the first tab
   if(code!=IN_PRESS)return code==IN_RELEASE;
   if(d->kind==DK_ACT){ if(ds_armed!=ds_sel){ ds_armed=ds_sel; return 1; } ds_armed=-1;
     if(d->num<0){ sp_n=0; sp_dirty=1; } else if(on)ds_write(ds_sel,1); return 1; }
@@ -1636,13 +1643,16 @@ static int ds_input(int code,int on){ const DsSet*d=&DSS[ds_sel];
 static void ds_draw(const Car*c){ char b[96], v[32], k[96]; int on=c->ds1==DS1_CONNECTED&&c->ds1_set_n>0;
   if(ds_edit==-1){ const DsSet*d=&DSS[ds_sel]; int cur=ds_val(c,ds_sel); ds_edit=0;
     if(on&&cur>=0){ if(d->kind==DK_BOOL)ds_write(ds_sel,!cur); else { ds_edit=1; ds_ev=cur<d->lo?d->lo:cur>d->hi?d->hi:cur; } } }
-  if(ds_sel<ds_top)ds_top=ds_sel; if(ds_sel>=ds_top+DS_ROWS)ds_top=ds_sel-DS_ROWS+1;
-  int nl=0; for(int i=0;i<sp_n;i++)nl+=sp[i].locked;
-  snprintf(k,sizeof k,"%d|%d|%d",on,sp_n,nl);
-  if(strcmp(k,ds_khead)){ strcpy(ds_khead,k); rect(0,66,W,50,BG);
-    text(&FONT_SML,60,100,on?"THE DS1'S OWN SETTINGS, READ FROM IT":"NOT CONNECTED TO THE DS1: NOTHING TO CHANGE",on?170:235);
-    snprintf(b,sizeof b,"OUR PLACES: %d, %d LOCKED",sp_n,nl); text_r(&FONT_SML,1220,100,b,150); }
-  for(int r=0;r<DS_ROWS;r++){ int i=ds_top+r, y=124+r*52; if(i>=DS_N){ if(ds_k[r][0]!='-'){ strcpy(ds_k[r],"-"); rect(54,y,W-108,48,BG); } continue; }
+  int nl=0, t0=DS_T0[ds_tab], lock=ds_tab==DS_NT-1; for(int i=0;i<sp_n;i++)nl+=sp[i].locked;
+  snprintf(k,sizeof k,"%d|%d|%d|%d",ds_tab,on,lock?sp_n:0,lock?nl:0);
+  if(strcmp(k,ds_khead)){ int tab=ds_khead[0]!=(char)('0'+ds_tab); strcpy(ds_khead,k);
+    if(tab){ rect(0,62,W,440-62,BG); for(int r=0;r<DS_ROWS;r++)ds_k[r][0]=0;            // a new tab: the bar and all rows
+      for(int t=0;t<DS_NT;t++){ int x=60+t*234; rrect(x,66,218,48,10,t==ds_tab?VAC:PANEL); text_c(&FONT_SML,x+109,98,DS_TABS[t],t==ds_tab?235:150); } }
+    if(lock){ rect(60,400,W-120,40,BG); snprintf(b,sizeof b,"OUR PLACES: %d   LOCKED: %d",sp_n,nl); text(&FONT_SML,84,428,b,150); }   // under its 4 rows
+    rect(0,440,W,40,BG);
+    if(on)text(&FONT_SML,60,470,"TURN: PICK.   PRESS: SWITCH, OR PICK A NUMBER, TURN, PRESS.   TILT: TABS",110);
+    else { rrect(56,446,300,32,8,AMB); text(&FONT_SML,72,470,"DS1 NOT CONNECTED",16); } }
+  for(int r=0;r<DS_ROWS;r++){ int i=t0+r, y=124+r*52; if(i>=DS_T0[ds_tab+1]){ if(ds_k[r][0]!='-'){ strcpy(ds_k[r],"-"); rect(54,y,W-108,48,BG); } continue; }
     const DsSet*d=&DSS[i]; int sel=i==ds_sel, ed=sel&&ds_edit==1, cur=ds_val(c,i), pend=ds_want_t[i]>0&&T-ds_want_t[i]<4&&cur!=ds_want[i]&&d->kind!=DK_ACT;
     if(ds_want_t[i]>0&&(cur==ds_want[i]||T-ds_want_t[i]>=4))ds_want_t[i]=0;
     if(d->kind==DK_ACT)snprintf(v,sizeof v,"%s",ds_armed==i?"PRESS AGAIN":"PRESS TWICE"); else ds_show(d,ed?ds_ev:pend?ds_want[i]:on?cur:-1,v,sizeof v);
@@ -1654,10 +1664,9 @@ static void ds_draw(const Car*c){ char b[96], v[32], k[96]; int on=c->ds1==DS1_C
 
 static char ra_kst[64], ra_kmain[64], ra_krisk[32], ra_kcam[64], ra_kfoot[16]; static int ra_drawn_page=-1;
 static void radar_enter(void){ header_static(ra_page?"RADAR  >  DETECTOR SETTINGS":"RADAR"); ra_drawn_page=ra_page;
-  ra_kst[0]=ra_kmain[0]=ra_krisk[0]=ra_kcam[0]=ra_kfoot[0]=ds_khead[0]=0; for(int r=0;r<DS_ROWS;r++)ds_k[r][0]=0;
-  if(ra_page)text(&FONT_SML,60,470,"TURN: PICK.  PRESS: SWITCH, OR PICK A NUMBER, TURN, PRESS.  TILT LEFT: ALERTS",110); }
+  ra_kst[0]=ra_kmain[0]=ra_krisk[0]=ra_kcam[0]=ra_kfoot[0]=ds_khead[0]=0; for(int r=0;r<DS_ROWS;r++)ds_k[r][0]=0; }
 static int radar_input(int code){
-  if(ra_page==1){ if(!ds_edit&&code==IN_TILT_LEFT){ ra_page=0; ds_armed=-1; radar_enter(); return 1; } return ds_input(code,1); }
+  if(ra_page==1){ if(!ds_edit&&!ds_tab&&code==IN_TILT_LEFT){ ra_page=0; ds_armed=-1; radar_enter(); return 1; } return ds_input(code,1); }
   if(code==IN_TILT_RIGHT){ ra_page=1; radar_enter(); return 1; }
   if(code==IN_PRESS){ pending_action=ACT_RADAR_MUTE; return 1; }
   if(code==IN_TILT_DOWN){ if(ra_now_n){ radar_lock_now(); ra_lock_req=1; pending_action=ACT_RADAR_LOCK; } return 1; }

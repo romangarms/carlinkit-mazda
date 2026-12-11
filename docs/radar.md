@@ -138,7 +138,9 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
 - `-S` keeps a small state file, rewritten on every change: link state, alerts this drive, each alert now (band,
   frequency, strength, loud or muted), the decoded etc line, the mute state and the DS1's volume. `gauge` reads it
   4 times a second into `Car.ds1*`.
-- Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS.
+- Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS. DETECTOR SETTINGS has five tabs (SOUND, BANDS,
+  FILTERS, GPS, LOCKOUTS; tilt left/right, left of SOUND is ALERTS), at most 6 rows each so nothing scrolls
+  (2026-12-11). Without a DS1 link the footer shows DS1 NOT CONNECTED in amber and the values `--`.
 - ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED) and the DS1's volume.
   During an alert: the loudest one in a panel coloured by band (Ka and laser red, K and X amber), the band, a
   crossed-out speaker when muted, the frequency in big digits, and a RISK box (the score 0-100 in big digits, LOW / MEDIUM / HIGH
@@ -203,7 +205,7 @@ When an alert starts, `screens.c` looks for a place within 200 m with the same b
 12 MHz; it adds one or counts the visit (at most once per 10 minutes). Up to 400 places; when full, the least seen
 unlocked one goes. They are kept with the fuel totals in `trips.txt` on the stick as
 `spot <lat> <lon> <band> <GHz> <times> <locked> <highest risk>`. These are real positions: keep `trips.txt` out of the repo.
-DETECTOR SETTINGS > FORGET OUR PLACES (press twice) empties the list.
+DETECTOR SETTINGS > LOCKOUTS > FORGET OUR PLACES (press twice) empties the list.
 
 ### Lockouts (mute memory)
 
@@ -223,7 +225,8 @@ The DS1 sends its settings as one byte each (81 on firmware 1.21); byte n is set
 it (from Nexus 1.57). The DETECTOR SETTINGS page shows these and writes one at a time: `gauge` puts `set <n> <v>`
 in `/tmp/ds1.state.cmd` and sends `ds1test` SIGUSR2; `ds1test` writes it and reads the settings back 0.5 s later.
 A value waiting for the read-back shows amber. On/off rows switch with a press; number rows are picked with a press,
-turned, and written with a second press (Back cancels).
+turned, and written with a second press (Back cancels). The LOCKOUTS tab also shows how many of our places
+there are and how many are locked.
 
 | n | Setting | Ours (2026-12-11) |
 |---|---|---|
