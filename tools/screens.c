@@ -496,11 +496,11 @@ static int xfresh(const Car*c,int i){ const Pid*d=&c->x[i]; return d->n&&c->t-d-
 #define ST_MAXT 1280
 // ---------------------------------------------------------------- RADAR's places (used by RADAR, further down, and kept by screen_save)
 // Places: where each alert was seen, from the car's GPS. Kept with the fuel totals (screen_save) as
-// "spot <lat> <lon> <band> <GHz> <times> <locked>". An alert within 200 m of a place with the same band and a
+// "spot <lat> <lon> <band> <GHz> <times> <locked> <highest risk>". An alert within 200 m of a place with the same band and a
 // frequency within 12 MHz is the same source; it counts once per 10 minutes. A door opener or a shop's sensor shows up
 // at the same place drive after drive; police rarely do.
 #define SP_N 400
-typedef struct { double lat, lon, seen; float ghz; char band[8]; int n, locked; } Spot;   // seen: Car.t of the last count this run
+typedef struct { double lat, lon, seen; float ghz; char band[8]; int n, locked, maxr; } Spot;   // seen: Car.t of the last count this run; maxr: highest RISK seen there
 static Spot sp[SP_N]; static int sp_n, sp_dirty;
 static double sp_dist(double la1,double lo1,double la2,double lo2){ double k=M_PI/180, x=(lo2-lo1)*k*cos((la1+la2)/2*k), y=(la2-la1)*k; return 6371000*sqrt(x*x+y*y); }
 static int gps_fresh(const Car*c){ return c->gps_t>=0&&c->t-c->gps_t<3; }
@@ -682,15 +682,15 @@ int screen_save(char*buf,int max){ if(!f_dirty&&!sp_dirty)return 0; f_dirty=sp_d
   put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]); put_trip(buf,max,&k,"recent",&trip[TR_RECENT]);
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
   for(int i=0;i<NWALKS;i++)if(WALKS[i].found&&k<max)k+=snprintf(buf+k,max-k,"found %s %03x %04x\n",WALKS[i].key,XREQ[WALKS[i].x].tx,XREQ[WALKS[i].x].did);
-  if(sp_n&&k<max)k+=snprintf(buf+k,max-k,"# RADAR places: latitude longitude band GHz times-seen locked-out\n");
-  for(int i=0;i<sp_n&&k<max;i++)k+=snprintf(buf+k,max-k,"spot %.5f %.5f %s %.4f %d %d\n",sp[i].lat,sp[i].lon,sp[i].band,sp[i].ghz,sp[i].n,sp[i].locked);
+  if(sp_n&&k<max)k+=snprintf(buf+k,max-k,"# RADAR places: latitude longitude band GHz times-seen locked-out highest-risk\n");
+  for(int i=0;i<sp_n&&k<max;i++)k+=snprintf(buf+k,max-k,"spot %.5f %.5f %s %.4f %d %d %d\n",sp[i].lat,sp[i].lon,sp[i].band,sp[i].ghz,sp[i].n,sp[i].locked,sp[i].maxr);
   return k<max?k:0; }
 void screen_load(const char*s){
   while(s&&*s){ Trip t; char nm[8]; double l; memset(&t,0,sizeof t);
     if(sscanf(s,"%7s %lf %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal,&t.coast_mi)==6){ if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else if(!strcmp(nm,"recent"))trip[TR_RECENT]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
     else if(!strncmp(s,"spot ",5)&&sp_n<SP_N){ Spot*q=&sp[sp_n]; memset(q,0,sizeof*q); q->seen=-1e9;
-      if(sscanf(s+5,"%lf %lf %7s %f %d %d",&q->lat,&q->lon,q->band,&q->ghz,&q->n,&q->locked)==6)sp_n++; }                 // an old "steer" line (WHEEL FINDER, removed) is ignored
+      if(sscanf(s+5,"%lf %lf %7s %f %d %d %d",&q->lat,&q->lon,q->band,&q->ghz,&q->n,&q->locked,&q->maxr)>=6)sp_n++; }                 // an old "steer" line (WHEEL FINDER, removed) is ignored
     else { char key[16]; unsigned tx,did; if(sscanf(s,"found %15s %x %x",key,&tx,&did)==3)for(int i=0;i<NWALKS;i++){ Walk*w=&WALKS[i];
       if(!strcmp(key,w->key))for(int j=0;j<w->n;j++)if(w->c[j][0]==tx&&w->c[j][1]==did){ walk_set(w,j); w->found=1; } } }
     s=strchr(s,'\n'); if(s)s++; } }
@@ -1543,8 +1543,11 @@ static void icon_eject(int cx,int cy){ tri(cx,cy-40,cx-44,cy+6,cx+44,cy+6,WHT); 
 
 // the alerts lately, newest first, for RISK: first strength, seen here before, locked, how long, the slowest speed meanwhile
 #define RH_N 6
-typedef struct { char band[8], freq[12]; int first, before, locked; double t0, t1, minmph; } RHist;
+typedef struct { char band[8], freq[12]; int first, before, locked, spot; double t0, t1, minmph; } RHist;   // spot: its place, -1 none
 static RHist rh[RH_N]; static int rh_n;
+#define RT_N 32
+#define RECENT_S 900
+static double rt[RT_N]; static int rt_i;                         // when the last alerts started (Car.t), for "N ALERTS IN THE LAST 15 MIN"
 static Ds1Alert ra_now[DS1_AN]; static int ra_now_n;            // the alerts in the last Car, for screen_radar_lock
 static RHist*rh_of(const Car*c,const Ds1Alert*a){ for(int j=0;j<rh_n;j++)if(!strcmp(a->band,rh[j].band)&&!strcmp(a->freq,rh[j].freq)&&c->t-rh[j].t1<3)return &rh[j]; return 0; }
 // RISK, 0-100: how likely an alert is police. Band first (laser and Ka are almost never anything else; K is mostly
@@ -1566,10 +1569,11 @@ static void radar_update(const Car*c){ double mph=car_mph(c);
   ra_now_n=0;
   for(int i=0;i<c->ds1_n&&i<DS1_AN&&c->ds1==DS1_CONNECTED;i++){ const Ds1Alert*a=&c->ds1_a[i]; RHist*h=rh_of(c,a); ra_now[ra_now_n++]=*a;
     if(!h){ if(rh_n<RH_N)rh_n++; memmove(rh+1,rh,(rh_n-1)*sizeof*rh); h=&rh[0]; memset(h,0,sizeof*h);
-      snprintf(h->band,sizeof h->band,"%s",a->band); snprintf(h->freq,sizeof h->freq,"%s",a->freq); h->t0=h->t1=c->t; h->first=a->rssi; h->minmph=1e9;
+      snprintf(h->band,sizeof h->band,"%s",a->band); snprintf(h->freq,sizeof h->freq,"%s",a->freq); h->t0=h->t1=c->t; h->first=a->rssi; h->minmph=1e9; h->spot=-1; rt[rt_i++%RT_N]=c->t;
       if(gps_fresh(c)){ int k=sp_find(c,a->band,a->freq); if(k<0)k=sp_add(c,a->band,a->freq);
-        if(k>=0){ Spot*s=&sp[k]; h->before=s->n; h->locked=s->locked; if(c->t-s->seen>600){ s->n++; s->seen=c->t; sp_dirty=1; } } } }
-    h->t1=c->t; if(mph>=0&&mph<h->minmph)h->minmph=mph; } }
+        if(k>=0){ Spot*s=&sp[k]; h->spot=k; h->before=s->n; h->locked=s->locked; if(c->t-s->seen>600){ s->n++; s->seen=c->t; sp_dirty=1; } } } }
+    h->t1=c->t; if(mph>=0&&mph<h->minmph)h->minmph=mph;
+    if(h->spot>=0&&h->spot<sp_n){ char w[4]; int r=risk(a,h,w,0); if(r>sp[h->spot].maxr){ sp[h->spot].maxr=r; sp_dirty=1; } } } }
 static void radar_lock_now(void){
   for(int i=0;i<ra_now_n;i++){ const Ds1Alert*a=&ra_now[i];
     for(int j=0;j<rh_n;j++)if(!strcmp(a->band,rh[j].band)&&!strcmp(a->freq,rh[j].freq)&&T-rh[j].t1<3)rh[j].locked=1; }
@@ -1667,13 +1671,30 @@ static int radar_input(int code){
   if(code==IN_PRESS){ pending_action=ACT_RADAR_MUTE; return 1; }
   if(code==IN_TILT_DOWN){ if(ra_now_n){ radar_lock_now(); ra_lock_req=1; pending_action=ACT_RADAR_LOCK; } return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_UP; }
-// ALERTS: the link and the DS1's volume on top; the alert (or why there is none) left, a camera ahead right
+// AREA RISK, between alerts: places near here (within a mile, nearer counts more) where an alert once scored HIGH
+// (60+) and was not locked out. Only our own drives so far; an outside list of enforcement spots could add to it later.
+static int area_r=-1, area_n; static double area_t=-1;
+static int area_risk(const Car*c){
+  if(c->t-area_t<1&&area_t>=0)return area_r; area_t=c->t;
+  if(!gps_fresh(c)){ area_r=-1; return area_r; }
+  double w=0; area_n=0;
+  for(int i=0;i<sp_n;i++){ if(sp[i].locked||sp[i].maxr<60)continue; double d=sp_dist(c->gps_lat,c->gps_lon,sp[i].lat,sp[i].lon); if(d>=1609)continue;
+    area_n++; w+=(1-d/1609)*sp[i].maxr/100.0; }
+  int r=(int)(10+40*w+0.5); area_r=r>100?100:r; return area_r; }
+// ALERTS: the link and the DS1's volume on top; the alert, or ALL CLEAR with the AREA RISK, below; a camera panel at
+// the right only while the DS1 says a camera is ahead
+static void risk_box(int x,int y,const char*title,int rk,Col around){ char b[24];
+  rect(x-8,y-4,198,196,around); rrect(x-2,y,186,184,16,BG);
+  if(rk<0){ rrect(x+3,y+5,176,174,12,PANEL); text_c(&FONT_SML,x+91,y+46,title,170); fit_c(&FONT_MED,x+91,y+104,"--",170,160); text_c(&FONT_SML,x+91,y+150,"NO GPS",150); return; }
+  rrect(x+3,y+5,176,174,12,risk_col(rk)); text_c(&FONT_SML,x+91,y+46,title,16); fit_c(&FONT_MED,x+91,y+104,risk_word(rk),16,160);
+  snprintf(b,sizeof b,"%d OF 100",rk); text_c(&FONT_SML,x+91,y+150,b,16); }
 static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF||c->ds1>DS1_FAILED?DS1_FAILED:c->ds1, on=st==DS1_CONNECTED;
   if(ra_drawn_page!=ra_page)radar_enter();
   if(ra_page==1){ ds_draw(c); header(c); return; }
   int n=on?(c->ds1_n<0?0:c->ds1_n>DS1_AN?DS1_AN:c->ds1_n):0, top=0;
   for(int i=1;i<n;i++)if(c->ds1_a[i].loud>c->ds1_a[top].loud||(c->ds1_a[i].loud==c->ds1_a[top].loud&&c->ds1_a[i].rssi>c->ds1_a[top].rssi))top=i;   // the loudest, then strongest
-  const Ds1Alert*a=n?&c->ds1_a[top]:0; const RHist*h=a?rh_of(c,a):0; char why[160]=""; int rk=a?risk(a,h,why,sizeof why):0;
+  const Ds1Alert*a=n?&c->ds1_a[top]:0; const RHist*h=a?rh_of(c,a):0; char why[160]=""; int rk=a?risk(a,h,why,sizeof why):on?area_risk(c):0;
+  int cam=on&&c->ds1_cam[0], over=cam&&!strcmp(c->ds1_flag,"OVERSPEED"), R=cam?828:1220;   // R: the main panel's right edge
   snprintf(k,sizeof k,"%d|%d|%d",st,c->ds1_mute,c->ds1_volume);                               // the status line
   if(strcmp(k,ra_kst)){ strcpy(ra_kst,k); rect(0,66,W,50,BG);
     static const char*SN[]={"RADAR OFF","LOOKING FOR THE DS1","DS1 CONNECTED","RADAR PROGRAM STOPPED"};
@@ -1681,37 +1702,40 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
     if(on&&c->ds1_mute==DS1M_VOLUME)text_r(&FONT_SML,1220,100,"MUTED: VOLUME 0 UNTIL IT ENDS",235);
     else if(on&&c->ds1_volume>=0){ snprintf(b,sizeof b,"VOLUME %d",c->ds1_volume); text_r(&FONT_SML,1220,100,b,c->ds1_volume?170:235); } }
   // the main panel: the alert now, or why there is none
-  if(a)snprintf(k,sizeof k,"A|%s|%s|%d",a->band,a->freq,a->loud); else snprintf(k,sizeof k,"S|%d|%d",st,c->ds1_alerts);
-  if(strcmp(k,ra_kmain)){ strcpy(ra_kmain,k); ra_krisk[0]=ra_krow[0]=0; rect(54,120,780,320,BG);
+  int recent=0; for(int i=0;i<RT_N;i++)if(rt[i]>0&&c->t-rt[i]<RECENT_S)recent++;
+  if(a)snprintf(k,sizeof k,"A|%s|%s|%d|%d",a->band,a->freq,a->loud,cam); else snprintf(k,sizeof k,"S|%d|%d|%d",st,recent,cam);
+  if(strcmp(k,ra_kmain)){ strcpy(ra_kmain,k); ra_krisk[0]=ra_krow[0]=0; rect(54,120,1172,320,BG); ra_kcam[0]=0;
     if(!a){ static const char*BIG[]={"RADAR IS OFF","LOOKING FOR THE DS1","ALL CLEAR","THE RADAR PROGRAM STOPPED"};
       static const char*SUB[]={"TURN IT ON IN SETTINGS > RADAR","IS IT ON AND IN THE CAR?  TRIES EVERY 45 S",0,"ds1test QUIT OR IS MISSING: SEE gauge.log"};
-      rrect(60,126,768,306,16,PANEL); text_c(&FONT_MED,444,270,BIG[st],st==DS1_CONNECTED?220:200);
-      if(SUB[st])snprintf(b,sizeof b,"%s",SUB[st]); else snprintf(b,sizeof b,"%d ALERT%s THIS DRIVE",c->ds1_alerts,c->ds1_alerts==1?"":"S");
-      text_c(&FONT_SML,444,320,b,150); }
+      int cx=on?(60+R-210)/2:(60+R)/2; rrect(60,126,R-60,306,16,PANEL); text_c(&FONT_MED,cx,250,BIG[st],on?220:200);
+      if(SUB[st])snprintf(b,sizeof b,"%s",SUB[st]); else if(!recent)snprintf(b,sizeof b,"NO ALERTS IN THE LAST %d MIN",RECENT_S/60);
+      else snprintf(b,sizeof b,"%d ALERT%s IN THE LAST %d MIN",recent,recent==1?"":"S",RECENT_S/60);
+      text_c(&FONT_SML,cx,300,b,150); }
     else { Col bc=band_col(a->band); char f[12]; snprintf(f,sizeof f,"%.6s",a->freq);
-      rrect(60,126,768,306,16,a->loud?bc:PANEL); rrect(84,146,150,58,12,a->loud?BG:bc); text_c(&FONT_MED,159,190,a->band,a->loud?235:16);
-      fit_l(&FONT_SML,256,168,band_note(a),a->loud?16:200,556);
+      rrect(60,126,R-60,306,16,a->loud?bc:PANEL); rrect(84,146,150,58,12,a->loud?BG:bc); text_c(&FONT_MED,159,190,a->band,a->loud?235:16);
+      fit_l(&FONT_SML,256,168,band_note(a),a->loud?16:200,R-12-256);
       if(has_freq(a->freq)){ double kk=0.72; int w=(int)(text_w(&FONT_BIG,f)*kk); text_kc(&FONT_BIG,84+w/2,380,f,a->loud?16:150,kk); text(&FONT_MED,84+w+12,380,"GHZ",a->loud?16:150); }
       else text(&FONT_MED,84,350,"LIGHT, NOT RADIO",a->loud?16:150); } }
-  if(a){ snprintf(k,sizeof k,"%d|%d",rk,a->loud);                                          // the RISK box
-    if(strcmp(k,ra_krisk)){ strcpy(ra_krisk,k); Col pc=a->loud?band_col(a->band):PANEL; rect(622,226,198,196,pc);
-      rrect(628,230,186,184,16,BG); rrect(633,235,176,174,12,risk_col(rk)); text_c(&FONT_SML,721,276,"RISK",16); fit_c(&FONT_MED,721,334,risk_word(rk),16,160);
-      snprintf(b,sizeof b,"%d OF 100",rk); text_c(&FONT_SML,721,380,b,16); }
-    snprintf(k,sizeof k,"%s%s",a->loud?"":"MUTED   ",why);                                 // what made the risk
-    if(strcmp(k,ra_krow)){ strcpy(ra_krow,k); rect(256,176,560,32,a->loud?band_col(a->band):PANEL); fit_l(&FONT_SML,256,198,k,a->loud?16:170,556); } }
-  // the camera panel: from the DS1's GPS database
-  snprintf(k,sizeof k,"%d|%s|%d|%d|%s",on,c->ds1_cam,c->ds1_cam_dist,c->ds1_cam_limit,c->ds1_flag);
-  if(strcmp(k,ra_kcam)){ strcpy(ra_kcam,k); int cam=on&&c->ds1_cam[0], over=on&&!strcmp(c->ds1_flag,"OVERSPEED");
-    rect(846,120,380,320,BG); rrect(852,126,368,306,16,cam?(over?RED:AMB):PANEL);
-    if(cam){ fit_c(&FONT_MED,1036,220,cam_name(c->ds1_cam),16,340);
-      if(c->ds1_cam_dist!=NOVAL){ snprintf(b,sizeof b,"%d AHEAD",c->ds1_cam_dist); fit_c(&FONT_MED,1036,290,b,16,340); }
-      if(c->ds1_cam_limit!=NOVAL&&c->ds1_cam_limit>0){ snprintf(b,sizeof b,"LIMIT %d%s",c->ds1_cam_limit,over?":  TOO FAST":""); text_c(&FONT_SML,1036,350,b,16); } }
-    else { text_c(&FONT_MED,1036,270,on?"NO CAMERAS":"CAMERAS",on?170:110); text_c(&FONT_SML,1036,318,"IN THE DS1'S DATABASE",110);
-      if(on&&!strcmp(c->ds1_flag,"LOWBATT"))text_c(&FONT_SML,1036,380,"THE DS1 SAYS: LOW BATTERY",235); } }
+  if(a||on){ int ar=a?rk:area_r; snprintf(k,sizeof k,"%d|%d|%d",ar,a?a->loud:2,area_n);        // the RISK box, and what made it
+    if(strcmp(k,ra_krisk)){ strcpy(ra_krisk,k); risk_box(R-198,230,a?"RISK":"AREA RISK",ar,a?(a->loud?band_col(a->band):PANEL):PANEL);
+      if(!a){ rect(84,340,R-310,40,PANEL);
+        if(ar<0)snprintf(b,sizeof b,"AREA RISK NEEDS THE CAR'S GPS");
+        else if(!area_n)snprintf(b,sizeof b,"NO HIGH-RISK ALERTS WITHIN A MILE BEFORE");
+        else snprintf(b,sizeof b,"%d HIGH-RISK PLACE%s WITHIN A MILE",area_n,area_n==1?"":"S");
+        fit_c(&FONT_SML,(60+R-210)/2,368,b,130,R-330); } }
+    if(a){ snprintf(k,sizeof k,"%s%s",a->loud?"":"MUTED   ",why);
+      if(strcmp(k,ra_krow)){ strcpy(ra_krow,k); rect(256,176,R-268,32,a->loud?band_col(a->band):PANEL); fit_l(&FONT_SML,256,198,k,a->loud?16:170,R-218-256); } } }
+  // the camera panel, only while one is ahead (the DS1's GPS database)
+  snprintf(k,sizeof k,"%d|%s|%d|%d|%d",cam,c->ds1_cam,c->ds1_cam_dist,c->ds1_cam_limit,over);
+  if(cam&&strcmp(k,ra_kcam)){ strcpy(ra_kcam,k); rect(846,120,380,320,BG); rrect(852,126,368,306,16,over?RED:AMB);
+    fit_c(&FONT_MED,1036,220,cam_name(c->ds1_cam),16,340);
+    if(c->ds1_cam_dist!=NOVAL){ snprintf(b,sizeof b,"%d AHEAD",c->ds1_cam_dist); fit_c(&FONT_MED,1036,290,b,16,340); }
+    if(c->ds1_cam_limit!=NOVAL&&c->ds1_cam_limit>0){ snprintf(b,sizeof b,"LIMIT %d%s",c->ds1_cam_limit,over?":  TOO FAST":""); text_c(&FONT_SML,1036,350,b,16); } }
   // the footer
-  snprintf(k,sizeof k,"%d",a?1:0);
+  snprintf(k,sizeof k,"%d|%d",a?1:0,on&&!strcmp(c->ds1_flag,"LOWBATT"));
   if(strcmp(k,ra_kfoot)){ strcpy(ra_kfoot,k); rect(0,446,W,34,BG);
-    text(&FONT_SML,60,470,a?"PRESS OR HANG-UP: MUTE.   TILT DOWN OR HANG-UP TWICE: LOCK OUT":"HANG-UP: MUTE, TWICE: LOCK OUT.   TILT RIGHT: DETECTOR SETTINGS",a?235:110); }
+    text(&FONT_SML,60,470,a?"PRESS OR HANG-UP: MUTE.   TILT DOWN OR HANG-UP TWICE: LOCK OUT":"HANG-UP: MUTE, TWICE: LOCK OUT.   TILT RIGHT: DETECTOR SETTINGS",a?235:110);
+    if(k[2]=='1')text_r(&FONT_SML,1220,470,"DS1: LOW BATTERY",235); }
   header(c); }
 static void icon_radar(int cx,int cy){ rrect(cx-52,cy-4,66,38,8,WHT); rect(cx-44,cy+5,32,14,PANEL);   // a detector and signal bars
   for(int i=0;i<3;i++){ int h=16+i*16; rect(cx+22+i*13,cy+34-h,9,h,i<2?GRN:AMB); } }

@@ -19,7 +19,7 @@ static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP);
   screen_settings_load("developer = on\nradar = on");   // the sim has no stick: developer mode and the radar demo on, without switching them on each load
-  screen_load("spot 40.00899 -99.99562 K 24.1230 5 0\n");   // the made-up loop's door opener, seen on 5 drives before: SEEN HERE on RADAR
+  screen_load("spot 40.00899 -99.99562 K 24.1230 5 0 30\nspot 39.99500 -99.99100 KA 34.7120 2 0 90\n");   // the made-up loop's door opener, seen on 5 drives before (SEEN HERE), and a Ka gun (AREA RISK)
   screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),

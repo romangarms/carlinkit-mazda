@@ -107,7 +107,9 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] DETECTOR SETTINGS page on RADAR: the DS1's settings, read and written one at a time (2026-12-11, simulator)
 - [ ] Car test: does `BTreqMMEM` answer ACK, and does the DS1 then stay quiet there? Does a setting written from the page stick?
 - [ ] Tune the RISK weights against drive logs (and the strength range, so far 1-3)
-- [ ] Later: a speed camera database of our own, and a map app with alerts and cameras on it
+- [x] AREA RISK between alerts, from our places with HIGH alerts within a mile; alerts in the last 15 min (2026-12-11, simulator)
+- [ ] Outside data for AREA RISK: OpenStreetMap speed cameras / enforcement, city citation data; prepared on a computer as a stick file
+- Later: a speed camera database of our own, and a map app with alerts and cameras on it
 
 ## Goofy
 

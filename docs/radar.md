@@ -139,10 +139,12 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
   frequency, strength, loud or muted), the decoded etc line, the mute state and the DS1's volume. `gauge` reads it
   4 times a second into `Car.ds1*`.
 - Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS.
-- ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED) and the DS1's volume; the
-  loudest alert in a panel coloured by band (Ka and laser red, K and X amber), the frequency in big digits, a line on
-  what the band usually is, a RISK box and what made the score; a camera from the DS1's GPS database (type, distance,
-  limit; red when the DS1 says OVERSPEED). The DS1's heading, speed and altitude are not shown: the car has them.
+- ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED) and the DS1's volume.
+  During an alert: the loudest one in a panel coloured by band (Ka and laser red, K and X amber), the frequency in
+  big digits, a line on what the band usually is, a RISK box and what made the score. Between alerts: ALL CLEAR, the
+  alerts in the last 15 minutes, and an AREA RISK box. A camera panel shows at the right only while the DS1's GPS
+  database has a camera ahead (type, distance, limit; red when the DS1 says OVERSPEED). The DS1's heading, speed and
+  altitude are not shown: the car has them.
 - The Ka notes (33.8, 34.7, 35.5) are the usual police radar frequencies. K says door openers, car sensors or
   police: the DS1 cannot tell, and car77's K alerts were almost certainly not police.
 - With the key file, no scan is needed: the address comes from the file. Without `ds1key.txt` it would scan and
@@ -168,13 +170,25 @@ The line above the box lists what went into it. The weights are a first guess, t
 Frequency alone does not separate K police radar from door openers and car sensors: they share 24.05-24.25 GHz,
 and guns may drift ±100 MHz from 24.125 or 24.150. So K starts low and the behaviour decides.
 
+### Area risk
+
+Between alerts, AREA RISK = 10 + 40 x the sum over our places within a mile where an alert once scored HIGH (60+)
+and that are not locked out, each weighted by (1 - distance / 1 mile) x its highest risk / 100; at most 100. It is
+worked out once a second and needs the car's GPS. It only knows our own drives so far.
+
+Highway Radar's road risk comes from crowdsourced police reports (its own users and, by forum accounts, Waze)
+over the last 365 days, by place, time of day and weekday within about 3 miles; that data is not public. Possible
+outside sources for us later, as a file on the stick added to the sum: OpenStreetMap's speed cameras and
+enforcement points (public, ODbL), and cities' open traffic-citation data where published. The dongle has no
+internet in the car, so any of it would be prepared on a computer.
+
 ### Places (seen here before)
 
 The car's GPS (NMEA `$GPRMC` from the head unit, once a second) reaches `gauge` through `mitm` (`G` messages).
 When an alert starts, `screens.c` looks for a place within 200 m with the same band and a frequency within
 12 MHz; it adds one or counts the visit (at most once per 10 minutes). Up to 400 places; when full, the least seen
 unlocked one goes. They are kept with the fuel totals in `trips.txt` on the stick as
-`spot <lat> <lon> <band> <GHz> <times> <locked>`. These are real positions: keep `trips.txt` out of the repo.
+`spot <lat> <lon> <band> <GHz> <times> <locked> <highest risk>`. These are real positions: keep `trips.txt` out of the repo.
 DETECTOR SETTINGS > FORGET OUR PLACES (press twice) empties the list.
 
 ### Lockouts (mute memory)
