@@ -57,11 +57,11 @@
         </div>
         <div>
           <div class="keys"><button data-in="111">◀ Tilt left</button><button data-in="112">Tilt right ▶</button></div>
-          <div class="keys"><button data-in="106">Back</button><button data-in="200">Home</button><button data-in="65537">Nav</button><button data-in="65538">Media</button></div>
+          <div class="keys"><button id="back" title="Hold 5 s: EJECT, as in the car">Back</button><button data-in="200">Home</button><button data-in="65537">Nav</button><button data-in="65538">Media</button></div>
         </div>
       </div>
       <p class="hint">Keys: <kbd>←</kbd><kbd>→</kbd> or mouse wheel over the screen turn · <kbd>↑</kbd><kbd>↓</kbd> tilt up/down · <kbd>,</kbd> <kbd>.</kbd> tilt left/right · <kbd>Enter</kbd> press · <kbd>Backspace</kbd> back · <kbd>H</kbd> <kbd>N</kbd> <kbd>M</kbd> Home, Nav, Media.<br>
-      <kbd>H</kbd> opens the app grid; <kbd>Backspace</kbd> goes back a level. In the car, holding call decline switches between CarPlay and these screens; call and track-skip buttons always go to the phone.</p>
+      <kbd>H</kbd> opens the app grid; <kbd>Backspace</kbd> goes back a level; holding it (or the Back button) 5 s opens EJECT, as in the car. In the car, holding call decline switches between CarPlay and these screens; call and track-skip buttons always go to the phone.</p>
       <div id="log"></div>
     </section>
 
@@ -135,7 +135,7 @@
   }
 
   // ---- the commander
-  var NAMES = { 100: "turn left", 101: "turn right", 104: "press", 105: "release", 106: "back", 200: "home", 65537: "nav", 65538: "media", 111: "tilt left", 112: "tilt right", 113: "tilt up", 114: "tilt down" };
+  var NAMES = { 100: "turn left", 101: "turn right", 104: "press", 105: "release", 106: "back", 200: "home", 65537: "nav", 65538: "media", 65540: "back held 5 s (EJECT)", 111: "tilt left", 112: "tilt right", 113: "tilt up", 114: "tilt down" };
   var lines = [];
   function send(code) {
     if (!x) return;
@@ -144,7 +144,7 @@
     logAction();
   }
   // what the screen asked the dongle to do, after an input or a frame; the simulator itself answers 3 and 4
-  var ACTS = { 1: " (back to CarPlay)", 2: " (read trouble codes)", 3: " (clear trouble codes)", 4: " (start doom again)", 5: " (stop CarPlay for screen mirroring)" };
+  var ACTS = { 1: " (back to CarPlay)", 2: " (read trouble codes)", 3: " (clear trouble codes)", 4: " (start doom again)", 5: " (stop CarPlay for screen mirroring)", 7: " (eject: make the stick read-only)", 8: " (undo eject)" };
   function logAction(quiet) {
     var act = x.sim_action(); if (!act && quiet) return; if (act) lines.unshift("-> the screen asked the dongle to run action " + act + (ACTS[act] || ""));
     lines.length = Math.min(lines.length, 5); $("log").textContent = lines.join("\n");
@@ -153,7 +153,14 @@
   var down = false;
   function press(on) { if (on === down) return; down = on; send(on ? 104 : 105); }
   $("press").addEventListener("mousedown", function () { press(true); });
-  window.addEventListener("mouseup", function () { press(false); });
+  // Back: the car sends 106 on the press; mitm times the hold from the car's own log and sends 0x10004 after 5 s
+  var backTimer = 0;
+  function back(on) {
+    if (on) { if (backTimer) return; send(106); backTimer = setTimeout(function () { backTimer = -1; send(65540); }, 5000); }
+    else if (backTimer) { if (backTimer > 0) clearTimeout(backTimer); backTimer = 0; }
+  }
+  $("back").addEventListener("mousedown", function () { back(true); });
+  window.addEventListener("mouseup", function () { press(false); back(false); });
   $("c").addEventListener("wheel", function (e) { e.preventDefault(); send(e.deltaY > 0 ? 101 : 100); }, { passive: false });
   window.addEventListener("keydown", function (e) {
     if (served && (e.ctrlKey || e.metaKey) && e.key === "b") { e.preventDefault(); rebuild(); return; }
@@ -161,9 +168,10 @@
     if (e.target && e.target.tagName === "INPUT" && e.target.type === "text") return;
     var k = { ArrowLeft: 100, ArrowRight: 101, ArrowUp: 113, ArrowDown: 114, ",": 111, ".": 112, Backspace: 106, h: 200, n: 65537, m: 65538 }[e.key];
     if (e.key === "Enter") { if (!e.repeat) press(true); e.preventDefault(); return; }
+    if (e.key === "Backspace") { if (!e.repeat) back(true); e.preventDefault(); return; }
     if (k) { send(k); e.preventDefault(); }
   });
-  window.addEventListener("keyup", function (e) { if (e.key === "Enter") press(false); });
+  window.addEventListener("keyup", function (e) { if (e.key === "Enter") press(false); if (e.key === "Backspace") back(false); });
 
   // A crash inside the screen code (say, drawing outside the picture) stops the module until the next build.
   function trap(e) { errors.run = "The screen code crashed: " + e + (served ? "\nFix it and save; the next build starts again." : "\nFix it, run sim/build.sh, then reload."); showErr(); x = null; }
