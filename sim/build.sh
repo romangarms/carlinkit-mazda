@@ -6,4 +6,5 @@
 # Needs python3 with `pip install ziglang` (the same compiler the dongle builds use), or ZIG=<command>.
 set -e
 cd "$(dirname "$0")/.."
-exec "${PYTHON:-python3}" sim/serve.py --build
+. tools/zigenv.sh
+exec $PYTHON sim/serve.py --build

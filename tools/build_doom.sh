@@ -4,7 +4,7 @@
 # Needs git, python3 with `pip install ziglang` (override with ZIG=..., PYTHON=...). Output: build/doom, build/doom_host
 set -e
 cd "$(dirname "$0")/.."; mkdir -p build; B=$PWD/build
-ZIG=${ZIG:-python3 -m ziglang}; PYTHON=${PYTHON:-python3}
+. tools/zigenv.sh
 REV=e257a09527062bfb986b6e5e0780839b6cbd5b71
 D=$B/doomgeneric
 [ -d $D ] || git clone -q https://github.com/ozkl/doomgeneric.git $D

@@ -5,10 +5,7 @@
 # Needs git, make, perl and python3 with `pip install ziglang`. OpenSSL takes a few minutes the first time.
 set -e
 cd "$(dirname "$0")/.."; ROOT=$PWD; B=$ROOT/build/ap; mkdir -p $B/obj; cd $B
-printf '#!/bin/sh\nexec python3 -m ziglang cc -target arm-linux-musleabihf -mcpu=cortex_a7 "$@"\n' > zcc
-printf '#!/bin/sh\nexec python3 -m ziglang ar "$@"\n' > zar
-printf '#!/bin/sh\nexec python3 -m ziglang ranlib "$@"\n' > zranlib
-chmod +x zcc zar zranlib
+. "$ROOT/tools/zigenv.sh"; zig_wrappers .
 
 [ -d UxPlay ] || git clone -q --depth 1 https://github.com/FDH2/UxPlay.git
 [ -d libplist ] || git clone -q --depth 1 https://github.com/libimobiledevice/libplist.git

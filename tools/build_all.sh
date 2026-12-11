@@ -4,6 +4,7 @@
 # The first run downloads and builds x264 and OpenSSL for ARM; allow ten minutes or so.
 set -e
 cd "$(dirname "$0")/.."
+. tools/zigenv.sh                    # picks the Python with ziglang once and exports it to every step
 step(){ echo; echo "== $*"; }
 step "hu, mitm, optest";             tools/build.sh
 step "x264, gauge, encbench";        tools/build_x264_tools.sh

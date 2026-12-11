@@ -4,7 +4,7 @@
 # Needs: bash, tar, openssl, python3. Output: build/U2W_AUTOKIT_Update.img
 set -e
 cd "$(dirname "$0")/.."; mkdir -p build
-python3 - <<'PY'
+${PYTHON:-python3} - <<'PY'
 import tarfile, io, gzip
 data = open('stick/once.sh', 'rb').read().replace(b'\r\n', b'\n')
 buf = io.BytesIO()

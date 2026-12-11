@@ -13,7 +13,9 @@ dongle run our static ARM binaries from RAM (`/tmp`) next to its own firmware. `
 ## Build
 
 All C is cross-compiled with zig (`pip install ziglang`; override with `ZIG=zig`). Scripts are bash; on
-Windows run them from Git Bash or WSL.
+Windows run them from Git Bash or WSL. `tools/zigenv.sh` picks whichever of `python3`, `python`, `py -3` has
+ziglang (on Windows `python3` is often the Store Python without it). libx264 is built once and kept; building it
+needs `make` (WSL, or `winget install ezwinports.make`), relinking `gauge` afterwards does not.
 
     tools/build_all.sh          # everything into build/ (first run fetches/builds x264 + OpenSSL, ~10 min)
     tools/build.sh              # hu, mitm, optest only (fast); also native *_host copies if `cc` exists

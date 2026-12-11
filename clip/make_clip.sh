@@ -23,7 +23,7 @@ else
     -vf "drawtext=text='INJECTED BY THE DONGLE':fontsize=64:fontcolor=white:box=1:boxcolor=black@0.7:boxborderw=14:x=(w-text_w)/2:y=150,drawtext=text='frame %{n}':fontsize=44:fontcolor=yellow:box=1:boxcolor=black@0.7:boxborderw=10:x=(w-text_w)/2:y=290,format=yuv420p" \
     $ENC build/src.h264
 fi
-python3 clip/h264_retarget.py build/src.h264 "$REF" build/test.h264
+${PYTHON:-python3} clip/h264_retarget.py build/src.h264 "$REF" build/test.h264
 # self-check: the re-headed clip must decode to exactly the same pictures as the source
 a=$(ffmpeg -hide_banner -loglevel error -i build/src.h264 -f md5 -); b=$(ffmpeg -hide_banner -loglevel error -i build/test.h264 -f md5 -)
 [ "$a" = "$b" ] && echo "check passed: build/test.h264 decodes identically to the source" || { echo "CHECK FAILED: decoded pictures differ"; exit 1; }
