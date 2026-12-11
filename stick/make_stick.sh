@@ -21,8 +21,12 @@ echo "start-up image and tools:"
 put "$(pick U2W_AUTOKIT_Update.img)" "$S/U2W_AUTOKIT_Update.img"
 for f in hu mitm gauge airmirror optest ds1test encbench doom test.h264; do put "$(pick $f)" "$S/tools/$f"; done
 put tools/desk.sh "$S/tools/desk.sh"
-# RADAR's speed-crash map, if tools/crash_heat.py made one (public CHP crash data; regenerate rather than commit)
-[ -f build/risk.txt ] && put build/risk.txt "$S/risk.txt"
+# RADAR's area risk map, if tools/risk_map.py made one (public data; regenerate rather than commit): the tiles
+# replace whatever map is there; risk.txt is the old California-only map
+if ls build/risk/*.rsk >/dev/null 2>&1; then
+  rm -rf "$S/risk" "$S/risk.txt"; mkdir -p "$S/risk"; cp build/risk/*.rsk "$S/risk/"
+  echo "  risk map: $(ls "$S/risk" | wc -l | tr -d ' ') tiles"
+fi
 
 # SSH server: a static dropbear from ludwig-v's repository (not ours to redistribute, so it is fetched)
 if [ ! -s "$S/ssh/dropbear" ]; then

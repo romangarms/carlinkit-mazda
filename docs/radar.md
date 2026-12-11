@@ -176,26 +176,58 @@ and guns may drift ±100 MHz from 24.125 or 24.150. So K starts low and the behav
 
 ### Area risk
 
-Between alerts, AREA RISK = the speed-crash heat at this point x 0.9 (at least 10), plus 40 x the sum over our
+Between alerts, AREA RISK = the area risk map's score at this point x 0.9 (at least 10), plus 40 x the sum over our
 places within a mile where an alert once scored HIGH (60+) and that are not locked out, each weighted by
 (1 - distance / 1 mile) x its highest risk / 100; at most 100. Worked out once a second; it needs the car's GPS.
 
-**The speed-crash heat** comes from CHP's California Crash Reporting System (CCRS) on data.ca.gov: every reported
-crash in the state with its position and primary collision factor, public domain, a file a year from 2016.
-`tools/crash_heat.py` (run on a computer; the dongle has no internet in the car) takes the crashes blamed on speed
-(Vehicle Code 22350 unsafe speed, 22348/22349/22356 over the limit, 22406 trucks, 23103/23104 reckless), counts them
-on a 300 m grid, smooths each point over a mile, and scores it 100 x sqrt(heat / the state's busiest 1%), at most
-100; points under 20 are left out. A linear scale let city freeways (traffic volume) swamp everything: the Hwy 17
-summit scored 16 against 100 for I-405. With the square root, 2019-2025 (680,000 speed crashes, 247,000 points,
-7.6 MB): Hwy 17 summit 40 and Laurel Curve 38 (MEDIUM once x 0.9), Hwy 1 at Soquel 90, I-880 in Oakland 58, I-405 in
-Los Angeles 100, Big Sur nothing. Weighting crashes by injuries and deaths changed almost nothing. The output, `build/risk.txt`, is sorted by latitude, one point a line:
-`risk <lat> <lon> <score> <speed crashes within a mile>`. `make_stick.sh` copies it to the stick; `gauge` reads it at
-start, after the OBD thread, since parsing it takes a few seconds (`crash map read: N KB in S s`), and RADAR finds the nearest point within 250 m by a binary search on latitude.
-The raw downloads stay on the computer in `build/ccrs/speed-<year>.json` (position, county, time, weekday, cited,
-cause, road, freeway, injured, killed), for other cuts later, such as by time of day.
+**The area risk map** covers the whole US. `tools/risk_map.py` makes it on a computer (the dongle has no internet in
+the car) from four public sources, downloaded once into `build/` (about 3 GB, mostly HPMS):
 
-Speed crashes are not tickets: they show where people speed and crash, which is where CHP has reason to patrol
-(Hwy 17 has its own CHP enforcement program for that reason). Ticket locations are not public in California: the
+- **CCRS**, CHP's California Crash Reporting System on data.ca.gov: every reported California crash with its
+  position and primary collision factor. We take those blamed on speed (Vehicle Code 22350 unsafe speed,
+  22348/22349/22356 over the limit, 22406 trucks, 23103/23104 reckless): 680,000 in 2019-2025.
+- **FARS**, NHTSA's Fatality Analysis Reporting System: every fatal crash in the US with its position. We take those
+  where a driver was speeding (SPEEDREL 2-5): 114,000 in 2013-2024, about 10,000 a year. 2025 is not out yet.
+- **HPMS**, FHWA's Highway Performance Monitoring System 2024: traffic (AADT) on every road segment, all states,
+  one 2.6 GB file geodatabase. Read with `pyogrio` and `shapely` (pip). The national feature service has the same
+  data but times out on filtered queries.
+- **Census of Governments 2022**: every local government's fines and forfeits (item U30), with the Gazetteer for
+  where each one is and how big. 1,657 towns, townships and counties collect over $50 a resident.
+
+Each 309 m cell gets a crash part and a fines part:
+
+- California: the higher of two scores, both from speed crashes smoothed over a mile. The count,
+  100 x sqrt(crashes / the state's busiest 1% of road cells), says where many speed crashes happen; on its own it
+  follows traffic. The rate, crashes per vehicle-km against the state's rate (shrunk toward it where traffic is
+  light), says where speeding crashes are out of proportion to traffic: 50 x log2(rate). Most roads are near the
+  state's rate (90% under 1.7 times it).
+- Elsewhere: FARS crashes smoothed over 3 miles, 100 x sqrt(heat / the busiest 1% of road cells). Too few for a rate:
+  divided by traffic, FARS agreed with the CCRS rate only 0.1-0.25 (rank correlation) in California, against 0.56-0.60
+  for plain counts.
+- Fines: 40 x log2($ a resident / 50) inside a disc as large as the town's land area plus half a mile ($100 a year
+  scores 40, $200 80); counties 0.6 of that. The top: Linndale OH, McCook IL, Mounds IL, Newburgh Heights OH,
+  Sycamore GA, Lenox GA, Valley Brook OK. Fines include parking and court fines, so parking towns (Beverly Hills,
+  Santa Monica) score too, and most California cities collect little since the courts keep traffic fines.
+
+The sum is then stretched by driving: over all vehicle-km, 70% of driving scores under 34, 20% 34-66 and the
+riskiest 10% 67-100, separately for California and the rest. Times 0.9 that is LOW / MEDIUM / HIGH for 70 / 20 / 10%
+of driving. Without the stretch a third of all driving came out HIGH: city roads all beat the busiest 1% of cells.
+The run of 2026-12-11: Hwy 17 summit 10, Laurel Curve 19, Hwy 1 at Soquel 43, I-880 in Oakland 34, I-405 at Sepulveda
+49, Big Sur 0, I-5 at Coalinga 5; I-75 at Lenox GA 96, Valley Brook OK 100, I-95 at Darien GA 78, I-80 in Wyoming 0.
+HIGH driving is mostly city freeways (New York, Chicago, Houston, Dallas, Phoenix, Los Angeles) and fine-heavy towns.
+
+The map is whole-degree tiles, `build/risk/<lat>_<lon>.rsk` named by the south-west corner: 360 x 360 cells of 1/360
+degree, row 0 at the south, one byte each, run-length coded after "RSK1" as pairs (run 1-255, score). 973 tiles,
+27 MB; a run takes about 50 s once the downloads and `build/hpms/exposure.npz` (traffic per cell, 10 million cells)
+are there, `--check` prints the places above only. `make_stick.sh` copies the tiles to `risk/` on the stick. Once a
+second while the GPS is fresh, `gauge` reads the 3 x 3 tiles around the car that it does not hold yet
+(`risk map: tile 37_-122 read in N ms`); `screens.c` keeps 12, about 1.5 MB, and looks a score up by row and column.
+The raw downloads stay in `build/ccrs/speed-<year>.json` (position, county, time, weekday, cited, cause, road,
+freeway, injured, killed) and `build/fars/speed-<year>.json` (position, state, hour, weekday, road class), for other
+cuts later, such as by time of day.
+
+Speed crashes are not tickets: they show where people speed and crash, which is where police have reason to patrol
+(Hwy 17 has its own CHP enforcement program, yet its speed-crash rate per vehicle-km is about the state's). Ticket locations are not public in California: the
 state's stop data (RIPA) gives only the closest city. Highway Radar's road risk comes from crowdsourced police
 reports, which its documentation says are read from Waze by pointing it at waze.com, against Waze's terms.
 

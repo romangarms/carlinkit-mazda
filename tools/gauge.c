@@ -554,11 +554,6 @@ static Car view;                                      // the main thread's copy 
 static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt",*trips_w; static double save_at;
 // The fuel totals on the stick: written to a new file, synced, then renamed over the old one, so pulling the power
 // mid-write leaves the previous copy.
-// RADAR's speed-crash heat (tools/crash_heat.py): read once at start, a few MB for all of California
-static void risk_load(void){ FILE*f=fopen("/mnt/UPAN/risk.txt","r"); if(!f){ LOG("no /mnt/UPAN/risk.txt: AREA RISK has no crash map"); return; }
-  fseek(f,0,SEEK_END); long n=ftell(f); fseek(f,0,SEEK_SET); char*b=n>0?malloc(n+1):0;
-  if(b&&fread(b,1,n,f)==(size_t)n){ b[n]=0; double t=now(); screen_risk_load(b); LOG("crash map read: %ld KB in %.1f s",n/1024,now()-t); }
-  free(b); fclose(f); }
 static void totals_load(void){ static char b[32768]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); return; }
   size_t n=fread(b,1,sizeof b-1,f); fclose(f); b[n]=0; screen_load(b); LOG("fuel totals read from %s",trips); }
 static int quiet;                                     // the engine is off: write as little as possible to the stick (quiet_step)
@@ -675,6 +670,21 @@ static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid
 static double g_t, g_lat, g_lon, g_kn, g_co;                 // the car's GPS from mitm ('G'), g_t on now()'s clock
 static pid_t rpid; static int r_state, r_alerts; static char r_last[48]; static Car rc;   // the radar detector (ds1_start, below); rc: its fields of Car
 static void ds1_poll(void);
+// RADAR's area risk map (tools/risk_map.py): whole-degree tiles in /mnt/UPAN/risk/<lat>_<lon>.rsk, "RSK1" then
+// run-length pairs (run 1-255, score). Once a second while the GPS is fresh, the 3 x 3 tiles around the car that
+// the screens do not hold yet are read and handed over; a missing file is handed over as no map, so it is not tried again.
+static int risk_on; static double risk_t;
+static int risk_read(const char*fn,unsigned char*c){ FILE*f=fopen(fn,"rb"); if(!f)return 0;
+  unsigned char b[4]; int n=0, ok=fread(b,1,4,f)==4&&!memcmp(b,"RSK1",4);
+  while(ok&&fread(b,1,2,f)==2){ if(!b[0]||n+b[0]>RISK_N*RISK_N){ ok=0; break; } memset(c+n,b[1],b[0]); n+=b[0]; }
+  fclose(f); return ok&&n==RISK_N*RISK_N; }
+static void risk_step(void){ static unsigned char c[RISK_N*RISK_N]; static int none_logged;
+  if(!risk_on||g_t<=0||now()-g_t>10||now()-risk_t<1)return; risk_t=now();
+  int la=(int)floor(g_lat), lo=(int)floor(g_lon);
+  for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){ int y=la+dy, x=lo+dx; if(screen_risk_has(y,x))continue;
+    char fn[64]; snprintf(fn,sizeof fn,"/mnt/UPAN/risk/%d_%d.rsk",y,x); double t=now();
+    if(risk_read(fn,c)){ screen_risk_tile(y,x,c); LOG("risk map: tile %d_%d read in %.0f ms",y,x,(now()-t)*1000); }
+    else { screen_risk_tile(y,x,0); if(!dy&&!dx&&!none_logged){ none_logged=1; LOG("risk map: no %s, AREA RISK has no map here",fn); } } } }
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
@@ -685,6 +695,7 @@ static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   memcpy(view.ds1_flag,rc.ds1_flag,sizeof view.ds1_flag); view.ds1_mute=rc.ds1_mute; view.ds1_volume=rc.ds1_volume;
   view.ds1_set_n=r_state==DS1_CONNECTED?rc.ds1_set_n:0; memcpy(view.ds1_set,rc.ds1_set,sizeof view.ds1_set);
   view.gps_t=g_t>0?g_t-t0:-1; view.gps_lat=g_lat; view.gps_lon=g_lon; view.gps_kn=g_kn; view.gps_course=g_co;
+  risk_step();
   fps_apply();                                                                     // SETTINGS > FRAME RATE while it is being turned
   screen_update(&view); { const char*e=screen_event(); if(e)LOG("%s",e); } quiet_step(&view); if(!quiet)stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
@@ -813,7 +824,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   LOG("gauge starting: %g frames/s%s%s",fps,demo?", demo values":"",nobg?", nothing read while hidden":"");
   if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); }   // demo and -o runs neither read nor write them
   { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
-  if(!demo&&!out)risk_load();                                                          // a few seconds for all of California: after OBD has started
+  risk_on=!demo&&!out;                                                                 // the risk map: tiles read as the car moves (risk_step)
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
   if(start_screen&&!screen_select(start_screen))LOG("no screen called %s",start_screen);

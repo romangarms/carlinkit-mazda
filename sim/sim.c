@@ -17,10 +17,17 @@ static Car car;
 static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=-1, wheel_deg; static int has_codes, cleared, brake, ac, lever;
 // what this car answers to 01 00, 01 20, .. 01 80 (logged on the real car)
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
+// a made-up area risk map: a spot of this score, 300 m across, into the tile under it (handed to the screens again each time)
+static void risk_spot(double la,double lo,int score){ static unsigned char c[2][RISK_N*RISK_N]; static int tl[2][2], n;
+  int y0=(int)floor(la), x0=(int)floor(lo), t=0; while(t<n&&(tl[t][0]!=y0||tl[t][1]!=x0))t++;
+  if(t==n){ if(n==2)return; tl[n][0]=y0; tl[n][1]=x0; n++; }
+  int r=(int)((la-y0)*RISK_N), k=(int)((lo-x0)*RISK_N);
+  for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)if(r+dy>=0&&r+dy<RISK_N&&k+dx>=0&&k+dx<RISK_N)c[t][(r+dy)*RISK_N+k+dx]=(unsigned char)score;
+  screen_risk_tile(y0,x0,c[t]); }
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP);
   screen_settings_load("developer = on\nradar = on");   // the sim has no stick: developer mode and the radar demo on, without switching them on each load
   screen_load("spot 40.00899 -99.99562 K 24.1230 5 0 30\nspot 39.99500 -99.99100 KA 34.7120 2 0 90\n");   // the made-up loop's door opener, seen on 5 drives before (SEEN HERE), and a Ka gun (AREA RISK)
-  screen_risk_load("# made-up crash heat around the sim's loop: CCRS 2019-2025\nrisk 39.99500 -99.99100 80 260\nrisk 39.99770 -99.99100 55 180\nrisk 40.00950 -100.00200 30 90\n");
+  risk_spot(39.99500,-99.99100,80); risk_spot(39.99770,-99.99100,55); risk_spot(40.00950,-100.00200,30);   // made-up area risk around the loop
   screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),

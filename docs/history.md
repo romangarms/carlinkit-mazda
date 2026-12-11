@@ -129,6 +129,10 @@ Kept because the dead ends save time.
     twice during an alert locks it out; a second RADAR page reads and writes the DS1's own settings.
 36. **AREA RISK from crash data (2026-12-11)**: between alerts RADAR scores the road itself, from CHP's public crash
     records (every California crash blamed on speed since 2019, smoothed on a 300 m grid) plus our own high-risk places.
+37. **Area risk map for the whole US (2026-12-11)**: `tools/risk_map.py` replaced `crash_heat.py` and risk.txt. California
+    adds FHWA traffic counts (HPMS) to CHP's crashes; elsewhere NHTSA's fatal crashes with a speeding driver (FARS);
+    everywhere, towns and counties that collect a lot of fines per resident (Census of Governments). Whole-degree
+    tiles on the stick, the 3 x 3 around the car in RAM.
 
 ## Open questions
 

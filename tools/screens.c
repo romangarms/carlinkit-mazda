@@ -1674,22 +1674,23 @@ static int radar_input(int code){
   if(code==IN_PRESS){ pending_action=ACT_RADAR_MUTE; return 1; }
   if(code==IN_TILT_DOWN){ if(ra_now_n){ radar_lock_now(); ra_lock_req=1; pending_action=ACT_RADAR_LOCK; } return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_UP; }
-// The speed-crash heat (risk.txt on the stick, made by tools/crash_heat.py from CHP's crash records): a 300 m grid,
-// sorted by latitude, each point a score 0-100 (100 = the state's busiest 1% for crashes blamed on speed, smoothed
-// over a mile; the file's last field, speed crashes within a mile, is not used here). screen_risk_load takes the
-// file's text once at start.
-typedef struct { float lat, lon; uint8_t score; } Heat;
-static Heat*heat; static int heat_n;
-void screen_risk_load(const char*s){ int cap=0; heat_n=0;
-  for(;s&&*s;s=strchr(s,'\n')?strchr(s,'\n')+1:0){ float la,lo; int sc;
-    if(strncmp(s,"risk ",5)||sscanf(s+5,"%f %f %d",&la,&lo,&sc)!=3)continue;
-    if(heat_n==cap){ cap=cap?cap*2:4096; Heat*h=realloc(heat,cap*sizeof*heat); if(!h)return; heat=h; }
-    Heat*h=&heat[heat_n++]; h->lat=la; h->lon=lo; h->score=(uint8_t)(sc<0?0:sc>100?100:sc); } }
-static const Heat*heat_at(double la,double lo){ int a=0,b=heat_n; double dl=250/111320.0, best=250; const Heat*hit=0;   // the nearest point within 250 m
-  while(a<b){ int m=(a+b)/2; if(heat[m].lat<la-dl)a=m+1; else b=m; }
-  for(int i=a;i<heat_n&&heat[i].lat<=la+dl;i++){ double d=sp_dist(la,lo,heat[i].lat,heat[i].lon); if(d<best){ best=d; hit=&heat[i]; } }
-  return hit; }
-// AREA RISK, between alerts: the speed-crash heat here (up to 90), plus our own places within a mile (nearer counts
+// The area risk map (tools/risk_map.py: speed crashes, traffic and fines per resident), one byte a cell of 1/360
+// degree, in whole-degree tiles the platform hands over as the car moves (screen.h). RISK_SLOTS covers the 3 x 3
+// around the car and a few more, so going back and forth over a tile edge does not reload.
+#define RISK_SLOTS 12
+static struct { int lat, lon, held; unsigned last; unsigned char*c; } rmap[RISK_SLOTS]; static unsigned rmap_clock;
+static int rmap_find(int lat0,int lon0){ for(int i=0;i<RISK_SLOTS;i++)if(rmap[i].held&&rmap[i].lat==lat0&&rmap[i].lon==lon0){ rmap[i].last=++rmap_clock; return i; } return -1; }
+int screen_risk_has(int lat0,int lon0){ return rmap_find(lat0,lon0)>=0; }
+void screen_risk_tile(int lat0,int lon0,const unsigned char*cells){ int i=rmap_find(lat0,lon0);
+  if(i<0){ i=0; for(int k=1;k<RISK_SLOTS;k++)if(!rmap[k].held||(rmap[i].held&&rmap[k].last<rmap[i].last))i=k; }   // a free slot, else the one unused longest
+  if(cells){ if(!rmap[i].c)rmap[i].c=malloc(RISK_N*RISK_N); if(!rmap[i].c){ rmap[i].held=0; return; } memcpy(rmap[i].c,cells,RISK_N*RISK_N); }
+  else { free(rmap[i].c); rmap[i].c=0; }
+  rmap[i].lat=lat0; rmap[i].lon=lon0; rmap[i].held=1; rmap[i].last=++rmap_clock; }
+static int heat_at(double la,double lo){ int y0=(int)floor(la), x0=(int)floor(lo), i=rmap_find(y0,x0);   // the map's score here, 0 if none
+  if(i<0||!rmap[i].c)return 0;
+  int r=(int)((la-y0)*RISK_N), k=(int)((lo-x0)*RISK_N); if(r<0)r=0; if(r>=RISK_N)r=RISK_N-1; if(k<0)k=0; if(k>=RISK_N)k=RISK_N-1;
+  return rmap[i].c[r*RISK_N+k]; }
+// AREA RISK, between alerts: the area risk map's score here (up to 90), plus our own places within a mile (nearer counts
 // more) where an alert once scored HIGH (60+) and was not locked out. At least 10.
 static int area_r=-1; static double area_t=-1;
 static int area_risk(const Car*c){
@@ -1698,8 +1699,7 @@ static int area_risk(const Car*c){
   double w=0;
   for(int i=0;i<sp_n;i++){ if(sp[i].locked||sp[i].maxr<60)continue; double d=sp_dist(c->gps_lat,c->gps_lon,sp[i].lat,sp[i].lon); if(d>=1609)continue;
     w+=(1-d/1609)*sp[i].maxr/100.0; }
-  const Heat*h=heat_n?heat_at(c->gps_lat,c->gps_lon):0;
-  int base=h?h->score*9/10:0; if(base<10)base=10;
+  int base=heat_at(c->gps_lat,c->gps_lon)*9/10; if(base<10)base=10;
   int r=(int)(base+40*w+0.5); area_r=r>100?100:r; return area_r; }
 // ALERTS: the link and the DS1's volume on top; the alert, or ALL CLEAR with the AREA RISK, below; a camera panel at
 // the right only while the DS1 says a camera is ahead
