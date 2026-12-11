@@ -25,11 +25,12 @@ The dongle mounts the stick at `/mnt/UPAN`.
 | `U2W_AUTOKIT_Update.img` | `prebuilt/` or `stick/build_image.sh` | Runs `once.sh` on the dongle. The dongle's updater starts it, gets an error back and installs nothing |
 | `authorized_keys` | you | SSH public keys allowed to log in as root, one per line |
 | `ssh/dropbear` | ludwig-v repo, `Custom_Firmware/Scripts/Dropbear/dropbear` | SSH server |
-| `tools/mitm`, `gauge`, `airmirror`, `doom`, `desk.sh`, `test.h264`, `hu`, `optest`, `encbench` | `prebuilt/` or `build/` | Copied to `/tmp` on the dongle and run from there |
+| `tools/mitm`, `gauge`, `airmirror`, `doom`, `desk.sh`, `test.h264`, `hu`, `optest`, `ds1test`, `encbench` | `prebuilt/` or `build/` | Copied to `/tmp` on the dongle and run from there |
 | `doom1.wad` | you (shareware Doom, never in the repo) | Game data for DOOM (`docs/doom.md`). Read from the stick while playing |
 | `car_test.txt` | `stick/car_test.txt` | If present, `desk.sh car` starts at power-up: pass-through, gauges, mirroring |
 | `airmirror.pem` | made by `airmirror` on first use | The AirPlay receiver's key, kept so the phone sees the same receiver every boot |
 | `settings.txt` | `stick/settings.txt`, then the SETTINGS app | What is switched on (below) |
+| `ds1key.txt` | `ds1test -k` when pairing (never in the repo) | The Radenso DS1's pairing key, so TESTS > RADAR connects without pairing mode (`docs/radar.md`) |
 
 ## Settings
 
@@ -70,6 +71,7 @@ Remove `car_test.txt` to get a stick that only gives SSH and logs.
 | `logs/carN.log` | Pass-through log of each in-car start: every message between the dongle's halves except video, audio (one line per audio stream instead), play-position updates and the car's GPS |
 | `logs/carN.gauge.log` | Adapter, engine computer, which requests were chosen, frame rate |
 | `logs/carN.mirror.log` | AirPlay receiver: connections, what the phone asked for, stream sizes |
+| `logs/carN.ds1.log` | Radar detector, while TESTS > RADAR has it on: connections, every alert line, changes to its GPS line |
 | `trips.txt` | FUEL's TRIP and TANK totals and the last fuel level; in car mode copied from RAM once a minute when they changed |
 | `linkfix.txt` | A line each time the CarPlay launcher had to be restarted |
 | `car_attempts` | In-car starts begun but not finished; arming stops at 3. Reset by writing `0`, or re-run `make_stick.sh` |

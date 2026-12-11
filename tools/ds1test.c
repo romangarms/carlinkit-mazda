@@ -3,12 +3,16 @@
 // DS1's characteristics, subscribe to alerts, and print every alert line and the "etc" line (GPS camera data,
 // speed, voltage) as they come. Protocol notes: docs/radar.md.
 //   ds1test [-a XX:XX:XX:XX:XX:XX [-r]] [-s scan seconds, 20] [-t run seconds, 0 = until Ctrl-C]
-//           [-e seconds between etc reads, 2] [-c "BTreqSETC:n=v"] [-v] [-selftest]
+//           [-e seconds between etc reads, 2] [-k key file] [-R] [-S state file] [-c "BTreqSETC:n=v"] [-v] [-selftest]
 //   -a  skip the scan and connect to this address (-r: it is a random address)
 //   -c  write one command to the DS1 and print its answer. Without -c nothing is written to the DS1 except the
 //       switch that turns its alert notifications on.
 //   -k  key file. If it holds a key, encrypt with it (LE Start Encryption) instead of pairing, so the DS1 need not
 //       be in pairing mode. If not, pair (DS1 in pairing mode) and write the key the DS1 hands over into it.
+//       With a key and no -a, the address in the key file is used and there is no scan.
+//   -R  keep going: after a failed connect or a lost link, wait 5 s and connect again (for logging on drives)
+//   -S  keep a one-line state for gauge's RADAR LOG screen in this file: "<state> <alerts so far> <last alert>",
+//       state off / looking / connected
 //   -v  print every ATT packet in hex
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,11 +59,19 @@ static int parse_alert(const char*in,Alert*a){ char b[128],*f[8]; memset(a,0,siz
   a->detected=strcmp(f[0],"0")!=0; if(!a->detected)return 0; if(n<8)return -1;
   a->id=atoi(f[1]); snprintf(a->band,sizeof a->band,"%s",f[2]); a->rssi=atoi(f[3]); a->raw=atoi(f[4]); snprintf(a->freq,sizeof a->freq,"%s",f[5]);
   a->dir=f[6][0]?f[6][0]:'F'; a->unmuted=!strcmp(f[7],"1"); return 0; }
+static const char*statef; static int st_alerts; static char st_last[48]; static const char*st_now="off";
+static void state(const char*st){ st_now=st; if(!statef)return; char tmp[300]; snprintf(tmp,sizeof tmp,"%s.new",statef); FILE*f=fopen(tmp,"w"); if(!f)return;
+  fprintf(f,"%s %d %s\n",st,st_alerts,st_last); fclose(f); rename(tmp,statef); }
+static int prev_ids[32], nprev;                                  // alert ids in the last line: a new id is a new alert
 static void show_alerts(const char*s){ char b[600],*e[32]; snprintf(b,sizeof b,"%s",s); int n=split(b,"&",e,32), any=0;
   LOG("ALERTS \"%s\"",s);
   for(int i=0;i<n;i++){ Alert a; if(parse_alert(e[i],&a)<0){ LOG("  entry %d not understood: \"%s\"",i,e[i]); continue; } if(!a.detected)continue; any=1;
-    LOG("  #%d %-5s freq %-8s strength %d (raw %d) dir %c %s",a.id,a.band,a.freq,a.rssi,a.raw,a.dir,a.unmuted?"":"muted"); }
-  if(!any)LOG("  (no alert)"); }
+    LOG("  #%d %-5s freq %-8s strength %d (raw %d) dir %c %s",a.id,a.band,a.freq,a.rssi,a.raw,a.dir,a.unmuted?"":"muted");
+    int seen=0; for(int k=0;k<nprev;k++)seen|=prev_ids[k]==a.id;
+    if(!seen){ st_alerts++; snprintf(st_last,sizeof st_last,"%s %s STRENGTH %d",a.band,a.freq,a.rssi); for(char*c=st_last;*c;c++)if(*c>='a'&&*c<='z')*c-=32; } }
+  nprev=0; for(int i=0;i<n&&nprev<32;i++){ Alert a; if(!parse_alert(e[i],&a)&&a.detected)prev_ids[nprev++]=a.id; }
+  if(!any)LOG("  (no alert)");
+  state(st_now); }
 
 // Etc: volt*10,POI(0/USERMARK/SPEEDCAM/REDLIGHT/other),poi distance,poi speed limit,heading(N..NW),speed,altitude,
 //      GPS(C = connected),flag(OVERSPEED/LOWBATT),scan count; split on '&' or ','
@@ -208,29 +220,26 @@ static int start_encryption(int handle){ uint8_t p[28]; p[0]=handle; p[1]=handle
   double e=now()+5; while(now()<e&&enc_status<0){ struct pollfd pf={hfd,POLLIN,0}; poll(&pf,1,100); hci_events(); }
   if(enc_status!=0){ LOG("RESULT: encryption with the saved key failed (status %d); pair again with the DS1 in pairing mode",enc_status); return -1; }
   LOG("RESULT: encrypted with the saved key"); return 0; }
-int main(int argc,char**argv){ double scan_s=20, run_s=0, etc_s=2; const char*cmd=0,*keyf=0; uint8_t addr[6]; uint8_t atype=0; int have_addr=0;
-  t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGINT,onsig); signal(SIGTERM,onsig); signal(SIGPIPE,SIG_IGN);
-  for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-a")&&i+1<argc){ if(addr_parse(argv[++i],addr)){ fprintf(stderr,"bad address\n"); return 1; } have_addr=1; }
-    else if(!strcmp(argv[i],"-r"))atype=1; else if(!strcmp(argv[i],"-s")&&i+1<argc)scan_s=atof(argv[++i]); else if(!strcmp(argv[i],"-t")&&i+1<argc)run_s=atof(argv[++i]);
-    else if(!strcmp(argv[i],"-e")&&i+1<argc)etc_s=atof(argv[++i]); else if(!strcmp(argv[i],"-c")&&i+1<argc)cmd=argv[++i]; else if(!strcmp(argv[i],"-v"))verbose=1; else if(!strcmp(argv[i],"-k")&&i+1<argc)keyf=argv[++i]; else if(!strcmp(argv[i],"-P")&&i+1<argc){ smp_probe=argv[++i]; verbose=1; }
-    else if(!strcmp(argv[i],"-selftest"))return selftest(); else { fprintf(stderr,"usage: ds1test [-a addr [-r]] [-s scan_s] [-t run_s] [-e etc_s] [-c command] [-v] [-selftest]\n"); return 1; } }
-  le_host(!smp_probe);
-  if(!have_addr&&scan(scan_s,addr,&atype))return 2;
-  char as[20]; addr_str(addr,as);
+static void clock_line(const char*what){ time_t t=time(0); struct tm*m=gmtime(&t); char b[40]; strftime(b,sizeof b,"%Y-%m-%d %H:%M:%S UTC",m); LOG("%s; clock %s",what,b); }
+
+// One connection, from connect to a lost link (or the end). 0: ran until asked to stop; >0: what failed.
+static double run_s, etc_s=2, t_end; static const char*cmd,*keyf;
+static int session(uint8_t*addr,uint8_t atype){
+  char as[20]; addr_str(addr,as); nsvc=nchr=0; mtu=23; key_got=0; nprev=0;
   afd=socket(AF_BT,SOCK_SEQPACKET,BTPROTO_L2CAP); if(afd<0){ LOG("L2CAP socket: %s",strerror(errno)); return 3; }
   struct sockaddr_l2 l={0}; l.family=AF_BT; l.cid=ATT_CID; l.bdaddr_type=BDADDR_LE_PUBLIC;
   if(bind(afd,(struct sockaddr*)&l,sizeof l)<0){ LOG("bind L2CAP: %s",strerror(errno)); return 3; }
   struct sockaddr_l2 r={0}; r.family=AF_BT; r.cid=ATT_CID; memcpy(r.bdaddr,addr,6); r.bdaddr_type=atype?BDADDR_LE_RANDOM:BDADDR_LE_PUBLIC;
   int have_key=keyf&&!key_load(keyf,as); if(keyf)LOG("key file %s: %s",keyf,have_key?"key for this DS1":"none yet; pairing");
   if(!smp_probe&&!have_key){ struct bt_security sec={2,0}; if(setsockopt(afd,SOL_BLUETOOTH,BT_SECURITY,&sec,sizeof sec)<0)LOG("could not ask for an encrypted link: %s",strerror(errno)); }
-  hci_monitor();
+  if(hfd<0)hci_monitor();
   LOG("connecting to %s (%s address)",as,atype?"random":"public"); double c0=now();
   if(connect(afd,(struct sockaddr*)&r,sizeof r)<0){ LOG("RESULT: connect failed after %.1f s: %s",now()-c0,strerror(errno)); hci_events(); return 4; }
   hci_events();
   LOG("RESULT: connected in %.1f s",now()-c0);
   struct { uint16_t handle; uint8_t cls[3]; } ci; socklen_t cl=sizeof ci; if(getsockopt(afd,6,2,&ci,&cl)<0){ LOG("connection handle: %s",strerror(errno)); return 7; }
   if(have_key&&start_encryption(ci.handle))return 8;
-  if(smp_probe){ send_smp(ci.handle,smp_probe); double e=now()+4; uint8_t b[600]; while(now()<e){ if(att_recv(b,sizeof b,200)<0)break; } close(afd); return 0; }
+  if(smp_probe){ send_smp(ci.handle,smp_probe); double e=now()+4; uint8_t b[600]; while(now()<e){ if(att_recv(b,sizeof b,200)<0)break; } return 0; }
   { uint8_t q[3]={0x02,247,0}, b[8]; int n=att_req(q,3,0x03,b,sizeof b); if(n>=3){ int m=b[1]|b[2]<<8; mtu=m<247?m:247; } LOG("ATT MTU %d%s",mtu,n>=3?"":" (exchange not answered)"); }
   hci_events(); if(keyf&&!have_key){ if(key_got==3)key_save(keyf,as); else LOG("no key received (was the DS1 in pairing mode?)"); }
   if(discover())return 5;
@@ -243,15 +252,36 @@ int main(int argc,char**argv){ double scan_s=20, run_s=0, etc_s=2; const char*cm
   uint8_t v[600]; int n;
   if(cf&&(n=att_read(cf->val,v,sizeof v-1))>0){ v[n]=0; LOG("firmware \"%s\"",v); }
   if(cs&&(n=att_read(cs->val,v,sizeof v))>0){ printf("%7.1f settings (%d bytes):",now()-t0,n); for(int i=0;i<n;i++)printf(" %02x",v[i]); printf("\n"); }
-  if(subscribe(ca))LOG("could not turn on alert notifications"); else LOG("alert notifications on");
+  if(subscribe(ca)){ LOG("could not turn on alert notifications"); return 9; }
+  LOG("alert notifications on"); state("connected"); clock_line("connected");
   if((n=att_read(ca->val,v,sizeof v))>0)value(ca->val,v,n);
   if(cmd){ if(!cc){ LOG("no command characteristic"); }
     else { if(cr&&subscribe(cr))LOG("could not turn on response notifications");
       uint8_t q[300]; int l=strlen(cmd); if(l>mtu-3)l=mtu-3; q[0]=0x12; q[1]=cc->val; q[2]=cc->val>>8; memcpy(q+3,cmd,l); uint8_t b[16];
-      LOG("writing command \"%.*s\": %s",l,cmd,att_req(q,3+l,0x13,b,sizeof b)>0?"accepted":"refused"); } }
-  char last_etc[600]=""; double next_etc=0, end=run_s>0?now()+run_s:0;
-  while(!stop&&(!end||now()<end)){
-    if(ce&&etc_s>0&&now()>=next_etc){ next_etc=now()+etc_s; n=att_read(ce->val,v,sizeof v-1); if(n==-1)break;
+      LOG("writing command \"%.*s\": %s",l,cmd,att_req(q,3+l,0x13,b,sizeof b)>0?"accepted":"refused"); } cmd=0; }
+  char last_etc[600]=""; double next_etc=0;
+  while(!stop&&(!t_end||now()<t_end)){
+    if(ce&&etc_s>0&&now()>=next_etc){ next_etc=now()+etc_s; n=att_read(ce->val,v,sizeof v-1); if(n==-1)return 10;
       if(n>0){ v[n]=0; if(strcmp((char*)v,last_etc)){ strcpy(last_etc,(char*)v); show_etc((char*)v); } } }
-    uint8_t b[600]; n=att_recv(b,sizeof b,200); if(n<0)break; if(n>0)on_pdu(b,n); }
-  close(afd); LOG("done"); return 0; }
+    uint8_t b[600]; n=att_recv(b,sizeof b,200); if(n<0)return 10; if(n>0)on_pdu(b,n); }
+  return 0; }
+
+int main(int argc,char**argv){ double scan_s=20; uint8_t addr[6]; uint8_t atype=0; int have_addr=0, again=0;
+  t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGPIPE,SIG_IGN);
+  { struct sigaction sa; memset(&sa,0,sizeof sa); sa.sa_handler=onsig; sigaction(SIGINT,&sa,0); sigaction(SIGTERM,&sa,0); }   // no SA_RESTART: a stop breaks a pending connect
+  for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-a")&&i+1<argc){ if(addr_parse(argv[++i],addr)){ fprintf(stderr,"bad address\n"); return 1; } have_addr=1; }
+    else if(!strcmp(argv[i],"-r"))atype=1; else if(!strcmp(argv[i],"-s")&&i+1<argc)scan_s=atof(argv[++i]); else if(!strcmp(argv[i],"-t")&&i+1<argc)run_s=atof(argv[++i]);
+    else if(!strcmp(argv[i],"-e")&&i+1<argc)etc_s=atof(argv[++i]); else if(!strcmp(argv[i],"-c")&&i+1<argc)cmd=argv[++i]; else if(!strcmp(argv[i],"-v"))verbose=1; else if(!strcmp(argv[i],"-k")&&i+1<argc)keyf=argv[++i]; else if(!strcmp(argv[i],"-P")&&i+1<argc){ smp_probe=argv[++i]; verbose=1; }
+    else if(!strcmp(argv[i],"-R"))again=1; else if(!strcmp(argv[i],"-S")&&i+1<argc)statef=argv[++i];
+    else if(!strcmp(argv[i],"-selftest"))return selftest(); else { fprintf(stderr,"usage: ds1test [-a addr [-r]] [-s scan_s] [-t run_s] [-e etc_s] [-k keyfile] [-R] [-S statefile] [-c command] [-v] [-selftest]\n"); return 1; } }
+  clock_line("ds1test started");
+  if(!have_addr&&keyf){ FILE*f=fopen(keyf,"r"); char a[32]; if(f){ if(fscanf(f,"%31s",a)==1&&!addr_parse(a,addr)){ have_addr=1; atype=(addr[5]&0xC0)==0xC0; LOG("address from the key file: %s",a); } fclose(f); } }   // static random addresses have the top two bits set
+  t_end=run_s>0?now()+run_s:0; le_host(!smp_probe); state("looking");
+  int r;
+  for(;;){
+    r=1; if(have_addr||!scan(scan_s,addr,&atype)){ have_addr=1; r=session(addr,atype); }
+    if(afd>=0){ close(afd); afd=-1; }
+    if(r)state("looking");
+    if(!again||stop||(t_end&&now()>=t_end))break;
+    LOG("trying again in 5 s"); for(int k=0;k<50&&!stop;k++)usleep(100000); }
+  state("off"); LOG("done"); return r; }

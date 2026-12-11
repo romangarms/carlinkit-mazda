@@ -111,7 +111,7 @@ logsync)
   # unmounted. While /tmp/quiet exists (gauge: the engine stopped, or EJECT) one last copy is made at once, then
   # nothing until it goes; /tmp/stick_safe says that last copy is done and the stick is read-only. Anyone else who
   # must write (gauge's SETTINGS, once.sh) takes the same lock, /tmp/stick.lock, through "desk.sh onstick".
-  U=/mnt/UPAN; SL=$2; B=${2%.log}; LK=/tmp/stick.lock; ro=0; held=0; last=-999; tried=-999; busy=0; o1=0; o2=0; o3=0; o4=0
+  U=/mnt/UPAN; SL=$2; B=${2%.log}; LK=/tmp/stick.lock; ro=0; held=0; last=-999; tried=-999; busy=0; o1=0; o2=0; o3=0; o4=0; o5=0
   rm -f /tmp/stick_safe
   up() { cut -d. -f1 /proc/uptime; }
   note() { echo "[logsync `date +%H:%M:%S`] $*" >> $T/log/car.log; }
@@ -126,7 +126,7 @@ logsync)
     return 1; }
   flush() { mkdir $LK 2>/dev/null || return 1; tried=`up`
     if mount -o remount,rw $U 2>/dev/null; then ro=0
-      cp1 $T/log/car.log $SL o1 && cp1 $T/log/gauge.log $B.gauge.log o2 && cp1 $T/log/mirror.log $B.mirror.log o3 && cp1 /tmp/ttyLog $B.log.ttylog o4 keep
+      cp1 $T/log/car.log $SL o1 && cp1 $T/log/gauge.log $B.gauge.log o2 && cp1 $T/log/mirror.log $B.mirror.log o3 && cp1 $T/log/ds1.log $B.ds1.log o5 && cp1 /tmp/ttyLog $B.log.ttylog o4 keep
       [ -f $T/log/trips.txt ] && ! cmp -s $T/log/trips.txt $U/trips.txt && cp $T/log/trips.txt $U/trips.txt.new && mv $U/trips.txt.new $U/trips.txt
       sync
     fi

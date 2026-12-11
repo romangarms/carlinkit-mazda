@@ -3,7 +3,7 @@
 The aim: show the DS1's alerts on the car's screen. The DS1 talks Bluetooth Low Energy (BLE) to Radenso's phone
 apps; the dongle has a BLE radio, so the dongle can take the phone's place. Status (2026-12-10): the protocol is
 decoded, and `tools/ds1test.c` on the dongle pairs with the DS1, saves its key, reconnects later without pairing
-mode, and receives the alert and etc lines. Not yet seen: a real alert.
+mode, and receives the alert and etc lines. TESTS > RADAR logs it on drives. Not yet seen: a real alert.
 
 ## The dongle's Bluetooth
 
@@ -99,6 +99,7 @@ dongle:
     /tmp/ds1test -a XX:XX:XX:XX:XX:XX  # skip the scan (-r if the address is random; the DS1's is)
     /tmp/ds1test -v -t 60              # also print every ATT packet, HCI events and pairing packets; stop after 60 s
     /tmp/ds1test -a ADDR -r -P 01030001100001   # experiment: send these pairing (SMP) bytes over raw HCI, log the answer
+    /tmp/ds1test -k KEYFILE -R -S /tmp/ds1.state   # what TESTS > RADAR runs: keep reconnecting, state for the screen
     /tmp/ds1test -selftest             # parser check with made-up lines
 
 It sends Write LE Host Supported first (see Pairing). Without `-c` it writes nothing to the DS1 except pairing and
@@ -114,6 +115,29 @@ To check first:
    2026-12-10: CarPlay stayed up through a 60 s connection at the desk.
 5. Whether the DS1 still takes the phone app while the dongle is connected. If it takes only one, the dongle
    costs DS1 Companion's SpotLocks.
+
+## Logging on drives (TESTS > RADAR)
+
+The detector is not always in this car, so logging is switched on by hand each time and is off at every start.
+TESTS (developer mode) > RADAR, press the knob. `gauge` then runs
+`/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state` with its output in `/tmp/log/ds1.log`. `desk.sh
+logsync` copies that to `logs/carN.ds1.log` once a minute, like the other logs. A second press stops it.
+
+- `-R` keeps it going: after a failed connect or a lost link it waits 5 s and tries again. A connect attempt to a
+  DS1 that is off or out of range ends after 40 s (the kernel's L2CAP connect timeout). So with the detector absent,
+  it retries about every 45 s.
+- `-S` keeps one line for the screen: `looking|connected|off`, alerts so far, the newest alert. The screen shows
+  NOT LOGGING (dark), LOOKING FOR THE DS1 (blue), CONNECTED: LOGGING (green) or THE LOGGER STOPPED (amber: no
+  `/tmp/ds1test`, or it quit). Below that: alerts logged and the newest one, e.g. `KA 34.712 STRENGTH 5`. A new
+  alert id counts as one alert.
+- With the key file, no scan is needed: the address comes from the file. It needs `ds1key.txt` on the stick
+  (pairing, above). Without one, it would scan and try to pair, which only works in pairing mode and cannot save
+  the key while the stick is read-only.
+- Stopping sends SIGTERM, which breaks a pending connect at once; `gauge` waits at most 0.5 s and then kills it,
+  so the picture never stalls.
+- Logged: connects with the wall clock, the firmware, the settings bytes, every alert line (notified on each
+  change) and the etc line when it changes (read every 2 s). Wall-clock lines make it easy to line the log up
+  with `carN.gauge.log`.
 
 ## How it would show
 

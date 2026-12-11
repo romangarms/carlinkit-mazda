@@ -64,7 +64,9 @@ typedef struct {
   uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
   int stick;                          // after ACT_EJECT: STICK_.. (0 while not asked)
   int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
+  int ds1, ds1_alerts; char ds1_last[48];   // RADAR LOG (ACT_DS1_LOG): DS1_.., alerts logged so far, the newest ("KA 34.712 STRENGTH 5")
 } Car;
+enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: not logging; logging, no link to the detector; linked; the logger quit or is missing
 
 void screen_init(uint8_t *y, uint8_t *u, uint8_t *v);  // I420 planes: SW*SH, then two of (SW/2)*(SH/2)
 void screen_input(int code);                           // one commander input (only arrives while we are shown)
@@ -79,7 +81,8 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_DOOM_START,                                 // start doom again (after it quit, or after a missing WAD was put back)
        ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
        ACT_SETTINGS,                                   // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
-       ACT_EJECT, ACT_EJECT_CANCEL };                  // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
+       ACT_EJECT, ACT_EJECT_CANCEL,                    // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
+       ACT_DS1_LOG };                                  // RADAR LOG: start logging the Radenso DS1 radar detector, or stop (docs/radar.md)
 int screen_action(void);
 void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),

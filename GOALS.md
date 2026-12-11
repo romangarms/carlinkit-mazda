@@ -87,6 +87,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] DS1 protocol from the Radenso Nexus app: alerts and camera data are text lines on two characteristics
 - [x] `ds1test` finds and connects to the DS1 and reads its firmware from the dongle (2026-12-10)
 - [x] Pair (DS1 in pairing mode, kernel "Just Works") and reconnect later with the saved key, no pairing mode (2026-12-10)
+- [x] TESTS > RADAR: log the DS1 on drives, switched on by hand (`logs/carN.ds1.log`, 2026-12-10, simulator and desk; car test pending)
 - [ ] Alerts arrive; learn the band names, frequency units and strength range from real ones
 - [ ] Etc line: firmware 1.21 sends eight fields, not Nexus's ten; decode them from a drive log
 - [x] CarPlay stays connected while the dongle holds the DS1 link (2026-12-10, desk, 60 s)

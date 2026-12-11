@@ -10,7 +10,7 @@ setting() { v=`tr -d '\r' < $U/settings.txt 2>/dev/null | tr 'A-Z' 'a-z' | sed -
   case "$v" in on|yes|1|true) return 0;; off|no|0|false) return 1;; esac; [ "$2" = on ]; }
 
 # ---- A. Copy the test tools into RAM first (the car test below is time-critical at power-up) ----
-for f in hu mitm desk.sh test.h264 encbench gauge doom; do
+for f in hu mitm desk.sh test.h264 encbench gauge doom ds1test; do
   [ -f $U/tools/$f ] && cp $U/tools/$f /tmp/$f && chmod 755 /tmp/$f
 done
 

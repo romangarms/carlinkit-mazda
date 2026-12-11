@@ -4,7 +4,7 @@
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt up/down to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test; DATA, every value the engine
-// computer offers; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
+// computer offers; RADAR LOG, logging the DS1 radar detector; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). EJECT makes the stick safe to pull. An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home opens HOME. HOME is the
 // top: there Home and Back only go back to its first page, never into an app.
@@ -1412,7 +1412,7 @@ static const Setting SET[]={
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
-  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA) AND OBD READINGS PER SECOND",                  "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
+  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA, RADAR) AND OBD READINGS PER SECOND",                  "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1505,6 +1505,30 @@ static void eject_draw(const Car*c){ int st=ej_on?(c->stick==STICK_IN_USE?STICK_
     text_c(&FONT_MED,W/2,250,big[st],dark?16:235); rect(0,400,W,80,BG); text_c(&FONT_SML,W/2,440,sub[st],170); }
   header(c); }
 static void icon_eject(int cx,int cy){ tri(cx,cy-40,cx-44,cy+6,cx+44,cy+6,WHT); rect(cx-44,cy+16,88,12,WHT); }
+
+// ---------------------------------------------------------------- RADAR LOG (TESTS): log the Radenso DS1
+// A press starts or stops the platform's logger for the DS1 radar detector (ACT_DS1_LOG): alerts and its GPS line go
+// to logs/carN.ds1.log on the stick. Car.ds1 says how it is going. Off at every start, since the detector is not
+// always in this car (docs/radar.md).
+static int rl_drawn=-1, rl_alerts=-1; static char rl_last[48];
+static void radar_enter(void){ header_static("RADAR LOG"); rl_drawn=-1;
+  text(&FONT_SML,60,440,"LOGS THE DS1 OVER BLUETOOTH TO logs/carN.ds1.log.  OFF AT EVERY START",110); }
+static int radar_input(int code){
+  if(code==IN_PRESS){ pending_action=ACT_DS1_LOG; return 1; }
+  return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
+static void radar_draw(const Car*c){ int st=c->ds1<DS1_OFF||c->ds1>DS1_FAILED?DS1_FAILED:c->ds1;
+  if(st!=rl_drawn){ static const char*big[]={"NOT LOGGING","LOOKING FOR THE DS1","CONNECTED: LOGGING","THE LOGGER STOPPED"};
+    static const char*sub[]={"PRESS THE KNOB TO START","IS THE DETECTOR ON AND IN THIS CAR?  PRESS TO STOP","PRESS TO STOP",
+                             "ds1test IS MISSING OR QUIT (SEE gauge.log).  PRESS TO TRY AGAIN"};
+    Col bg=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?VAC:PANEL; int dark=st==DS1_CONNECTED||st==DS1_FAILED;
+    rect(0,78,W,250,BG); rrect(60,110,W-120,200,18,bg);
+    text_c(&FONT_MED,W/2,205,big[st],dark?16:235); text_c(&FONT_SML,W/2,265,sub[st],dark?16:235); }
+  if(st!=rl_drawn||c->ds1_alerts!=rl_alerts||strcmp(c->ds1_last,rl_last)){ rect(0,336,W,70,BG);
+    if(st!=DS1_OFF){ char b[96]; snprintf(b,sizeof b,"ALERTS LOGGED: %d%s%s",c->ds1_alerts,c->ds1_last[0]?"      NEWEST: ":"",c->ds1_last); text(&FONT_SML,60,380,b,170); }
+    rl_alerts=c->ds1_alerts; snprintf(rl_last,sizeof rl_last,"%s",c->ds1_last); }
+  rl_drawn=st; header(c); }
+static void icon_radar(int cx,int cy){ rrect(cx-52,cy-4,66,38,8,WHT); rect(cx-44,cy+5,32,14,PANEL);   // a detector and signal bars
+  for(int i=0;i<3;i++){ int h=16+i*16; rect(cx+22+i*13,cy+34-h,9,h,i<2?GRN:AMB); } }
 
 // ---------------------------------------------------------------- screen 12: acceleration timer
 // 0-30 and 0-60 mph, 60 ft, 1/8 and 1/4 mile from a standing start, from vehicle speed (01 0D, whole km/h) read as
@@ -1615,7 +1639,7 @@ static void icon_power(int cx,int cy){ for(int k=0;k<4;k++)rect(k&1?cx+30:cx-50,
 enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action;
                  void(*icon)(int,int); void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_EJECT };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_DATA, A_DOOM, A_MIRRORING, A_TESTS, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_EJECT, A_RADAR };     // index into APPS[]
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
@@ -1627,12 +1651,13 @@ static const App APPS[]={
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_TESTS,   0, icon_data, data_enter, data_input, data_draw, data_wants },
   { "doom",        "DOOM",     "TURN WITH THE KNOB OR THE WHEEL, FIRE WITH A PRESS OR THE BRAKE.  PARKED ONLY",  APP,  A_HOME,  0, icon_doom, doom_enter, doom_input, doom_draw, doom_wants },
   { "mirroring",   "MIRROR",   "SHOW THE PHONE'S OWN SCREEN (AIRPLAY SCREEN MIRRORING).  PARKED ONLY",  APP,  A_HOME,  0, icon_airplay, mm_enter, mm_input, mm_draw },
-  { "tests",       "TESTS",    "BUTTON TEST AND ENGINE DATA, FOR DEBUGGING",                      MENU,   A_HOME,   0, icon_tests },
+  { "tests",       "TESTS",    "BUTTON TEST, ENGINE DATA AND THE RADAR DETECTOR LOG, FOR DEBUGGING",  MENU,   A_HOME,   0, icon_tests },
   { "carplay",     "CARPLAY",  "BACK TO THE PHONE.  HOLD CALL DECLINE TO RETURN HERE",            ACTION, A_HOME,   ACT_CARPLAY, icon_carplay },
   { "commander",   "KNOB",     "SHOWS WHAT EVERY KNOB AND BUTTON SENDS",                          APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
   { "settings",    "SETTINGS", "SSH, AIRPLAY AND OTHER SWITCHES, KEPT IN settings.txt ON THE STICK",  APP,    A_HOME,   0, icon_settings, settings_enter, settings_input, settings_draw },
   { "eject",       "EJECT",    "MAKE THE STICK SAFE TO PULL.  SHORTCUT: HOLD BACK FOR 5 SECONDS",  APP,  A_HOME,  0, icon_eject, eject_enter, eject_input, eject_draw },
+  { "radar log",   "RADAR",    "LOG THE RADENSO DS1 RADAR DETECTOR OVER BLUETOOTH.  OFF AT EVERY START",  APP,  A_TESTS,  0, icon_radar, radar_enter, radar_input, radar_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
 static int cur=A_BOOST, entered;

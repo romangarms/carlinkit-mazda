@@ -73,8 +73,8 @@ for each minute; press twice to reset TANK), `car` (tires, oil, battery, fuel, m
 check engine light; press opens `trouble codes`, which reads codes on entry and clears them after two presses),
 `engine data` (TESTS > DATA: every mode 01 value the engine computer offers, 14 a page, decoded in `pid_decode()`),
 `commander` (TESTS > KNOB: shows what every knob and button sends; the
-smallest example of an app that uses input). For actions, the simulator only reports what was asked, except reading and clearing trouble codes, which it
-answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
+smallest example of an app that uses input). For actions, the simulator only reports what was asked, except EJECT, RADAR (TESTS > RADAR: "connects" after 3 s,
+then a made-up alert every 15 s) and reading and clearing trouble codes, which it answers itself: the "Car has trouble codes" box gives P0301, P0420 and a transmission P0700, and a clear is refused
 (code 22) while RPM is above 0. It also makes up every value this Mazda offers from the Speed, RPM, boost, fuel level
 and tire sliders (mode 22 values too; Lever sets the gear lever, auto is P with RPM at 0, else D), and shows under the status line what the screen is asking the car for.
 FUEL counts real time: at 60 mph a mile takes a minute.

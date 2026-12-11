@@ -578,10 +578,13 @@ static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid
   quiet_enter("engine off for 5 s: quiet until it runs again (the stick can be pulled)"); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
+static pid_t rpid; static int r_state, r_alerts; static char r_last[48];   // radar detector log (ds1_log, below)
+static void ds1_poll(void);
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
   view.stick=stick_state();
+  ds1_poll(); view.ds1=r_state; view.ds1_alerts=r_alerts; snprintf(view.ds1_last,sizeof view.ds1_last,"%s",r_last);
   fps_apply();                                                                     // SETTINGS > FRAME RATE while it is being turned
   screen_update(&view); { const char*e=screen_event(); if(e)LOG("%s",e); } quiet_step(&view); if(!quiet)stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
@@ -623,6 +626,28 @@ static void doom_frame(int shown){ DoomIn in;
   if(wr(din,&in,sizeof in)){ doom_gone("went away"); return; }
   dwait=1; doom_read(dstat==DOOM_RUNNING?60:0); }
 
+// ---------------------------------------------------------------- radar detector log (TESTS > RADAR LOG)
+// While the screen has it on, ds1test runs as a child: it keeps connecting to the Radenso DS1 with the key on the
+// stick, logs to the RAM log directory (desk.sh logsync copies that to logs/carN.ds1.log) and keeps a one-line state
+// in /tmp/ds1.state for the screen. Off at every start, since the detector is not always in this car (docs/radar.md).
+static void ds1_log(void){
+  if(rpid>0){ int st, k=0; kill(rpid,SIGTERM); while(waitpid(rpid,&st,WNOHANG)==0&&k++<10)usleep(50000);   // never hold the picture up long
+    if(k>10){ kill(rpid,SIGKILL); waitpid(rpid,&st,0); } rpid=0; r_state=DS1_OFF; LOG("radar log stopped"); return; }
+  const char*prog="/tmp/ds1test", *lp=!access("/tmp/log",F_OK)&&access("/tmp/log/direct",F_OK)?"/tmp/log/ds1.log":"/tmp/ds1.log";
+  if(access(prog,X_OK)){ LOG("radar log: no %s (is ds1test on the stick?)",prog); r_state=DS1_FAILED; return; }
+  unlink("/tmp/ds1.state"); r_alerts=0; r_last[0]=0;
+  rpid=fork();
+  if(rpid==0){ int fd=open(lp,O_WRONLY|O_CREAT|O_APPEND,0644); if(fd>=0){ dup2(fd,1); dup2(fd,2); close(fd); }
+    execl(prog,prog,"-k","/mnt/UPAN/ds1key.txt","-R","-S","/tmp/ds1.state",(char*)0); _exit(127); }
+  if(rpid<0){ rpid=0; r_state=DS1_FAILED; LOG("radar log: could not start ds1test"); return; }
+  r_state=DS1_LOOKING; LOG("radar log started: %s, log %s",prog,lp); }
+static void ds1_poll(void){ static double next; if(rpid<=0||now()<next)return; next=now()+1;
+  int st; if(waitpid(rpid,&st,WNOHANG)==rpid){ rpid=0; r_state=DS1_FAILED; LOG("radar log: ds1test ended (exit %d)",WIFEXITED(st)?WEXITSTATUS(st):-WTERMSIG(st)); return; }
+  FILE*f=fopen("/tmp/ds1.state","r"); if(!f)return; char s[16], l[64]=""; int n;
+  if(fscanf(f,"%15s %d",s,&n)==2){ if(fgets(l,sizeof l,f)){ char*p=l; while(*p==' ')p++; p[strcspn(p,"\n")]=0; snprintf(r_last,sizeof r_last,"%s",p); }
+    r_alerts=n; r_state=!strcmp(s,"connected")?DS1_CONNECTED:DS1_LOOKING; }
+  fclose(f); }
+
 // act on what a screen asked for; returns what to tell the injector: 'C' CarPlay back, 'M' stop CarPlay for mirroring, 0 nothing
 static int act(int a){
   if(a==ACT_READ_DTC||a==ACT_CLEAR_DTC){ LOG("screen asked to %s trouble codes",a==ACT_CLEAR_DTC?"clear":"read");
@@ -631,6 +656,7 @@ static int act(int a){
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
   if(a==ACT_SETTINGS)settings_save();
+  if(a==ACT_DS1_LOG)ds1_log();
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }
