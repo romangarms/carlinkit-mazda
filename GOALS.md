@@ -86,8 +86,9 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] Dongle Bluetooth can do LE: kernel BlueZ on 3.14, controller 4.2 (2026-12-10)
 - [x] DS1 protocol from the Radenso Nexus app: alerts and camera data are text lines on two characteristics
 - [x] `ds1test` finds and connects to the DS1 and reads its firmware from the dongle (2026-12-10)
-- [ ] Pair: the DS1 needs an encrypted link and hung up on every pairing request; retry with it freshly in pairing mode
+- [x] Pair (DS1 in pairing mode, kernel "Just Works") and reconnect later with the saved key, no pairing mode (2026-12-10)
 - [ ] Alerts arrive; learn the band names, frequency units and strength range from real ones
+- [ ] Etc line: firmware 1.21 sends eight fields, not Nexus's ten; decode them from a drive log
 - [ ] Phone stays linked while the DS1 is connected; does the DS1 still take the phone app as well
 - [ ] Alerts on our screens (a strip, a RADAR screen, switch to it for Ka/laser or a camera ahead)
 

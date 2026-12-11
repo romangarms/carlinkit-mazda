@@ -7,10 +7,13 @@
 //   -a  skip the scan and connect to this address (-r: it is a random address)
 //   -c  write one command to the DS1 and print its answer. Without -c nothing is written to the DS1 except the
 //       switch that turns its alert notifications on.
+//   -k  key file. If it holds a key, encrypt with it (LE Start Encryption) instead of pairing, so the DS1 need not
+//       be in pairing mode. If not, pair (DS1 in pairing mode) and write the key the DS1 hands over into it.
 //   -v  print every ATT packet in hex
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdint.h>
 #include <unistd.h>
 #include <errno.h>
@@ -118,13 +121,18 @@ static int scan(double secs,uint8_t*addr,uint8_t*type){
 
 // ---- ATT client over the L2CAP fixed channel 4 ----
 
-static int afd=-1, mtu=23, hfd=-1;  // hfd: raw HCI socket that shows the controller's events with -v
+static int afd=-1, mtu=23, hfd=-1;
+static uint8_t key_ltk[16], key_ediv[2], key_rand[8]; static int key_got, enc_status=-1, enc_on;  // hfd: raw HCI socket that shows the controller's events with -v
 static void hci_events(void){ if(hfd<0)return; uint8_t b[260]; struct pollfd pf={hfd,POLLIN,0};
   while(poll(&pf,1,0)>0){ int n=read(hfd,b,sizeof b); if(n<=0)break;
-    if(n>=9&&b[0]==2&&(b[7]|b[8]<<8)==6){ hex("smp",b+9,n-9); continue; }   // ACL on the LE pairing channel
+    if(n>=9&&b[0]==2&&(b[7]|b[8]<<8)==6){ if(verbose)hex("smp",b+9,n-9);   // ACL on the LE pairing channel
+      // we ask for no keys of our own, so key packets are the DS1's: 06 = LTK, 07 = EDIV + Rand
+      if(n>=9+17&&b[9]==0x06){ memcpy(key_ltk,b+10,16); key_got|=1; } if(n>=9+11&&b[9]==0x07){ memcpy(key_ediv,b+10,2); memcpy(key_rand,b+12,8); key_got|=2; } continue; }
+    if(n>=7&&b[0]==4&&b[1]==0x08){ enc_status=b[3]; enc_on=b[6]; }          // encryption change
+    if(!verbose)continue;
     if(n>=3&&b[0]==4&&b[1]!=0x3E&&b[1]!=0x13)hex("hci event",b+1,n-1);
     else if(n>=4&&b[0]==4&&b[1]==0x3E&&b[3]!=0x02)hex("hci LE event",b+1,n-1);
-    if(n>=7&&b[0]==4&&b[1]==0x05)LOG("  disconnected by the link layer: reason 0x%02x",b[6]); } }
+    if(n>=7&&b[0]==4&&b[1]==0x05&&verbose)LOG("  disconnected by the link layer: reason 0x%02x",b[6]); } }
 static void hci_monitor(void){ hfd=socket(AF_BT,SOCK_RAW,BTPROTO_HCI); struct sockaddr_hci sa={AF_BT,0,0}; if(hfd<0||bind(hfd,(struct sockaddr*)&sa,sizeof sa)<0){ hfd=-1; return; }
   struct hci_filter f={1u<<4|1u<<2,{0xffffffffu,0xffffffffu},0}; setsockopt(hfd,SOL_HCI,HCI_FILTER,&f,sizeof f); }
 static int h_alert, h_etc, h_resp;   // value handles we print notifications for
@@ -188,11 +196,23 @@ static const char*smp_probe;
 static void send_smp(int handle,const char*hx){ uint8_t b[64]; int n=0; for(const char*q=hx;q[0]&&q[1]&&n<50;){ unsigned x; if(sscanf(q,"%2x",&x)!=1)break; b[9+n++]=x; q+=2; while(*q==' '||*q==':')q++; }
   b[0]=2; b[1]=handle; b[2]=handle>>8; b[3]=n+4; b[4]=0; b[5]=n; b[6]=0; b[7]=6; b[8]=0;
   if(write(hfd,b,9+n)!=9+n)LOG("raw ACL write: %s",strerror(errno)); else hex("smp sent",b+9,n); }
-int main(int argc,char**argv){ double scan_s=20, run_s=0, etc_s=2; const char*cmd=0; uint8_t addr[6]; uint8_t atype=0; int have_addr=0;
+// Key file: one line "ADDR LTK EDIV RAND" in hex, bytes as they go over the air (little-endian).
+static void hexs(const uint8_t*p,int n,char*o){ for(int i=0;i<n;i++)sprintf(o+2*i,"%02x",p[i]); }
+static int unhex(const char*s,uint8_t*p,int n){ for(int i=0;i<n;i++){ unsigned x; if(sscanf(s+2*i,"%2x",&x)!=1)return -1; p[i]=x; } return 0; }
+static int key_load(const char*f,const char*as){ FILE*fp=fopen(f,"r"); if(!fp)return -1; char a[32],l[40],e[8],r[20]; int ok=fscanf(fp,"%31s %39s %7s %19s",a,l,e,r)==4; fclose(fp);
+  if(!ok||strcasecmp(a,as)||unhex(l,key_ltk,16)||unhex(e,key_ediv,2)||unhex(r,key_rand,8))return -1; return 0; }
+static void key_save(const char*f,const char*as){ char l[40],e[8],r[20]; hexs(key_ltk,16,l); hexs(key_ediv,2,e); hexs(key_rand,8,r);
+  FILE*fp=fopen(f,"w"); if(!fp){ LOG("cannot write %s: %s",f,strerror(errno)); return; } fprintf(fp,"%s %s %s %s\n",as,l,e,r); fclose(fp); LOG("RESULT: key saved to %s",f); }
+static int start_encryption(int handle){ uint8_t p[28]; p[0]=handle; p[1]=handle>>8; memcpy(p+2,key_rand,8); memcpy(p+10,key_ediv,2); memcpy(p+12,key_ltk,16);
+  uint8_t b[40]={1,0x19,0x20,28}; memcpy(b+4,p,28); enc_status=-1; if(write(hfd,b,32)!=32){ LOG("LE Start Encryption: %s",strerror(errno)); return -1; }
+  double e=now()+5; while(now()<e&&enc_status<0){ struct pollfd pf={hfd,POLLIN,0}; poll(&pf,1,100); hci_events(); }
+  if(enc_status!=0){ LOG("RESULT: encryption with the saved key failed (status %d); pair again with the DS1 in pairing mode",enc_status); return -1; }
+  LOG("RESULT: encrypted with the saved key"); return 0; }
+int main(int argc,char**argv){ double scan_s=20, run_s=0, etc_s=2; const char*cmd=0,*keyf=0; uint8_t addr[6]; uint8_t atype=0; int have_addr=0;
   t0=now(); setvbuf(stdout,0,_IOLBF,0); signal(SIGINT,onsig); signal(SIGTERM,onsig); signal(SIGPIPE,SIG_IGN);
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-a")&&i+1<argc){ if(addr_parse(argv[++i],addr)){ fprintf(stderr,"bad address\n"); return 1; } have_addr=1; }
     else if(!strcmp(argv[i],"-r"))atype=1; else if(!strcmp(argv[i],"-s")&&i+1<argc)scan_s=atof(argv[++i]); else if(!strcmp(argv[i],"-t")&&i+1<argc)run_s=atof(argv[++i]);
-    else if(!strcmp(argv[i],"-e")&&i+1<argc)etc_s=atof(argv[++i]); else if(!strcmp(argv[i],"-c")&&i+1<argc)cmd=argv[++i]; else if(!strcmp(argv[i],"-v"))verbose=1; else if(!strcmp(argv[i],"-P")&&i+1<argc){ smp_probe=argv[++i]; verbose=1; }
+    else if(!strcmp(argv[i],"-e")&&i+1<argc)etc_s=atof(argv[++i]); else if(!strcmp(argv[i],"-c")&&i+1<argc)cmd=argv[++i]; else if(!strcmp(argv[i],"-v"))verbose=1; else if(!strcmp(argv[i],"-k")&&i+1<argc)keyf=argv[++i]; else if(!strcmp(argv[i],"-P")&&i+1<argc){ smp_probe=argv[++i]; verbose=1; }
     else if(!strcmp(argv[i],"-selftest"))return selftest(); else { fprintf(stderr,"usage: ds1test [-a addr [-r]] [-s scan_s] [-t run_s] [-e etc_s] [-c command] [-v] [-selftest]\n"); return 1; } }
   le_host(!smp_probe);
   if(!have_addr&&scan(scan_s,addr,&atype))return 2;
@@ -201,15 +221,18 @@ int main(int argc,char**argv){ double scan_s=20, run_s=0, etc_s=2; const char*cm
   struct sockaddr_l2 l={0}; l.family=AF_BT; l.cid=ATT_CID; l.bdaddr_type=BDADDR_LE_PUBLIC;
   if(bind(afd,(struct sockaddr*)&l,sizeof l)<0){ LOG("bind L2CAP: %s",strerror(errno)); return 3; }
   struct sockaddr_l2 r={0}; r.family=AF_BT; r.cid=ATT_CID; memcpy(r.bdaddr,addr,6); r.bdaddr_type=atype?BDADDR_LE_RANDOM:BDADDR_LE_PUBLIC;
-  if(!smp_probe){ struct bt_security sec={2,0}; if(setsockopt(afd,SOL_BLUETOOTH,BT_SECURITY,&sec,sizeof sec)<0)LOG("could not ask for an encrypted link: %s",strerror(errno)); }
-  if(verbose)hci_monitor();
+  int have_key=keyf&&!key_load(keyf,as); if(keyf)LOG("key file %s: %s",keyf,have_key?"key for this DS1":"none yet; pairing");
+  if(!smp_probe&&!have_key){ struct bt_security sec={2,0}; if(setsockopt(afd,SOL_BLUETOOTH,BT_SECURITY,&sec,sizeof sec)<0)LOG("could not ask for an encrypted link: %s",strerror(errno)); }
+  hci_monitor();
   LOG("connecting to %s (%s address)",as,atype?"random":"public"); double c0=now();
   if(connect(afd,(struct sockaddr*)&r,sizeof r)<0){ LOG("RESULT: connect failed after %.1f s: %s",now()-c0,strerror(errno)); hci_events(); return 4; }
   hci_events();
   LOG("RESULT: connected in %.1f s",now()-c0);
-  if(smp_probe){ struct { uint16_t handle; uint8_t cls[3]; } ci; socklen_t cl=sizeof ci; if(getsockopt(afd,6,2,&ci,&cl)<0){ LOG("connection handle: %s",strerror(errno)); return 7; }
-    send_smp(ci.handle,smp_probe); double e=now()+4; uint8_t b[600]; while(now()<e){ if(att_recv(b,sizeof b,200)<0)break; } close(afd); return 0; }
+  struct { uint16_t handle; uint8_t cls[3]; } ci; socklen_t cl=sizeof ci; if(getsockopt(afd,6,2,&ci,&cl)<0){ LOG("connection handle: %s",strerror(errno)); return 7; }
+  if(have_key&&start_encryption(ci.handle))return 8;
+  if(smp_probe){ send_smp(ci.handle,smp_probe); double e=now()+4; uint8_t b[600]; while(now()<e){ if(att_recv(b,sizeof b,200)<0)break; } close(afd); return 0; }
   { uint8_t q[3]={0x02,247,0}, b[8]; int n=att_req(q,3,0x03,b,sizeof b); if(n>=3){ int m=b[1]|b[2]<<8; mtu=m<247?m:247; } LOG("ATT MTU %d%s",mtu,n>=3?"":" (exchange not answered)"); }
+  hci_events(); if(keyf&&!have_key){ if(key_got==3)key_save(keyf,as); else LOG("no key received (was the DS1 in pairing mode?)"); }
   if(discover())return 5;
   LOG("%d services, %d characteristics",nsvc,nchr);
   Chr*ca=find_chr(DS1_ALERTS),*ce=find_chr(DS1_ETC),*cs=find_chr(DS1_SETTINGS),*cc=find_chr(DS1_COMMAND),*cr=find_chr(DS1_RESPONSE),*cf=find_chr(DIS_FIRMWARE);

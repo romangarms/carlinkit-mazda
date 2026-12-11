@@ -19,3 +19,5 @@ __pycache__/
 *.WAD
 # reference data shared privately (a Havne CX-5 2.5T identifier sweep): kept locally, not published
 ref/
+# Radenso DS1 pairing key (ds1test -k)
+ds1key.txt
