@@ -119,6 +119,10 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 - The update-image format, keys, the patched UPX and the `dropbear` build come from
   [ludwig-v/wireless-carplay-dongle-reverse-engineering](https://github.com/ludwig-v/wireless-carplay-dongle-reverse-engineering).
 - The hub protocol matches the one documented by pycarplay / node-CarPlay for the wired "Autobox" dongles.
+- [Havne](https://github.com/erickramer42/havne) (Eric) helped with the Mazda side: a list of the identifiers a
+  CX-5 2.5T answers (shared privately, not in this repo), the tip that the car answers several values in one
+  request, and the idea behind the simulator's drive loop (its mock drive cycle). Ideas only; no Havne code or data
+  is included.
 - `prebuilt/gauge` and `prebuilt/encbench` contain [x264](https://www.videolan.org/developers/x264.html) (GPL-2.0-or-later).
 - `prebuilt/doom` contains [doomgeneric](https://github.com/ozkl/doomgeneric) (GPL-2.0), from id Software's Doom
   source. No game data is included; the shareware `doom1.wad` goes on the stick.
