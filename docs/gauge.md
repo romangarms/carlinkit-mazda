@@ -311,6 +311,11 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   that times out is left alone for 2 s. Until the survey has run, a showing screen counts as wanting it.
 - **Mode 22 values.** `xwant[X_..]` from `screen_wants()`, at most 4 per pass, 100 ms timeout. A timeout leaves
   the value alone for 5 s.
+- **Only answers, no bus traffic.** The OBD port's CAN pins (6/14) sit behind a gateway: everything we get is
+  an answer to something we asked. `optest`'s raw listen on 2026-12-07 (stick `obd_result.txt`) opened a
+  pass-everything filter with the engine running (pin 16 at 14.2 V) and heard 0 frames in 1.5 s; a broadcast
+  `01 00` right after was answered by 7E8 and 7E9 within 10 ms. An open powertrain bus carries thousands of
+  frames a second. So paddles, wheel buttons, lamps and the like can only come from mode 22 polling.
 - **Trouble codes.** A screen asks with `ACT_READ_DTC` / `ACT_CLEAR_DTC`. Reading asks modes 03, 07 and 0A
   (stored, pending, permanent) of the engine (7E0) and transmission (7E1), 500 ms each. Clearing sends 04 to
   both, 3 s each, then reads again. Live values pause meanwhile. Codes and refusals go to the log.
