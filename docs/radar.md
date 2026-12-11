@@ -141,8 +141,8 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
 - Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS.
 - ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED) and the DS1's volume.
   During an alert: the loudest one in a panel coloured by band (Ka and laser red, K and X amber), the band, a
-  crossed-out speaker when muted, the frequency in big digits, and a RISK box (LOW / MEDIUM / HIGH in green / amber /
-  red). No explanations on screen: it is read while driving (2026-12-11); the reasons are in this document. Between alerts: ALL CLEAR, the
+  crossed-out speaker when muted, the frequency in big digits, and a RISK box (the score 0-100 in big digits, LOW / MEDIUM / HIGH
+  under it, green / amber / red). No sentences on screen: it is read while driving (2026-12-11); the reasons are here. Between alerts: ALL CLEAR, the
   alerts in the last 15 minutes, and an AREA RISK box. A camera panel shows at the right only while the DS1's GPS
   database has a camera ahead (type, distance, limit; red when the DS1 says OVERSPEED). The DS1's heading, speed and
   altitude are not shown: the car has them.
@@ -156,7 +156,7 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
 ### Risk
 
 One score, 0-100, for how likely the alert is police: LOW under 30 (green), MEDIUM under 60 (amber), HIGH (red).
-Only the level shows on screen. The weights are a first guess, to be tuned against drive logs.
+Only the score and its level show on screen. The weights are a first guess, to be tuned against drive logs.
 
 | What | Points | Why |
 |---|---|---|

@@ -1691,11 +1691,12 @@ static int area_risk(const Car*c){
   int r=(int)(base+40*w+0.5); area_r=r>100?100:r; return area_r; }
 // ALERTS: the link and the DS1's volume on top; the alert, or ALL CLEAR with the AREA RISK, below; a camera panel at
 // the right only while the DS1 says a camera is ahead
-// a box coloured by the risk with its word, nothing more: this is read at a glance while driving
+// a box coloured by the risk, with the score big and its word under it: read at a glance while driving
 static void risk_box(int x,int y,const char*title,int rk,Col around){
   rect(x-8,y-4,198,196,around); rrect(x-2,y,186,184,16,BG);
   if(rk<0){ rrect(x+3,y+5,176,174,12,PANEL); text_c(&FONT_SML,x+91,y+60,title,170); fit_c(&FONT_MED,x+91,y+128,"NO GPS",170,160); return; }
-  rrect(x+3,y+5,176,174,12,risk_col(rk)); text_c(&FONT_SML,x+91,y+60,title,16); fit_c(&FONT_MED,x+91,y+128,risk_word(rk),16,160); }
+  char b[8]; snprintf(b,sizeof b,"%d",rk);
+  rrect(x+3,y+5,176,174,12,risk_col(rk)); text_c(&FONT_SML,x+91,y+42,title,16); text_kc(&FONT_BIG,x+91,y+124,b,16,0.6); text_c(&FONT_SML,x+91,y+162,risk_word(rk),16); }
 static void icon_muted(int x,int y,Col c){ rect(x,y+18,16,22,c); tri(x+14,y+18,x+34,y+2,x+34,y+56,c); tri(x+14,y+40,x+34,y+56,x+14,y+18,c);   // a speaker, crossed out
   line(x+44,y+16,x+68,y+42,6,c); line(x+44,y+42,x+68,y+16,6,c); }
 static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF||c->ds1>DS1_FAILED?DS1_FAILED:c->ds1, on=st==DS1_CONNECTED;
@@ -1726,7 +1727,7 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
       if(!a->loud)icon_muted(256,146,WHT);
       if(has_freq(a->freq)){ double kk=0.72; int w=(int)(text_w(&FONT_BIG,f)*kk); text_kc(&FONT_BIG,84+w/2,380,f,a->loud?16:150,kk); text(&FONT_MED,84+w+12,380,"GHZ",a->loud?16:150); }
       else text(&FONT_MED,84,350,"LIGHT, NOT RADIO",a->loud?16:150); } }
-  if(a||on){ int ar=a?rk:area_r; snprintf(k,sizeof k,"%d|%d",ar<0?-1:ar>=60?2:ar>=30?1:0,a?a->loud:2);   // the RISK box: redrawn when its level changes
+  if(a||on){ int ar=a?rk:area_r; snprintf(k,sizeof k,"%d|%d",ar,a?a->loud:2);                            // the RISK box
     if(strcmp(k,ra_krisk)){ strcpy(ra_krisk,k); risk_box(R-198,230,a?"RISK":"AREA RISK",ar,a?(a->loud?band_col(a->band):PANEL):PANEL); } }
   // the camera panel, only while one is ahead (the DS1's GPS database)
   snprintf(k,sizeof k,"%d|%s|%d|%d|%d",cam,c->ds1_cam,c->ds1_cam_dist,c->ds1_cam_limit,over);
