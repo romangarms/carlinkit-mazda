@@ -155,6 +155,7 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
     if(type!=0xAA&&type!=7&&lines<20000&&!quiet()&&!(type==0x28&&quiet_28(pl,need))){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
     if(toggle_on&&type==8&&need==4&&code==301){ if(now()-last301<0.6)ask_toggle("hang-up button pressed twice"); last301=now(); }
+    if(type==8&&need==4&&code==301&&live_fd>=0){ uint8_t c='H'; if(write(live_fd,&c,1)<0){} }   // gauge: mutes a radar alert (the press still reaches the phone)
     if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
       if(s0==1||s0==3){ if(!car_screen)LOG("the car %s the screen (reverse camera?)",s0==3?"borrows":"takes"); car_screen=1; car_took=1; hub_car_owns=0; }
       else if(s0==2||s0==4){ if(car_screen)LOG("the car gives the screen back"); car_screen=0; } }
@@ -382,7 +383,7 @@ int main(int argc,char**argv){
       } else if(p[0].revents&(POLLHUP|POLLERR)){LOG("hub hung up");break;}
       ours_shown=injecting&&manual; live_shown=src_live;
       if(live_ls>=0&&(p[2].revents&POLLIN)){ int nf=accept(live_ls,0,0); if(nf>=0){ if(live_fd>=0)close(live_fd); live_fd=nf; LOG("live source connected"); } }
-      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&(lh[4]=='C'||lh[4]=='M'))ctl=lh[4]; else if(!ll||ll>(4u<<20))bad=1; }
+      else if(live_fd>=0&&(p[3].revents&(POLLIN|POLLHUP|POLLERR))){ uint8_t lh[5]; uint32_t ll=0; int bad=readn(live_fd,lh,5), ctl=0; if(!bad){ memcpy(&ll,lh,4); if(!ll&&(lh[4]=='C'||lh[4]=='M'||lh[4]=='S'))ctl=lh[4]; else if(!ll||ll>(4u<<20))bad=1; }
         uint8_t*au=bad||ctl?0:malloc(ll); if(!bad&&!ctl&&readn(live_fd,au,ll))bad=1;
         int stop=0;
         if(bad){ close(live_fd); live_fd=-1; LOG("live source went away"); stop=injecting&&src_live; }
@@ -392,6 +393,7 @@ int main(int argc,char**argv){
             uint8_t c='N'; if(write(live_fd,&c,1)<0){} }
           else if(mir_phone_off||mir_state!=MIR_IDLE){ stop=injecting&&src_live; LOG("live source asked for mirroring: already on"); }
           else { stop=injecting&&src_live; phone_carplay_off(); } }
+        else if(ctl=='S'){ if(!injecting&&toggle_on){ toggle_req=1; LOG("live source asked to be shown (RADAR: a Ka or laser alert)"); } }   // length 0 + 'S'
         else if(ctl){ LOG("live source asked for CarPlay"); stop=injecting&&src_live; }   // length 0 + 'C': the CARPLAY tile
         else if(injecting&&src_live&&have_vh&&!car_screen){ uint8_t*o=malloc(ll+64); Ps lp; int key; uint32_t on=strip_au(au,ll,o,&lp,&key);
           if(lp.n&&!force&&!ps_same(&lp,&phone_pps)){ char a[210],b[210]; ps_hex(&lp,a); ps_hex(&phone_pps,b); LOG("live source PPS %s differs from the phone's %s: not showing it",a,b); stop=1; }

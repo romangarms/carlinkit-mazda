@@ -121,6 +121,9 @@ Kept because the dead ends save time.
 33. **20 frames a second (2026-12-10)**: with the faster encoder every screen holds 20 at the desk with music
     playing through the stand-in head unit, and the audio never ran late, even with the gauge flat out. Default
     raised from 10 to 20. `hu` now logs audio gaps; `gauge -pace` loads the CPU like the car without one.
+34. **RADAR app (2026-12-11, logs/car77)**: the first logged drive with the DS1 gave 190 alert lines (two K door
+    openers or car sensors at 24.123 and 24.137 GHz, one Ka at 33.749) and decoded firmware 1.21's etc line. TESTS >
+    RADAR LOG became RADAR on Home, switched on by `radar` in SETTINGS; the wheel's hang-up button mutes.
 
 ## Open questions
 

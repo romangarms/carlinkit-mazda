@@ -92,12 +92,16 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] DS1 protocol from the Radenso Nexus app: alerts and camera data are text lines on two characteristics
 - [x] `ds1test` finds and connects to the DS1 and reads its firmware from the dongle (2026-12-10)
 - [x] Pair (DS1 in pairing mode, kernel "Just Works") and reconnect later with the saved key, no pairing mode (2026-12-10)
-- [x] TESTS > RADAR: log the DS1 on drives, switched on by hand (`logs/carN.ds1.log`, 2026-12-10, simulator and desk; car test pending)
-- [ ] Alerts arrive; learn the band names, frequency units and strength range from real ones
-- [ ] Etc line: firmware 1.21 sends eight fields, not Nexus's ten; decode them from a drive log
+- [x] TESTS > RADAR: log the DS1 on drives (logs/car77, 2026-12-11: 190 alert lines, K and Ka); replaced by RADAR
+- [x] Alerts arrive: bands `K`, `KA`; GHz with four decimals; strength 1-3 so far; id always 00, no direction (logs/car77)
+- [x] Etc line: firmware 1.21 groups fields with `&`; heading, speed (mph?), altitude (feet?) and GPS lock decoded (logs/car77)
 - [x] CarPlay stays connected while the dongle holds the DS1 link (2026-12-10, desk, 60 s)
 - [ ] Does the DS1 still take the phone app while the dongle is connected
-- [ ] Alerts on our screens (a strip, a RADAR screen, switch to it for Ka/laser or a camera ahead)
+- [x] RADAR app on Home: alert, band note, strength, camera ahead, GPS, alerts this drive; `radar = on` in SETTINGS (2026-12-11, simulator; car test pending)
+- [ ] Mute from the wheel's hang-up button: which works, `BTreqMUTE` or the volume fallback (`RESULT:` lines in carN.ds1.log)
+- [ ] `radar_show`: switches to RADAR for a Ka or laser alert and back (needs a real Ka/laser alert, or the DS1's demo mode)
+- [ ] Learn the laser band name, the camera distance unit and what the etc line's last field counts
+- [ ] Later: a speed camera database of our own, and a map app with alerts and cameras on it
 
 ## Goofy
 

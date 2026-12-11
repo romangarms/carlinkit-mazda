@@ -3,8 +3,8 @@
 //
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt up/down to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
-// and clear trouble codes), DOOM, MIRROR, the TESTS folder (KNOB, a button test; DATA, every value the engine
-// computer offers; RADAR LOG, logging the DS1 radar detector; SCAN, which modules answer; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
+// and clear trouble codes), DOOM, MIRROR, RADAR (the DS1 radar detector), the TESTS folder (KNOB, a button test; DATA,
+// every value the engine computer offers; SCAN, which modules answer; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). EJECT makes the stick safe to pull. An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home opens HOME. HOME is the
 // top: there Home and Back only go back to its first page, never into an app.
@@ -1411,8 +1411,10 @@ static const Setting SET[]={
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
+  { "radar",           "RADAR DETECTOR",            "CONNECT TO THE RADENSO DS1 (KEY IN ds1key.txt ON THE STICK)",           "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 4, 1 },
+  { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
-  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA, RADAR) AND OBD READINGS PER SECOND",                  "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
+  { "developer",       "DEVELOPER MODE",            "TESTS APPS (KNOB, DATA, SCAN) AND OBD READINGS PER SECOND",                  "Developer mode: the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1448,8 +1450,8 @@ int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!s
 // A press switches an on/off setting. A setting with values (FRAME RATE) is selected by a press: then turning raises
 // or lowers it, in effect at once (the platform reads screen_setting), and a press or Back stores it. A change that
 // only counts from the next start says so.
-static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM"};
-#define ST_NT 3
+static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","RADAR"};
+#define ST_NT 4
 static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_fdrawn=-1;
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
 static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
@@ -1506,27 +1508,99 @@ static void eject_draw(const Car*c){ int st=ej_on?(c->stick==STICK_IN_USE?STICK_
   header(c); }
 static void icon_eject(int cx,int cy){ tri(cx,cy-40,cx-44,cy+6,cx+44,cy+6,WHT); rect(cx-44,cy+16,88,12,WHT); }
 
-// ---------------------------------------------------------------- RADAR LOG (TESTS): log the Radenso DS1
-// A press starts or stops the platform's logger for the DS1 radar detector (ACT_DS1_LOG): alerts and its GPS line go
-// to logs/carN.ds1.log on the stick. Car.ds1 says how it is going. Off at every start, since the detector is not
-// always in this car (docs/radar.md).
-static int rl_drawn=-1, rl_alerts=-1; static char rl_last[48];
-static void radar_enter(void){ header_static("RADAR LOG"); rl_drawn=-1;
-  text(&FONT_SML,60,440,"LOGS THE DS1 OVER BLUETOOTH TO logs/carN.ds1.log.  OFF AT EVERY START",110); }
+// ---------------------------------------------------------------- RADAR: the Radenso DS1 radar detector
+// Shown while radar = on in SETTINGS (the platform runs ds1test, docs/radar.md). The alert now: band, frequency in
+// big digits, what the band usually is, strength, muted or not; a camera ahead from the DS1's GPS database; the DS1's
+// GPS fix, speed and volume; the alerts this drive. A press, or the steering wheel's hang-up button anywhere (the
+// platform sees it even while CarPlay shows), mutes the alert (ACT_RADAR_MUTE). With radar_show = on the platform
+// switches here by itself for a loud Ka or laser alert and back to CarPlay after it.
+// Firmware 1.21 sends strength 1-3 (logs/car77), id 00 for every alert and no direction, so none is drawn.
+#define RH_N 6
+typedef struct { char band[8], freq[12]; int peak, loud, clk, hh, mm; double t0, t1; } RHist;
+static RHist rh[RH_N]; static int rh_n, rh_seq;                  // alerts this drive, newest first; rh_seq counts changes
+static int ra_same(const char*b,const char*f,const RHist*h){ return !strcmp(b,h->band)&&!strcmp(f,h->freq); }
+static void radar_update(const Car*c){ static int lastsec=-1; int ch=0;
+  for(int i=0;i<c->ds1_n&&i<DS1_AN&&c->ds1==DS1_CONNECTED;i++){ const Ds1Alert*a=&c->ds1_a[i]; int k=-1;
+    for(int j=0;j<rh_n;j++)if(ra_same(a->band,a->freq,&rh[j])&&c->t-rh[j].t1<3){ k=j; break; }
+    if(k<0){ if(rh_n<RH_N)rh_n++; memmove(rh+1,rh,(rh_n-1)*sizeof*rh); RHist*h=&rh[0]; memset(h,0,sizeof*h);
+      snprintf(h->band,sizeof h->band,"%s",a->band); snprintf(h->freq,sizeof h->freq,"%s",a->freq); h->t0=h->t1=c->t; h->loud=a->loud;
+      h->clk=c->clock_ok; h->hh=c->hour; h->mm=c->minute; k=0; ch=1; }
+    if(a->rssi>rh[k].peak){ rh[k].peak=a->rssi; ch=1; } rh[k].t1=c->t; }
+  if(c->ds1_n&&(int)c->t!=lastsec){ lastsec=(int)c->t; ch=1; }  // durations tick while an alert lasts
+  if(ch)rh_seq++; }
+static Col band_col(const char*b){ return !strcmp(b,"KA")||b[0]=='L'?RED:!strcmp(b,"K")||!strcmp(b,"X")?AMB:VAC; }
+static const char*band_note(const Ds1Alert*a){ double f=atof(a->freq); const char*b=a->band;
+  if(!strcmp(b,"KA"))return f>=33.4&&f<34.2?"KA 33.8: POLICE RADAR":f>=34.2&&f<35.1?"KA 34.7: POLICE RADAR":f>=35.1&&f<36.0?"KA 35.5: POLICE RADAR":"KA: ALMOST ALWAYS POLICE";
+  if(!strcmp(b,"K"))return "K: DOOR OPENERS, CAR SENSORS OR POLICE";
+  if(!strcmp(b,"X"))return "X: MOSTLY DOOR OPENERS";
+  if(b[0]=='L')return "LASER: POLICE LIDAR NEAR YOU";
+  if(!strncmp(b,"MR",2))return "MRCD: PHOTO RADAR";
+  return "BAND AS THE DS1 NAMES IT"; }
+static const char*cam_name(const char*p){ return !strcmp(p,"SPEEDCAM")?"SPEED CAMERA":!strcmp(p,"REDLIGHT")?"RED LIGHT CAM":!strcmp(p,"USERMARK")?"YOUR MARK":"LIGHT + SPEED"; }
+static void fit_c(const Font*f,int xc,int y,const char*s,int luma,int maxw){ int w=text_w(f,s);   // centred, shrunk to fit maxw
+  if(w<=maxw)text_c(f,xc,y,s,luma); else text_kc(f,xc,y,s,luma,(double)maxw/w); }
+static int has_freq(const char*f){ return atof(f)>0; }               // a laser alert comes with frequency 0
+static char ra_kst[96], ra_kmain[64], ra_kbars[16], ra_krow[96], ra_kcam[64], ra_kfoot[8]; static int ra_hseq=-1;
+static void radar_enter(void){ header_static("RADAR"); ra_kst[0]=ra_kmain[0]=ra_kbars[0]=ra_krow[0]=ra_kcam[0]=ra_kfoot[0]=0; ra_hseq=-1;
+  text(&FONT_SML,60,372,"THIS DRIVE",150); }
 static int radar_input(int code){
-  if(code==IN_PRESS){ pending_action=ACT_DS1_LOG; return 1; }
+  if(code==IN_PRESS){ pending_action=ACT_RADAR_MUTE; return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
-static void radar_draw(const Car*c){ int st=c->ds1<DS1_OFF||c->ds1>DS1_FAILED?DS1_FAILED:c->ds1;
-  if(st!=rl_drawn){ static const char*big[]={"NOT LOGGING","LOOKING FOR THE DS1","CONNECTED: LOGGING","THE LOGGER STOPPED"};
-    static const char*sub[]={"PRESS THE KNOB TO START","IS THE DETECTOR ON AND IN THIS CAR?  PRESS TO STOP","PRESS TO STOP",
-                             "ds1test IS MISSING OR QUIT (SEE gauge.log).  PRESS TO TRY AGAIN"};
-    Col bg=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?VAC:PANEL; int dark=st==DS1_CONNECTED||st==DS1_FAILED;
-    rect(0,78,W,250,BG); rrect(60,110,W-120,200,18,bg);
-    text_c(&FONT_MED,W/2,205,big[st],dark?16:235); text_c(&FONT_SML,W/2,265,sub[st],dark?16:235); }
-  if(st!=rl_drawn||c->ds1_alerts!=rl_alerts||strcmp(c->ds1_last,rl_last)){ rect(0,336,W,70,BG);
-    if(st!=DS1_OFF){ char b[96]; snprintf(b,sizeof b,"ALERTS LOGGED: %d%s%s",c->ds1_alerts,c->ds1_last[0]?"      NEWEST: ":"",c->ds1_last); text(&FONT_SML,60,380,b,170); }
-    rl_alerts=c->ds1_alerts; snprintf(rl_last,sizeof rl_last,"%s",c->ds1_last); }
-  rl_drawn=st; header(c); }
+static void radar_draw(const Car*c){ char b[160], k[96]; int st=c->ds1<DS1_OFF||c->ds1>DS1_FAILED?DS1_FAILED:c->ds1, on=st==DS1_CONNECTED;
+  int n=on?(c->ds1_n<0?0:c->ds1_n>DS1_AN?DS1_AN:c->ds1_n):0, top=0;
+  for(int i=1;i<n;i++)if(c->ds1_a[i].loud>c->ds1_a[top].loud||(c->ds1_a[i].loud==c->ds1_a[top].loud&&c->ds1_a[i].rssi>c->ds1_a[top].rssi))top=i;   // the loudest, then strongest
+  const Ds1Alert*a=n?&c->ds1_a[top]:0;
+  // the status line: link, GPS, volume
+  snprintf(k,sizeof k,"%d|%d|%s|%d|%d|%d|%d|%s",st,c->ds1_gps,c->ds1_heading,c->ds1_speed,c->ds1_alt,c->ds1_mute,c->ds1_volume,c->ds1_flag);
+  if(strcmp(k,ra_kst)){ strcpy(ra_kst,k); rect(0,66,W,50,BG);
+    static const char*SN[]={"RADAR OFF","LOOKING FOR THE DS1","DS1 CONNECTED","RADAR PROGRAM STOPPED"};
+    Col sc=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?VAC:OFF; rrect(60,72,330,40,10,sc); text_c(&FONT_SML,225,100,SN[st],st==DS1_OFF?200:16);
+    if(on){ int m=0; if(!c->ds1_gps)m=snprintf(b,sizeof b,"NO GPS FIX");
+      else { m=snprintf(b,sizeof b,"GPS"); if(c->ds1_heading[0])m+=snprintf(b+m,sizeof b-m,"   HEADING %s",c->ds1_heading);
+        if(c->ds1_speed!=NOVAL)m+=snprintf(b+m,sizeof b-m,"   %d MPH",c->ds1_speed); if(c->ds1_alt!=NOVAL)snprintf(b+m,sizeof b-m,"   %d FT UP",c->ds1_alt); }
+      text(&FONT_SML,416,100,b,c->ds1_gps?200:120);
+      if(c->ds1_mute==DS1M_VOLUME)text_r(&FONT_SML,1220,100,"MUTED: VOLUME 0 UNTIL IT ENDS",235);
+      else if(c->ds1_volume>=0){ snprintf(b,sizeof b,"VOLUME %d",c->ds1_volume); text_r(&FONT_SML,1220,100,b,c->ds1_volume?170:235); } } }
+  // the main panel: the alert now, or why there is none
+  if(a)snprintf(k,sizeof k,"A|%s|%s|%d",a->band,a->freq,a->loud); else snprintf(k,sizeof k,"S|%d|%d",st,c->ds1_alerts);
+  int fresh=strcmp(k,ra_kmain)!=0;
+  if(fresh){ strcpy(ra_kmain,k); ra_kbars[0]=ra_krow[0]=0; rect(54,120,780,226,BG);
+    if(!a){ static const char*BIG[]={"RADAR IS OFF","LOOKING FOR THE DS1","ALL CLEAR","THE RADAR PROGRAM STOPPED"};
+      static const char*SUB[]={"TURN IT ON IN SETTINGS > RADAR","IS IT ON AND IN THE CAR?  TRIES EVERY 45 S",0,"ds1test QUIT OR IS MISSING: SEE gauge.log"};
+      rrect(60,126,768,214,16,PANEL); text_c(&FONT_MED,444,226,BIG[st],st==DS1_CONNECTED?220:200);
+      if(SUB[st])snprintf(b,sizeof b,"%s",SUB[st]); else snprintf(b,sizeof b,"%d ALERT%s THIS DRIVE",c->ds1_alerts,c->ds1_alerts==1?"":"S");
+      text_c(&FONT_SML,444,276,b,150); }
+    else { Col bc=band_col(a->band); char f[12]; snprintf(f,sizeof f,"%.6s",a->freq);
+      rrect(60,126,768,214,16,a->loud?bc:PANEL); rrect(84,144,150,58,12,a->loud?BG:bc); text_c(&FONT_MED,159,188,a->band,a->loud?235:16);
+      { const char*nt=band_note(a); int w=text_w(&FONT_SML,nt); if(w<=556)text(&FONT_SML,256,166,nt,a->loud?16:200); else text_kc(&FONT_SML,256+278,166,nt,a->loud?16:200,556.0/w); }
+      if(has_freq(a->freq)){ double kk=0.72; int w=(int)(text_w(&FONT_BIG,f)*kk); text_kc(&FONT_BIG,84+w/2,318,f,a->loud?16:150,kk); text(&FONT_MED,84+w+12,318,"GHZ",a->loud?16:150); }
+      else text(&FONT_MED,84,300,"LIGHT, NOT RADIO",a->loud?16:150);
+    } }
+  if(a){ snprintf(k,sizeof k,"%d",a->rssi); if(strcmp(k,ra_kbars)){ strcpy(ra_kbars,k); Col pc=a->loud?band_col(a->band):PANEL;   // strength: 5 bars
+      rect(660,214,140,112,pc); for(int i=0;i<5;i++){ int h=20+i*20; rect(676+i*24,322-h,18,h,i<a->rssi?(a->loud?BG:WHT):(a->loud?pc:OFF)); } }
+    int m=snprintf(k,sizeof k,"STRENGTH %d%s",a->rssi,a->loud?"":"   MUTED"); for(int i=0;i<n;i++)if(i!=top&&m<(int)sizeof k-24)m+=snprintf(k+m,sizeof k-m,"%s%s %.6s",m<16?"     ALSO ":", ",c->ds1_a[i].band,has_freq(c->ds1_a[i].freq)?c->ds1_a[i].freq:"");
+    if(strcmp(k,ra_krow)){ strcpy(ra_krow,k); rect(256,174,560,32,a->loud?band_col(a->band):PANEL); text(&FONT_SML,256,196,k,a->loud?16:170); } }
+  // the camera panel: from the DS1's GPS database
+  snprintf(k,sizeof k,"%d|%s|%d|%d|%s",on,c->ds1_cam,c->ds1_cam_dist,c->ds1_cam_limit,c->ds1_flag);
+  if(strcmp(k,ra_kcam)){ strcpy(ra_kcam,k); int cam=on&&c->ds1_cam[0], over=on&&!strcmp(c->ds1_flag,"OVERSPEED");
+    rect(846,120,380,226,BG); rrect(852,126,368,214,16,cam?(over?RED:AMB):PANEL);
+    if(cam){ fit_c(&FONT_MED,1036,190,cam_name(c->ds1_cam),16,340);
+      if(c->ds1_cam_dist!=NOVAL){ snprintf(b,sizeof b,"%d AHEAD",c->ds1_cam_dist); fit_c(&FONT_MED,1036,250,b,16,340); }
+      if(c->ds1_cam_limit!=NOVAL&&c->ds1_cam_limit>0){ snprintf(b,sizeof b,"LIMIT %d%s",c->ds1_cam_limit,over?":  TOO FAST":""); text_c(&FONT_SML,1036,300,b,16); } }
+    else { text_c(&FONT_MED,1036,220,on?"NO CAMERAS":"CAMERAS",on?170:110); text_c(&FONT_SML,1036,268,"IN THE DS1'S DATABASE",110);
+      if(on&&!strcmp(c->ds1_flag,"LOWBATT"))text_c(&FONT_SML,1036,310,"THE DS1 SAYS: LOW BATTERY",235); } }
+  // the alerts this drive, newest first
+  if(rh_seq!=ra_hseq){ ra_hseq=rh_seq; rect(0,380,W,62,BG);
+    if(!rh_n)text(&FONT_SML,60,410,"NONE YET",110);
+    for(int i=0;i<rh_n;i++){ const RHist*h=&rh[i]; int x=60+(i%3)*390, y=408+(i/3)*30, m=0, d=(int)(h->t1-h->t0+0.5);
+      if(h->clk){ int hh=h->hh%12; if(!hh)hh=12; m=snprintf(b,sizeof b,"%d:%02d  ",hh,h->mm); }
+      snprintf(b+m,sizeof b-m,"%s %.6s  PEAK %d  %d S%s",h->band,has_freq(h->freq)?h->freq:"",h->peak,d,h->loud?"":"  MUTED");
+      text(&FONT_SML,x,y,b,i==0&&n?235:170); } }
+  // the footer
+  snprintf(k,sizeof k,"%d",a&&a->loud?1:0);
+  if(strcmp(k,ra_kfoot)){ strcpy(ra_kfoot,k); rect(0,446,W,34,BG);
+    text(&FONT_SML,60,470,a&&a->loud?"PRESS, OR THE HANG-UP BUTTON ON THE WHEEL: MUTE":"MUTE: PRESS, OR THE HANG-UP BUTTON ON THE WHEEL, DURING AN ALERT",a&&a->loud?235:110); }
+  header(c); }
 static void icon_radar(int cx,int cy){ rrect(cx-52,cy-4,66,38,8,WHT); rect(cx-44,cy+5,32,14,PANEL);   // a detector and signal bars
   for(int i=0;i<3;i++){ int h=16+i*16; rect(cx+22+i*13,cy+34-h,9,h,i<2?GRN:AMB); } }
 
@@ -1697,13 +1771,13 @@ static const App APPS[]={
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_TESTS,   0, icon_data, data_enter, data_input, data_draw, data_wants },
   { "doom",        "DOOM",     "TURN WITH THE KNOB OR THE WHEEL, FIRE WITH A PRESS OR THE BRAKE.  PARKED ONLY",  APP,  A_HOME,  0, icon_doom, doom_enter, doom_input, doom_draw, doom_wants },
   { "mirroring",   "MIRROR",   "SHOW THE PHONE'S OWN SCREEN (AIRPLAY SCREEN MIRRORING).  PARKED ONLY",  APP,  A_HOME,  0, icon_airplay, mm_enter, mm_input, mm_draw },
-  { "tests",       "TESTS",    "BUTTON TEST, ENGINE DATA, THE RADAR DETECTOR LOG AND A MODULE SCAN",  MENU,   A_HOME,   0, icon_tests },
+  { "tests",       "TESTS",    "BUTTON TEST, ENGINE DATA AND A MODULE SCAN",  MENU,   A_HOME,   0, icon_tests },
   { "carplay",     "CARPLAY",  "BACK TO THE PHONE.  HOLD CALL DECLINE TO RETURN HERE",            ACTION, A_HOME,   ACT_CARPLAY, icon_carplay },
   { "commander",   "KNOB",     "SHOWS WHAT EVERY KNOB AND BUTTON SENDS",                          APP,    A_TESTS,  0, icon_knob, test_enter, test_input, test_draw },
   { "trouble codes","CODES",   "CHECK ENGINE LIGHT: READ AND CLEAR TROUBLE CODES",                APP,    A_CAR,    0, icon_codes, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
   { "settings",    "SETTINGS", "SSH, AIRPLAY AND OTHER SWITCHES, KEPT IN settings.txt ON THE STICK",  APP,    A_HOME,   0, icon_settings, settings_enter, settings_input, settings_draw },
   { "eject",       "EJECT",    "MAKE THE STICK SAFE TO PULL.  SHORTCUT: HOLD BACK FOR 5 SECONDS",  APP,  A_HOME,  0, icon_eject, eject_enter, eject_input, eject_draw },
-  { "radar log",   "RADAR",    "LOG THE RADENSO DS1 RADAR DETECTOR OVER BLUETOOTH.  OFF AT EVERY START",  APP,  A_TESTS,  0, icon_radar, radar_enter, radar_input, radar_draw },
+  { "radar",       "RADAR",    "RADENSO DS1 ALERTS AND CAMERAS.  MUTE WITH THE HANG-UP BUTTON",   APP,    A_HOME,   0, icon_radar, radar_enter, radar_input, radar_draw },
   { "modules",     "SCAN",     "WHICH MODULES ANSWER ON THIS CAR: ASKS EVERY DIAGNOSTIC ADDRESS",    APP,    A_TESTS,  0, icon_modules, modules_enter, modules_input, modules_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
@@ -1804,7 +1878,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
 void screen_update(const Car*c){ T=c->t; controls_update(c);
   sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
-  tips_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); }
+  tips_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   hdr_temps=cur!=A_BOOST||bs_page;
   if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }

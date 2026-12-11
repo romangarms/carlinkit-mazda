@@ -20,7 +20,8 @@
 // that off); with nothing wanted the thread asks the car nothing and only keeps the adapter open.
 // The fuel totals (trip, tank) are written to the stick every 30 s while they change (-t).
 // Settings (-c, docs/stick.md) are read at start; when the SETTINGS screen changes one, the file is rewritten and
-// `desk.sh apply` (next to gauge) starts or stops the SSH server and the AirPlay receiver to match.
+// `desk.sh apply` (next to gauge) starts or stops the SSH server and the AirPlay receiver to match; radar = on/off
+// starts or stops ds1test (the Radenso DS1 radar detector, docs/radar.md) here.
 // fuel_background = off there does what -nobg does.
 // DOOM: while the DOOM screen wants it, the main thread runs `doom` (tools/doom.c) as a child process and swaps one
 // DoomIn for one DoomOut with it each frame over two pipes (tools/doom.h). Doom's own text goes to our log.
@@ -32,9 +33,11 @@
 //   'N'                               mirroring refused: no AirPlay receiver is connected, CarPlay was left running
 //   'I' <uint32 code>                 a commander input that was kept from the phone while we are shown (100/101 turn
 //                                     left/right, 104/105 press/release, 106 back, 111-114 tilt; 0x10004 Back held 5 s). Passed to the current screen (tools/screens.c).
+//   'H'                               the steering wheel's hang-up button was pressed (sent always; it also reaches the phone): mutes a radar alert
 // gauge -> mitm: <uint32 length> <uint8 1 if key frame> <Annex-B access unit>
 //                <uint32 0> 'C'      no frame: the screen asked to put CarPlay back (the CARPLAY tile on Home)
 //                <uint32 0> 'M'      no frame: the MIRROR screen asked to stop CarPlay for screen mirroring
+//                <uint32 0> 'S'      no frame: show our screen (RADAR, for a Ka or laser alert while CarPlay shows)
 //
 // The car decodes what we send with the PHONE's SPS/PPS (docs/video-injection.md). The x264 settings below
 // reproduce the phone's PPS exactly, and the patched x264 (tools/x264-phone-headers.patch.py) takes the two
@@ -661,13 +664,16 @@ static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid
   quiet_enter("engine off for 5 s: quiet until it runs again (the stick can be pulled)"); }
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
-static pid_t rpid; static int r_state, r_alerts; static char r_last[48];   // radar detector log (ds1_log, below)
+static pid_t rpid; static int r_state, r_alerts; static char r_last[48]; static Car rc;   // the radar detector (ds1_start, below); rc: its fields of Car
 static void ds1_poll(void);
 static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   pthread_mutex_lock(&mu); memcpy(&view,&pub,sizeof view); pthread_mutex_unlock(&mu);
   { time_t tt=time(0); struct tm*m=gmtime(&tt); view.clock_ok=m&&m->tm_year+1900>=2024; if(m){ view.hour=m->tm_hour; view.minute=m->tm_min; } view.t=now()-t0; }   // the phone sets the dongle's clock when CarPlay connects; before that it reads 2020
   view.stick=stick_state();
   ds1_poll(); view.ds1=r_state; view.ds1_alerts=r_alerts; snprintf(view.ds1_last,sizeof view.ds1_last,"%s",r_last);
+  view.ds1_n=r_state==DS1_CONNECTED?rc.ds1_n:0; memcpy(view.ds1_a,rc.ds1_a,sizeof view.ds1_a); view.ds1_volts=rc.ds1_volts; memcpy(view.ds1_cam,rc.ds1_cam,sizeof view.ds1_cam);
+  view.ds1_cam_dist=rc.ds1_cam_dist; view.ds1_cam_limit=rc.ds1_cam_limit; memcpy(view.ds1_heading,rc.ds1_heading,sizeof view.ds1_heading); view.ds1_speed=rc.ds1_speed;
+  view.ds1_alt=rc.ds1_alt; view.ds1_gps=rc.ds1_gps; memcpy(view.ds1_flag,rc.ds1_flag,sizeof view.ds1_flag); view.ds1_mute=rc.ds1_mute; view.ds1_volume=rc.ds1_volume;
   fps_apply();                                                                     // SETTINGS > FRAME RATE while it is being turned
   screen_update(&view); { const char*e=screen_event(); if(e)LOG("%s",e); } quiet_step(&view); if(!quiet)stop_log(&view);
   int f=screen_wants(w,x,shown); if(!shown&&nobg){ memset(w,0,sizeof w); memset(x,0,sizeof x); f=0; }
@@ -709,27 +715,55 @@ static void doom_frame(int shown){ DoomIn in;
   if(wr(din,&in,sizeof in)){ doom_gone("went away"); return; }
   dwait=1; doom_read(dstat==DOOM_RUNNING?60:0); }
 
-// ---------------------------------------------------------------- radar detector log (TESTS > RADAR LOG)
-// While the screen has it on, ds1test runs as a child: it keeps connecting to the Radenso DS1 with the key on the
-// stick, logs to the RAM log directory (desk.sh logsync copies that to logs/carN.ds1.log) and keeps a one-line state
-// in /tmp/ds1.state for the screen. Off at every start, since the detector is not always in this car (docs/radar.md).
-static void ds1_log(void){
-  if(rpid>0){ int st, k=0; kill(rpid,SIGTERM); while(waitpid(rpid,&st,WNOHANG)==0&&k++<10)usleep(50000);   // never hold the picture up long
-    if(k>10){ kill(rpid,SIGKILL); waitpid(rpid,&st,0); } rpid=0; r_state=DS1_OFF; LOG("radar log stopped"); return; }
+// ---------------------------------------------------------------- the radar detector (RADAR, docs/radar.md)
+// While radar = on in settings.txt, ds1test runs as a child: it keeps connecting to the Radenso DS1 with the key on
+// the stick (about every 45 s while the detector is not in the car), logs to the RAM log directory (desk.sh logsync
+// copies that to logs/carN.ds1.log) and keeps its state in /tmp/ds1.state for the RADAR screen. SIGUSR1 asks it to
+// mute the alerts showing: the steering wheel's hang-up button (mitm sends 'H' for every press) or a press on RADAR.
+static void ds1_stop(void){ r_state=DS1_OFF; if(rpid<=0)return;
+  int st, k=0; kill(rpid,SIGTERM); while(waitpid(rpid,&st,WNOHANG)==0&&k++<10)usleep(50000);   // never hold the picture up long
+  if(k>10){ kill(rpid,SIGKILL); waitpid(rpid,&st,0); } rpid=0; LOG("radar: ds1test stopped"); }
+static void ds1_start(void){
   const char*prog="/tmp/ds1test", *lp=!access("/tmp/log",F_OK)&&access("/tmp/log/direct",F_OK)?"/tmp/log/ds1.log":"/tmp/ds1.log";
-  if(access(prog,X_OK)){ LOG("radar log: no %s (is ds1test on the stick?)",prog); r_state=DS1_FAILED; return; }
-  unlink("/tmp/ds1.state"); r_alerts=0; r_last[0]=0;
+  if(access(prog,X_OK)){ LOG("radar: no %s (is ds1test on the stick?)",prog); r_state=DS1_FAILED; return; }
+  unlink("/tmp/ds1.state"); r_alerts=0; r_last[0]=0; rc.ds1_n=0;
   rpid=fork();
   if(rpid==0){ int fd=open(lp,O_WRONLY|O_CREAT|O_APPEND,0644); if(fd>=0){ dup2(fd,1); dup2(fd,2); close(fd); }
     execl(prog,prog,"-k","/mnt/UPAN/ds1key.txt","-R","-S","/tmp/ds1.state",(char*)0); _exit(127); }
-  if(rpid<0){ rpid=0; r_state=DS1_FAILED; LOG("radar log: could not start ds1test"); return; }
-  r_state=DS1_LOOKING; LOG("radar log started: %s, log %s",prog,lp); }
-static void ds1_poll(void){ static double next; if(rpid<=0||now()<next)return; next=now()+1;
-  int st; if(waitpid(rpid,&st,WNOHANG)==rpid){ rpid=0; r_state=DS1_FAILED; LOG("radar log: ds1test ended (exit %d)",WIFEXITED(st)?WEXITSTATUS(st):-WTERMSIG(st)); return; }
-  FILE*f=fopen("/tmp/ds1.state","r"); if(!f)return; char s[16], l[64]=""; int n;
-  if(fscanf(f,"%15s %d",s,&n)==2){ if(fgets(l,sizeof l,f)){ char*p=l; while(*p==' ')p++; p[strcspn(p,"\n")]=0; snprintf(r_last,sizeof r_last,"%s",p); }
-    r_alerts=n; r_state=!strcmp(s,"connected")?DS1_CONNECTED:DS1_LOOKING; }
-  fclose(f); }
+  if(rpid<0){ rpid=0; r_state=DS1_FAILED; LOG("radar: could not start ds1test"); return; }
+  r_state=DS1_LOOKING; LOG("radar: ds1test started, log %s",lp); }
+static void ds1_set(int on){ if(on&&rpid<=0)ds1_start(); else if(!on)ds1_stop(); }   // radar = on / off
+static void ds1_mute(const char*why){
+  if(rpid>0&&r_state==DS1_CONNECTED&&rc.ds1_n){ kill(rpid,SIGUSR1); LOG("radar: mute asked (%s)",why); } }
+static int dash_int(const char*s){ return strcmp(s,"-")?atoi(s):NOVAL; }
+static void dash_str(char*d,int n,const char*s){ snprintf(d,n,"%s",strcmp(s,"-")?s:""); }
+static void ds1_poll(void){ static double next; if(rpid<=0||now()<next)return; next=now()+0.25;
+  int st; if(waitpid(rpid,&st,WNOHANG)==rpid){ rpid=0; r_state=DS1_FAILED; LOG("radar: ds1test ended (exit %d)",WIFEXITED(st)?WEXITSTATUS(st):-WTERMSIG(st)); return; }
+  FILE*f=fopen("/tmp/ds1.state","r"); if(!f)return; char ln[256]; int first=1, na=0;
+  while(fgets(ln,sizeof ln,f)){ ln[strcspn(ln,"\n")]=0;
+    if(first){ char s[16]; int n, o=0; first=0; if(sscanf(ln,"%15s %d %n",s,&n,&o)<2)break;
+      r_alerts=n; snprintf(r_last,sizeof r_last,"%s",o?ln+o:""); r_state=!strcmp(s,"connected")?DS1_CONNECTED:DS1_LOOKING; continue; }
+    if(!strncmp(ln,"a ",2)&&na<DS1_AN){ Ds1Alert*a=&rc.ds1_a[na]; if(sscanf(ln+2,"%7s %11s %d %d",a->band,a->freq,&a->rssi,&a->loud)==4)na++; }
+    else if(!strncmp(ln,"e ",2)){ char v[16],cam[12],d[12],l[12],h[4],sp[12],al[12],g[4],fl[12];
+      if(sscanf(ln+2,"%15s %11s %11s %11s %3s %11s %11s %3s %11s",v,cam,d,l,h,sp,al,g,fl)==9){ rc.ds1_volts=atof(v); dash_str(rc.ds1_cam,sizeof rc.ds1_cam,cam);
+        rc.ds1_cam_dist=dash_int(d); rc.ds1_cam_limit=dash_int(l); dash_str(rc.ds1_heading,sizeof rc.ds1_heading,h); rc.ds1_speed=dash_int(sp); rc.ds1_alt=dash_int(al);
+        rc.ds1_gps=!strcmp(g,"C"); dash_str(rc.ds1_flag,sizeof rc.ds1_flag,fl); } }
+    else if(!strncmp(ln,"m ",2))sscanf(ln+2,"%d %d",&rc.ds1_mute,&rc.ds1_volume); }
+  rc.ds1_n=na; fclose(f); }
+// RADAR SHOWS FOR KA AND LASER (radar_show = on): a loud Ka or laser alert while CarPlay shows switches to RADAR, and
+// 4 s after the last alert it goes back to CarPlay, unless the knob was touched meanwhile. Returns what to tell the
+// injector: 'S' show our screen, 'C' CarPlay back, 0 nothing.
+static int r_auto; static double r_quiet_at;
+static int radar_auto(int shown){ static int was; int u=0;
+  for(int i=0;i<rc.ds1_n&&r_state==DS1_CONNECTED;i++){ const Ds1Alert*a=&rc.ds1_a[i]; if(a->loud&&(!strcmp(a->band,"KA")||a->band[0]=='L'))u=1; }
+  int edge=u&&!was; was=u;
+  if(edge&&!shown&&screen_setting("radar_show")==1){ screen_select("radar"); r_auto=1; r_quiet_at=0; LOG("radar: Ka or laser alert, showing RADAR"); return 'S'; }
+  if(!r_auto)return 0;
+  if(r_state==DS1_CONNECTED&&rc.ds1_n){ r_quiet_at=0; return 0; }
+  if(!r_quiet_at)r_quiet_at=now();
+  if(now()-r_quiet_at<4)return 0;
+  r_auto=0; if(shown&&!strcmp(screen_name(),"radar")){ LOG("radar: alerts over, back to CarPlay"); return 'C'; }
+  return 0; }
 
 // act on what a screen asked for; returns what to tell the injector: 'C' CarPlay back, 'M' stop CarPlay for mirroring, 0 nothing
 static int act(int a){
@@ -738,8 +772,8 @@ static int act(int a){
   if(a==ACT_DOOM_START){ LOG("screen asked to start doom again"); doom_status(DOOM_OFF); }
   if(a==ACT_CARPLAY)LOG("screen asked for CarPlay");
   if(a==ACT_MIRROR)LOG("screen asked to stop CarPlay for screen mirroring");
-  if(a==ACT_SETTINGS)settings_save();
-  if(a==ACT_DS1_LOG)ds1_log();
+  if(a==ACT_SETTINGS){ settings_save(); if(keep_settings)ds1_set(screen_setting("radar")==1); }
+  if(a==ACT_RADAR_MUTE)ds1_mute("RADAR pressed");
   if(a==ACT_SCAN){ LOG("screen asked for a module scan"); pthread_mutex_lock(&mu); scan_req=1; pub.scan_state=SCAN_BUSY; pthread_mutex_unlock(&mu); }
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
@@ -758,7 +792,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   if(fps<1)fps=1; if(fps>30)fps=30;
   for(int k=0;k<T_COUNT;k++)E.tile[k]=NOVAL; strcpy(E.status,demo?"DEMO VALUES":"NO OBD ADAPTER"); pub=E;
   LOG("gauge starting: %g frames/s%s%s",fps,demo?", demo values":"",nobg?", nothing read while hidden":"");
-  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; }   // demo and -o runs neither read nor write them
+  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); }   // demo and -o runs neither read nor write them
   { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
@@ -779,15 +813,18 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
         else if(c=='N'){ LOG("injector: no AirPlay receiver is running, so CarPlay was not stopped"); screen_mirror_refused(); }
-        else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code);
+        else if(c=='H')ds1_mute("hang-up button");
+        else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code); r_auto=0;
           int t=act(screen_action()); if(t){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } } } }
-      if(!running){ if(now()>=wants_at){ tick(0); doom_frame(0); wants_at=now()+0.2; } continue; }   // CarPlay showing: only what the fuel totals need is read
+      if(!running){ if(now()>=wants_at){ tick(0); doom_frame(0); wants_at=now()+0.2;               // CarPlay showing: only what the fuel totals need is read
+          int t=radar_auto(0); if(t){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; } } }
+        continue; }
     }
     double fs=now();
     tick(1);
     doom_frame(1);
     screen_draw(&view);
-    int t=act(screen_action()); if(t&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
+    int t=act(screen_action()); if(!t)t=radar_auto(1); if(t&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
     pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO; mark_static();
     x264_nal_t*nal; int nn; x264_picture_t po; double e0=now(); int sz=x264_encoder_encode(enc,&nal,&nn,&pic,&po); st_enc+=now()-e0; st_n++;
     if(sz<0){ LOG("encode error"); sleep(1); continue; }

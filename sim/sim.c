@@ -18,7 +18,7 @@ static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=
 // what this car answers to 01 00, 01 20, .. 01 80 (logged on the real car)
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP);
-  screen_settings_load("developer = on");   // the sim has no stick: developer mode on, so TESTS shows without switching it on each load
+  screen_settings_load("developer = on\nradar = on");   // the sim has no stick: developer mode and the radar demo on, without switching them on each load
   screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),
@@ -164,15 +164,33 @@ static int doom_on;                                       // the doom stand-in h
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
 static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car, then 0.4 s a module naming them
-static double ds1_at=-1;                                  // RADAR LOG: started then; finds the "DS1" after 3 s, a made-up alert every 15 s
+static double ds1_at=-1; static int ds1_muted;            // RADAR: radar switched on then (finds the "DS1" after 3 s); a press muted the alert now
 static void act(int a){
-  if(a==ACT_DS1_LOG){ if(ds1_at<0){ ds1_at=car.t; car.ds1=DS1_LOOKING; car.ds1_alerts=0; car.ds1_last[0]=0; } else { ds1_at=-1; car.ds1=DS1_OFF; } return; }
+  if(a==ACT_RADAR_MUTE){ if(car.ds1_n)ds1_muted=1; return; }
   if(a==ACT_SCAN){ scan_t0=car.t; car.scan_state=SCAN_BUSY; car.scan_n=0; car.scan_at=0x700; return; }
   if(a==ACT_EJECT){ if(eject_at<0){ eject_at=car.t; car.stick=STICK_WAIT; } return; }
   if(a==ACT_EJECT_CANCEL){ eject_at=-1; car.stick=STICK_IN_USE; return; }
   if(a==ACT_DOOM_START){ doom_on=0; return; }
   if(a==ACT_MIRROR){ screen_mirror_refused(); return; }     // the simulator has no AirPlay receiver
   if(a!=ACT_READ_DTC&&a!=ACT_CLEAR_DTC)return; dtc_job=a; dtc_at=car.t+(a==ACT_CLEAR_DTC?1.5:0.8); car.dtc_state=DTC_BUSY; }
+// RADAR: a made-up drive past a door opener (K, auto-muted after 3 s, a second one joins), a Ka gun, a red light
+// camera and a laser hit, every 45 s while radar = on in SETTINGS
+static void ds1_add(const char*band,const char*f,int rssi,int loud){ if(car.ds1_n>=DS1_AN)return; Ds1Alert*a=&car.ds1_a[car.ds1_n++];
+  snprintf(a->band,sizeof a->band,"%s",band); snprintf(a->freq,sizeof a->freq,"%s",f); a->rssi=rssi; a->loud=loud&&!ds1_muted; }
+static void radar_step(void){ static int had;
+  if(screen_setting("radar")!=1){ ds1_at=-1; car.ds1=DS1_OFF; car.ds1_n=0; return; }
+  if(ds1_at<0){ ds1_at=car.t; car.ds1_alerts=0; car.ds1_last[0]=0; }
+  car.ds1_n=0; car.ds1_cam[0]=0; car.ds1_flag[0]=0; car.ds1_cam_dist=car.ds1_cam_limit=NOVAL; car.ds1_volume=3;
+  if(car.t-ds1_at<3){ car.ds1=DS1_LOOKING; return; }
+  car.ds1=DS1_CONNECTED; double p=fmod(car.t-ds1_at-3,45);
+  const Pid*v=&car.pid[0x0D]; car.ds1_gps=1; car.ds1_speed=v->n?(int)(v->b[0]*0.621+0.5):0; car.ds1_alt=52; strcpy(car.ds1_heading,"NE"); car.ds1_volts=0;
+  if(p>=8&&p<20){ ds1_add("K","24.1230",p<10?1:p<14?2:3,p<11); if(p>=12&&p<18)ds1_add("K","24.1370",2,p<15); }
+  if(p>=24&&p<30)ds1_add("KA","34.7120",p<25?2:p<26?3:p<27?4:5,1);
+  if(p>=33&&p<43){ strcpy(car.ds1_cam,"REDLIGHT"); car.ds1_cam_dist=(int)((43-p)*150); car.ds1_cam_limit=45; if(p>=40)strcpy(car.ds1_flag,"OVERSPEED"); }
+  if(p>=36&&p<37.5)ds1_add("LASER","0",3,1);
+  if(car.ds1_n&&!had){ car.ds1_alerts++; snprintf(car.ds1_last,sizeof car.ds1_last,"%s %s STRENGTH %d",car.ds1_a[0].band,car.ds1_a[0].freq,car.ds1_a[0].rssi); }
+  had=car.ds1_n; if(!car.ds1_n)ds1_muted=0;
+  car.ds1_mute=ds1_muted?DS1M_MUTE:DS1M_NONE; }
 static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
   if(scan_t0>=0){ static const uint16_t A[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,0x750,   // the 28 of car73
       0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7E0,0x7E1,0x7F1};
@@ -184,8 +202,7 @@ static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_S
       if(e>=20&&(e-20)/0.4>i+1)snprintf(h->id,sizeof h->id,"%s",ID[i]); }
     if(at<0x800)car.scan_at=at; else if(e<20+0.4*na){ car.scan_state=SCAN_NAMING; car.scan_at=(int)((e-20)/0.4); }
     else { car.scan_at=0x800; car.scan_state=SCAN_DONE; scan_t0=-1; } }
-  if(ds1_at>=0&&car.t-ds1_at>3){ int n=(int)((car.t-ds1_at-3)/15); car.ds1=DS1_CONNECTED;
-    if(n!=car.ds1_alerts){ static const char*A[]={"K 24.125 STRENGTH 2","KA 34.712 STRENGTH 5","X 10.525 STRENGTH 1","LASER 0 STRENGTH 9"}; car.ds1_alerts=n; snprintf(car.ds1_last,sizeof car.ds1_last,"%s",A[(n-1)%4]); } }
+  radar_step();
   if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
   else car.dtc_clear=0;

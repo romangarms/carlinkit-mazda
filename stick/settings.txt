@@ -26,5 +26,11 @@ fps = 20
 # Developer mode: the TESTS apps and OBD readings per second (default off)
 developer = off
 
+# Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)
+radar = off
+
+# Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after
+radar_show = off
+
 # Our screens and the gauges (off: call decline shows a test clip instead)
 gauge = on

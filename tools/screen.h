@@ -47,6 +47,10 @@ extern XReq XREQ[X_COUNT];
 // code: 0 it answered Tester Present, else the refusal code of its 7F answer (a module is there either way);
 // id: what it says it is (a Mazda part number such as "BCKA-67-5X0" where it gives one), "" until asked or if it would not say
 typedef struct { uint16_t tx, rx; uint8_t code; char id[16]; } ScanHit;
+// RADAR: one alert from the DS1: band as sent, upper case ("K", "KA", "X", a laser band ..), frequency in GHz as sent
+// ("24.1230"), strength (1-3 seen so far), loud 1 / 0 muted (by its auto mute, a button, or us)
+typedef struct { char band[8], freq[12]; int rssi, loud; } Ds1Alert;
+#define DS1_AN 4
 #define SCAN_MAX 48
 enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED, SCAN_NAMING };   // Car.scan_state; SCAN_NAMING: after the sweep, asking each module found who it is
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
@@ -70,10 +74,18 @@ typedef struct {
   uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
   int stick;                          // after ACT_EJECT: STICK_.. (0 while not asked)
   int spd_n; double spd_t[SPD_N]; uint8_t spd_kmh[SPD_N];   // every 01 0D answer, oldest first: spd_n so far, the newest at (spd_n-1)%SPD_N
-  int ds1, ds1_alerts; char ds1_last[48];   // RADAR LOG (ACT_DS1_LOG): DS1_.., alerts logged so far, the newest ("KA 34.712 STRENGTH 5")
+  // RADAR (docs/radar.md): the Radenso DS1 over Bluetooth, while radar = on in settings.txt
+  int ds1, ds1_alerts; char ds1_last[48];   // DS1_..; alerts this drive; the newest ("KA 34.712 STRENGTH 5")
+  int ds1_n; Ds1Alert ds1_a[DS1_AN];        // the alerts now, as the DS1 lists them (only while DS1_CONNECTED)
+  double ds1_volts;                         // the etc line: volts (0.0 on firmware 1.21)
+  char ds1_cam[12]; int ds1_cam_dist, ds1_cam_limit;   // a camera ahead from its GPS database: type ("" none: SPEEDCAM, REDLIGHT, USERMARK, ..), distance and limit as sent (NOVAL unknown)
+  char ds1_heading[4]; int ds1_speed, ds1_alt, ds1_gps;  // N..NW ("" none), speed (mph?), altitude (feet?), 1 GPS locked
+  char ds1_flag[12];                        // OVERSPEED, LOWBATT or ""
+  int ds1_mute, ds1_volume;                 // DS1M_..; the DS1's volume 0-9 (-1 unknown)
   int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked (SCAN_NAMING: the index in scan[]), the modules found
 } Car;
-enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: not logging; logging, no link to the detector; linked; the logger quit or is missing
+enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: radar off in settings; looking for the detector; linked; ds1test missing or quit
+enum { DS1M_NONE, DS1M_MUTE, DS1M_VOLUME };                  // Car.ds1_mute: not muted by us; muted with BTreqMUTE; volume turned to 0 until the alerts end
 
 void screen_init(uint8_t *y, uint8_t *u, uint8_t *v);  // I420 planes: SW*SH, then two of (SW/2)*(SH/2)
 void screen_input(int code);                           // one commander input (only arrives while we are shown)
@@ -89,7 +101,7 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_MIRROR,                                     // MIRROR: stop CarPlay on the phone so it can start Screen Mirroring (docs/airplay.md)
        ACT_SETTINGS,                                   // SETTINGS changed one: store screen_settings_save's text, apply what can be applied now
        ACT_EJECT, ACT_EJECT_CANCEL,                    // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
-       ACT_DS1_LOG,                                    // RADAR LOG: start logging the Radenso DS1 radar detector, or stop (docs/radar.md)
+       ACT_RADAR_MUTE,                                 // RADAR: mute the alerts showing now (as the steering wheel's hang-up button does)
        ACT_SCAN };                                     // TESTS > SCAN: ask every 11-bit address 700-7FF which modules are there (Car.scan*)
 int screen_action(void);
 void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
