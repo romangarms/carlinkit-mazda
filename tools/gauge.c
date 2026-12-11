@@ -34,7 +34,7 @@
 //   'I' <uint32 code>                 a commander input that was kept from the phone while we are shown (100/101 turn
 //                                     left/right, 104/105 press/release, 106 back, 111-114 tilt; 0x10004 Back held 5 s). Passed to the current screen (tools/screens.c).
 //   'H'                               the steering wheel's hang-up button was pressed (sent always; it also reaches the phone): mutes a radar alert
-//   'L'                               hang-up pressed twice during a radar alert (instead of toggling): lock the alert out
+//   'L'                               hang-up pressed twice during a radar alert: lock the alert out
 //   'G' <double lat, lon> <float knots, course>   the car's GPS fix ($GPRMC), about once a second
 // gauge -> mitm: <uint32 length> <uint8 1 if key frame> <Annex-B access unit>
 //                <uint32 0> 'C'      no frame: the screen asked to put CarPlay back (the CARPLAY tile on Home)

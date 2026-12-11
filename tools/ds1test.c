@@ -185,13 +185,13 @@ static void hci_events(void){ if(hfd<0)return; uint8_t b[260]; struct pollfd pf=
     if(n>=7&&b[0]==4&&b[1]==0x05&&verbose)LOG("  disconnected by the link layer: reason 0x%02x",b[6]); } }
 static void hci_monitor(void){ hfd=socket(AF_BT,SOCK_RAW,BTPROTO_HCI); struct sockaddr_hci sa={AF_BT,0,0}; if(hfd<0||bind(hfd,(struct sockaddr*)&sa,sizeof sa)<0){ hfd=-1; return; }
   struct hci_filter f={1u<<4|1u<<2,{0xffffffffu,0xffffffffu},0}; setsockopt(hfd,SOL_HCI,HCI_FILTER,&f,sizeof f); }
-static int h_alert, h_etc, h_resp;   // value handles we print notifications for
-static void on_response(const char*s);
+static int h_alert, h_etc, h_resp, h_set=-1;   // value handles we print notifications for; h_set: the settings
+static void on_response(const char*s); static void settings_note(const uint8_t*v,int n);
 static int att_recv(uint8_t*b,int max,int ms){ struct pollfd pf={afd,POLLIN,0}; int r=poll(&pf,1,ms); hci_events(); if(r<=0)return 0;
   int n=read(afd,b,max); if(n<=0){ usleep(100000); hci_events(); LOG("disconnected (%s)",n<0?strerror(errno):"link closed"); return -1; } if(verbose)hex("rx",b,n); return n; }
 static int att_send(const uint8_t*p,int n){ if(verbose)hex("tx",p,n); return write(afd,p,n)==n?0:-1; }
 static void value(int h,const uint8_t*v,int n){ char s[600]; if(n>599)n=599; memcpy(s,v,n); s[n]=0;
-  if(h==h_alert)show_alerts(s); else if(h==h_etc)show_etc(s); else if(h==h_resp){ LOG("RESPONSE \"%s\"",s); on_response(s); } else { LOG("notification on handle 0x%04x:",h); hex("  ",v,n); } }
+  if(h==h_alert)show_alerts(s); else if(h==h_etc)show_etc(s); else if(h==h_resp){ LOG("RESPONSE \"%s\"",s); on_response(s); } else if(h==h_set)settings_note(v,n); else { LOG("notification on handle 0x%04x:",h); hex("  ",v,n); } }
 static void on_pdu(const uint8_t*b,int n){                   // anything that is not the response we wait for
   if((b[0]==0x1B||b[0]==0x1D)&&n>=3){ value(b[1]|b[2]<<8,b+3,n-3); if(b[0]==0x1D){ uint8_t c=0x1E; att_send(&c,1); } return; }
   if(b[0]==0x02){ uint8_t r[3]={0x03,(uint8_t)mtu,(uint8_t)(mtu>>8)}; att_send(r,3); return; }      // the DS1 asks for an MTU
@@ -289,7 +289,11 @@ static void mute_step(void){
   if(muted_by==1&&!ncur){ muted_by=0; state(st_now); }
   if(muted_by==2&&!ncur&&now()-last_alert_at>5)volume_back("5 s after the last alert"); }
 // SIGUSR2's commands (see the top). h_set: the settings characteristic, read back after every write.
-static int h_set=-1; static double reread_at, mmem_at;
+static double reread_at, mmem_at;
+// the settings notified (changed on the DS1's own buttons, or after a write): log what changed
+static void settings_note(const uint8_t*v,int n){ int diff=n!=setn;
+  for(int i=0;i<n&&i<setn&&i<(int)sizeof setv;i++)if(setv[i]!=v[i]){ LOG("setting %d: %d -> %d (changed on the DS1)",i,setv[i],v[i]); diff=1; }
+  setn=n<(int)sizeof setv?n:(int)sizeof setv; memcpy(setv,v,setn); if(setn>65&&muted_by!=2)volume=setv[65]; if(diff)state(st_now); }
 static void read_settings(const char*why){ uint8_t v[600]; if(h_set<0)return; int n=att_read(h_set,v,sizeof v); if(n<=0){ LOG("settings: read failed (%d)",n); return; }
   int diff=n!=setn; for(int i=0;i<n&&i<(int)sizeof setv;i++){ if(i<setn&&setv[i]!=v[i]){ LOG("setting %d: %d -> %d (%s)",i,setv[i],v[i],why); diff=1; } }
   setn=n<(int)sizeof setv?n:(int)sizeof setv; memcpy(setv,v,setn); if(setn>65&&muted_by!=2)volume=setv[65]; if(diff)state(st_now); }
@@ -342,6 +346,7 @@ static int session(uint8_t*addr,uint8_t atype){
     setn=n<(int)sizeof setv?n:(int)sizeof setv; memcpy(setv,v,setn); }
   h_cmd=cc?cc->val:-1; h_set=cs?cs->val:-1;
   if(cr&&subscribe(cr))LOG("could not turn on response notifications");
+  if(cs&&(cs->props&0x10)&&subscribe(cs))LOG("could not turn on settings notifications");
   if(volume==0){ LOG("the DS1's volume reads 0: left so by a mute that a power loss cut short?"); vol_saved=vol_saved>0?vol_saved:vol_back; volume_back("it read 0 at connect"); }
   else if(muted_by==2){ muted_by=0; vol_saved=-1; }                  // the link dropped while turned down, but the DS1 kept its volume
   if(subscribe(ca)){ LOG("could not turn on alert notifications"); return 9; }

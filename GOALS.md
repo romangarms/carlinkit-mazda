@@ -106,7 +106,6 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] Lock out: tilt down, or hang-up twice during an alert; asks the DS1 (`BTreqMMEM`) and marks our place (2026-12-11, simulator)
 - [x] DETECTOR SETTINGS page on RADAR: the DS1's settings, read and written one at a time (2026-12-11, simulator)
 - [ ] Car test: does `BTreqMMEM` answer ACK, and does the DS1 then stay quiet there? Does a setting written from the page stick?
-- [ ] Settings bytes 5-9 (band on/off) read 1 1 0 0 0 with K alerts arriving: check the layout on firmware 1.21
 - [ ] Tune the RISK weights against drive logs (and the strength range, so far 1-3)
 - [ ] Later: a speed camera database of our own, and a map app with alerts and cameras on it
 

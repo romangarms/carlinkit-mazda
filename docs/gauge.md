@@ -11,7 +11,7 @@ shows it in place of the phone's video while toggled on.
 ## Using it
 
 Stick in the dongle (through the hub, with the Tactrix), then power. `desk.sh car` starts `mitm -T -L` and
-`gauge`. Hold the steering-wheel hang-up button 0.7 s, or press it twice, to switch between CarPlay and
+`gauge`. Hold the steering-wheel hang-up button 0.7 s to switch between CarPlay and
 the gauges. `gauge = off` in `settings.txt` on the stick disables the gauge (the toggle then shows the test clip).
 
 Logs on the stick: `logs/carN.log` (injector) and `logs/carN.gauge.log` (adapter, engine computer,

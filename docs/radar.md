@@ -181,8 +181,8 @@ DETECTOR SETTINGS > FORGET OUR PLACES (press twice) empties the list.
 ### Lockouts (mute memory)
 
 Tilt down on RADAR during an alert, or press the wheel's hang-up button twice during an alert, locks it out.
-`mitm` knows an alert shows because `gauge` tells it (`A` / `a`); two presses within 0.6 s then send `L` instead of
-switching screens (holding the button still switches). Two things happen:
+`mitm` knows an alert shows because `gauge` tells it (`A` / `a`); two presses within 0.6 s then send `L`. Two
+things happen:
 - The DS1 is asked to remember it: `ds1test` writes `BTreqMMEM` ("mute memory"; the DS1's lockouts are its own
   GPS database, settings 45, 46 and 69). Nexus never sends it, so the form is a guess; the log shows
   `RESULT: BTreqMMEM answered "..."` or `got no answer in 2 s`. If the DS1 refuses it, the next step is to try forms
@@ -203,7 +203,7 @@ turned, and written with a second press (Back cancels).
 | 0 | mode: 0 auto/city, 1 custom | 1 |
 | 3 / 79 / 72 | low speed mute below (units as the DS1's), Ka, MRCD | 40 / 0 / 40 |
 | 4 | overspeed warning above (0 off) | 0 |
-| 5-9 | laser, Ka, MRCD, K, X on | 1 1 0 0 0 (as read; K reads 0 though K alerts came) |
+| 5-9 | laser, Ka, MRCD, K, X on | 1 1 0 0 0 (K was off until switched on on the DS1 mid-drive) |
 | 10, 11 | POP Ka, POP K | 0 0 |
 | 12-14 | Ka, K, X sensitivity (range unknown, not on the page) | 5 0 1 |
 | 15, 16 | Ka, K width: 0 wide, 1 narrow, 2 segments | 2 1 |
@@ -227,15 +227,16 @@ turned, and written with a second press (Back cancels).
 | 69 | lockout bands: 0 K and X, 1 all | 0 |
 | 70-80 | Ka voice, signal priority, MRCD low speed mute, bogey tone, Gatso, advanced lockout, auto speed, red speed chime, auto learn lockout, Ka low speed mute, auto all bands | |
 
-Bytes 5-9 reading 1 1 0 0 0 while K alerts came suggests the order or meaning differs on firmware 1.21 from
-Nexus's parser; check by switching one on the DS1 and watching `setting n: a -> b` in the log.
+The settings characteristic notifies changes, so a setting changed on the DS1's own buttons shows on the page
+and in the log (`setting n: a -> b (changed on the DS1)`). car77 read K off at connect because it was switched on
+on the DS1 during the drive, before this was followed.
 
 ### Muting
 
 A press on RADAR, or the steering wheel's hang-up button on any screen (also while CarPlay shows), mutes the
 alerts showing. `mitm` sends `gauge` an `H` for every hang-up press (code 301); the press still goes to the phone,
-so during a call it also hangs up. `gauge` sends `ds1test` SIGUSR1, only while an alert shows. Two quick presses
-still switch screens, as before.
+so during a call it also hangs up. `gauge` sends `ds1test` SIGUSR1, only while an alert shows. Switching screens
+is a hold only (0.7 s) since 2026-12-11; two presses never switch.
 
 Nexus never sends `BTreqMUTE`, so its form is a guess. `ds1test` writes `BTreqMUTE` and checks the alert line a
 second later: if the alerts turned muted, it uses that from then on (`RESULT: BTreqMUTE muted the alert`). If they

@@ -30,10 +30,10 @@ static int readn(int fd, void *buf, size_t n){size_t g=0;while(g<n){ssize_t r=re
 static int writen(int fd, const void *buf, size_t n){size_t g=0;while(g<n){ssize_t r=write(fd,(const char*)buf+g,n-g);if(r<0){if(errno==EINTR)continue;return -1;}g+=r;}return 0;}
 
 // ---- toggle gesture (-T): the steering-wheel "hang up / decline" button ----
-// Seen two ways. (1) Every press reaches the hub as CarPlayControl 301; two presses within 0.6 s = toggle.
-// (2) The car-facing program logs press and release ("onButton: 0b, 26, 01" / "... 00") to /tmp/ttyLog;
-//     following that file gives us "held for 0.7 s" = toggle. The 301 itself is always passed on, so the
-//     button still hangs up calls.
+// Every press reaches the hub as CarPlayControl 301, but releases do not. The car-facing program logs press and
+// release ("onButton: 0b, 26, 01" / "... 00") to /tmp/ttyLog; following that file gives us "held for 0.7 s" =
+// toggle. Two presses no longer toggle (2026-12-11): during a radar alert they lock it out. The 301 itself is
+// always passed on, so the button still hangs up calls.
 static int toggle_on, toggle_req; static double last301, last_toggle;
 // The car taking or borrowing the screen (AirPlayModeChanges, screen type 1 or 3: the reverse camera borrows it) while
 // our picture shows rebooted the dongle (2026-12-08, logs/car42). So our picture goes away the moment the car asks,
@@ -142,7 +142,7 @@ static int quiet_28(const uint8_t*p,uint32_t n){ static unsigned long pos, gps; 
   if(!c)return 0; ++*c; if(*c%1000==0)LOG("%lu %s so far (not printed)",*c,what); return *c>1; }
 
 static int live_fd=-1, ours_shown, live_shown, nav_fix, mir_block; static unsigned long nav_dropped, keys_held;
-static int radar_alert;                  // gauge says a radar alert shows ('A' / 'a'): hang-up twice then locks it out instead of toggling
+static int radar_alert;                  // gauge says a radar alert shows ('A' / 'a'): hang-up twice then locks it out
 // The car's GPS (iAP2 LocationInformation, about once a second) holds NMEA text; the $GPRMC sentence goes to gauge as
 // 'G' + lat, lon (double, degrees, south/west negative) + speed (float, knots) + course (float, degrees), with a fix only.
 static void car_gps(const uint8_t*p,uint32_t n){ const uint8_t*q=memmem(p,n,"$GPRMC,",7); if(!q||live_fd<0)return;
@@ -166,9 +166,9 @@ static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg
     if(type!=0xAA&&type!=7&&lines<20000&&!quiet()&&!(type==0x28&&quiet_28(pl,need))){ static char x[961]; uint32_t n=need<480?need:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",pl[k]);
       lines++; LOG("HU->hub type 0x%02x len %u: %s%s",type,need,x,need>480?"...":""); }
     if(type==8&&need==4&&code==301){ int twice=now()-last301<0.6; last301=twice?0:now();
-      // during a radar alert two presses lock it out ('L'), else they toggle; each press also mutes ('H'). The press still reaches the phone.
+      // each press mutes a radar alert ('H'); two during an alert lock it out ('L'). The press still reaches the phone.
       if(twice&&radar_alert&&live_fd>=0){ uint8_t c='L'; if(write(live_fd,&c,1)<0){} LOG("hang-up button pressed twice during a radar alert: lock it out"); }
-      else { if(twice&&toggle_on)ask_toggle("hang-up button pressed twice"); if(live_fd>=0){ uint8_t c='H'; if(write(live_fd,&c,1)<0){} } } }
+      else if(live_fd>=0){ uint8_t c='H'; if(write(live_fd,&c,1)<0){} } }
     if(type==0x28&&need>40)car_gps(pl,need);
     if(type==0x10&&need==44){ uint32_t s0; memcpy(&s0,pl,4);
       if(s0==1||s0==3){ if(!car_screen)LOG("the car %s the screen (reverse camera?)",s0==3?"borrows":"takes"); car_screen=1; car_took=1; hub_car_owns=0; }
@@ -313,7 +313,7 @@ int main(int argc,char**argv){
   for(int i=1;i<argc;i++){
     if(!strcmp(argv[i],"-l"))lpath=argv[++i]; else if(!strcmp(argv[i],"-u"))upath=argv[++i]; else if(!strcmp(argv[i],"-v"))vid=argv[++i];
     else if(!strcmp(argv[i],"-W"))waitsock=atoi(argv[++i]); else if(!strcmp(argv[i],"-M"))mirpath=argv[++i]; else if(!strcmp(argv[i],"-f"))fps=atoi(argv[++i]); else if(!strcmp(argv[i],"-t"))secs=atoi(argv[++i]); else if(!strcmp(argv[i],"-a"))after=atoi(argv[++i]); else if(!strcmp(argv[i],"-d"))dur=atoi(argv[++i]); else if(!strcmp(argv[i],"-R"))restore=1; else if(!strcmp(argv[i],"-x"))force=1; else if(!strcmp(argv[i],"-T"))toggle_on=1; else if(!strcmp(argv[i],"-N"))nav_fix=1; else if(!strcmp(argv[i],"-L")&&i+1<argc)livepath=argv[++i];
-    else {fprintf(stderr,"usage: mitm [-l listen.sock] [-u upstream.sock] [-v video.h264] [-f fps] [-a start-after-N-phone-frames] [-d inject-seconds, then back to the phone] [-R put the real socket back on exit] [-T toggle injection with the hang-up button: hold 0.7 s or press twice] [-N hold back the car's turn-by-turn claim (fixes navigation quitting)] [-L socket: take live frames from a program connecting there (preferred over the clip)] [-x inject even if the clip was not prepared for this phone's SPS/PPS] [-t seconds]\n");return 2;}
+    else {fprintf(stderr,"usage: mitm [-l listen.sock] [-u upstream.sock] [-v video.h264] [-f fps] [-a start-after-N-phone-frames] [-d inject-seconds, then back to the phone] [-R put the real socket back on exit] [-T toggle injection with the hang-up button: hold 0.7 s] [-N hold back the car's turn-by-turn claim (fixes navigation quitting)] [-L socket: take live frames from a program connecting there (preferred over the clip)] [-x inject even if the clip was not prepared for this phone's SPS/PPS] [-t seconds]\n");return 2;}
   }
   signal(SIGPIPE,SIG_IGN); signal(SIGTERM,onsig); signal(SIGINT,onsig); t0=now();
   if(vid){int n=load_h264(vid); if(n<=0){LOG("cannot load %s",vid);return 1;} LOG("loaded %d frames from %s (first is %s)",n,vid,frames[0].key?"a key frame":"NOT a key frame");
