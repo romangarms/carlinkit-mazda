@@ -81,11 +81,12 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |
 | `tools/hu.c`, `tools/optest.c`, `tools/encbench.c` | Stand-in head unit for desk tests, OBD link test, encoder benchmark |
+| `tools/ds1test.c` | Radenso DS1 radar detector over Bluetooth LE: scan, connect, print alerts (`docs/radar.md`) |
 | `tools/build_all.sh` and the `build*.sh` beside it | Build from source |
 | `clip/` | Make a test clip the car can decode in the middle of a CarPlay session |
 | `re/` | Small reverse-engineering helpers (Ghidra headless scripts, cross-reference finder) |
 | `prebuilt/` | Ready-built programs, test clip and stick image |
-| `docs/` | `device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `stick`, `testing`, `history` |
+| `docs/` | `device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `radar`, `stick`, `testing`, `history` |
 
 ## Rules we have kept
 

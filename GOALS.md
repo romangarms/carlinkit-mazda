@@ -81,6 +81,16 @@ moment instead. Fixing it would make this dongle usable full time.
 - [ ] Find out why killing `fakeiOSDevice` in the car reboots the dongle
 - [ ] Persistent install without the stick, only if the stick ever becomes the limit (this means writing flash; so far we never have)
 
+## Radar detector (`docs/radar.md`)
+
+- [x] Dongle Bluetooth can do LE: kernel BlueZ on 3.14, controller 4.2 (2026-12-10)
+- [x] DS1 protocol from the Radenso Nexus app: alerts and camera data are text lines on two characteristics
+- [x] `ds1test` finds and connects to the DS1 and reads its firmware from the dongle (2026-12-10)
+- [ ] Pair: the DS1 needs an encrypted link and hung up on every pairing request; retry with it freshly in pairing mode
+- [ ] Alerts arrive; learn the band names, frequency units and strength range from real ones
+- [ ] Phone stays linked while the DS1 is connected; does the DS1 still take the phone app as well
+- [ ] Alerts on our screens (a strip, a RADAR screen, switch to it for Ka/laser or a camera ahead)
+
 ## Goofy
 
 - [x] Doom on the dash (`docs/doom.md`): doomgeneric in its own process, 320x200 shown at 640x400. Knob turns, press fires, tilt up/down sets the walking speed. Runs in the car at 8-9.5 frames/s (2026-12-08)

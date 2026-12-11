@@ -6,7 +6,7 @@
 set -e
 cd "$(dirname "$0")/.."; mkdir -p build
 . tools/zigenv.sh
-for t in hu mitm optest; do
+for t in hu mitm optest ds1test; do
   $ZIG cc -target arm-linux-musleabi -mcpu=cortex_a7 -Os -static -s -o build/$t tools/$t.c
   command -v cc >/dev/null && cc -O1 -o build/${t}_host tools/$t.c 2>/dev/null || true
 done

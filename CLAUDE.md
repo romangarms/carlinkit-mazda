@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Custom screens, a live OBD boost gauge and AirPlay mirroring on a 2021+ Mazda 3 display, delivered through an
 unmodified Carlinkit 3.0 wireless CarPlay dongle (i.MX6UL, one Cortex-A7, 123 MB RAM). A USB stick makes the
 dongle run our static ARM binaries from RAM (`/tmp`) next to its own firmware. `README.md` is the overview;
-`docs/` holds the detail (`device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `doom`, `stick`,
-`testing`, `history`); `GOALS.md` tracks open items.
+`docs/` holds the detail (`device`, `protocol`, `video-injection`, `gauge`, `simulator`, `airplay`, `doom`, `radar`,
+`stick`, `testing`, `history`); `GOALS.md` tracks open items.
 
 ## Build
 
@@ -68,7 +68,7 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   events, wheel, brake) for one DoomOut (a 320x200 palette picture) per frame over pipes (`tools/doom.h`).
   Never put a WAD in the repo; `doom1.wad` lives on the stick.
 - `tools/hu.c` is a stand-in head unit for desk tests, `optest.c` an OBD link test, `encbench.c` an encoder
-  benchmark.
+  benchmark, `ds1test.c` a Bluetooth LE client for the Radenso DS1 radar detector (`docs/radar.md`).
 
 ## Conventions and constraints
 
