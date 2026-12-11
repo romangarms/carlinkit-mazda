@@ -1680,21 +1680,28 @@ static void tile(int a,int i,int sel){ int x=TX(i),y=TY(i); const App*p=&APPS[a]
   if(p->icon)p->icon(x+TW/2,y+(th-36)/2);
   const Font*f=text_w(&FONT_MED,p->label)<=TW-20?&FONT_MED:&FONT_SML; text_c(f,x+TW/2,y+th-14-(th-160)/4,p->label,sel?235:170); }
 static void menu_enter(void){ header_static(APPS[cur].label); drawn_sel=-1; }
-// the selected tile's description, in avail pixels from x 60: one too long shows a window of it that steps a
-// character every 0.2 s, holding 2 s at the start and at the end. Only the strip is redrawn, and only when it moves.
-static int dsc_at; static double dsc_t;                          // first character shown (-1: not drawn yet); when it last moved
-static void menu_desc(const Car*c,const char*d,int avail){ int len=(int)strlen(d), last=0;
-  while(last<len&&text_w(&FONT_SML,d+last)>avail)last++;       // the first start from which the rest fits
-  int at=dsc_at<0?0:dsc_at; double hold=at==0||at==last?2.0:0.2;
-  if(dsc_at>=0){ if(!last||c->t-dsc_t<hold)return; at=at==last?0:at+1; }
-  dsc_at=at; dsc_t=c->t;
-  char b[160]; int m=0; while(at+m<len&&m<(int)sizeof b-1){ b[m]=d[at+m]; b[m+1]=0; if(text_w(&FONT_SML,b)>avail)break; m++; } b[m]=0;
-  rect(0,446,60+avail+4,34,BG); text(&FONT_SML,60,470,b,150); }
+// the selected tile's description, in avail pixels from x 60. One too long scrolls smoothly: 2 s still at the
+// start, then DSC_PXS pixels a second to its end, 2 s still, back to the start. Text is clipped to the strip.
+// Only the strip is redrawn, and only when the text has moved a whole pixel.
+#define DSC_PXS 70
+static int dsc_x; static double dsc_t;                          // offset drawn (-1: not drawn yet); when this description was first shown
+static void text_clip(const Font*f,int x,int y,const char*s,int luma,int x0,int x1){
+  for(;*s&&x<x1;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off;
+    if(x+g->xo+g->w>x0){ int i0=x+g->xo<x0?x0-x-g->xo:0, i1=x+g->xo+g->w>x1?x1-x-g->xo:g->w;
+      if(i1>i0)dirt(x+g->xo+i0,y+g->yo,i1-i0,g->h);
+      for(int j=0;j<g->h;j++){ int py=y+g->yo+j; if(py<0||py>=H)continue;
+        for(int i=i0;i<i1;i++){ int al=a[j*g->w+i]; if(!al)continue; uint8_t*p=Y+py*W+x+g->xo+i; *p=(uint8_t)(*p+((luma-*p)*al)/255); } } }
+    x+=g->adv; } }
+static void menu_desc(const Car*c,const char*d,int avail){ int over=text_w(&FONT_SML,d)-avail, x=0;
+  if(over>0){ double run=over/(double)DSC_PXS, t=fmod(c->t-dsc_t,run+4);
+    x=t<2?0:t<2+run?(int)((t-2)*DSC_PXS):over; }
+  if(x==dsc_x)return; dsc_x=x;
+  rect(0,446,60+avail+4,34,BG); text_clip(&FONT_SML,60-x,470,d,150,60,60+avail); }
 static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), page=s/(COLS*ROWS); layout(n);
   if(drawn_sel<0||page!=drawn_page){ rect(0,70,W,H-70,BG); for(int i=page*COLS*ROWS;i<n&&i<(page+1)*COLS*ROWS;i++)tile(k[i],i,i==s); }
   else if(s!=drawn_sel){ tile(k[drawn_sel],drawn_sel,0); tile(k[s],s,1); }
   char pg[16]=""; if(n>COLS*ROWS)snprintf(pg,sizeof pg,"PAGE %d/%d",page+1,(n+COLS*ROWS-1)/(COLS*ROWS));
-  if(s!=drawn_sel||page!=drawn_page){ rect(0,446,W,34,BG); if(*pg)text_r(&FONT_SML,1220,470,pg,150); dsc_at=-1; dsc_t=c->t; }
+  if(s!=drawn_sel||page!=drawn_page){ rect(0,446,W,34,BG); if(*pg)text_r(&FONT_SML,1220,470,pg,150); dsc_x=-1; dsc_t=c->t; }
   if(n)menu_desc(c,APPS[k[s]].desc,(*pg?1190-text_w(&FONT_SML,pg):1220)-60);
   drawn_sel=s; drawn_page=page; header(c); }
 
