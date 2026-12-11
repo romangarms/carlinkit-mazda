@@ -20,6 +20,7 @@ static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xf
 EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T_COUNT;i++)car.tile[i]=NOVAL; car.sup_n=5; memcpy(car.sup,SUP,sizeof SUP);
   screen_settings_load("developer = on\nradar = on");   // the sim has no stick: developer mode and the radar demo on, without switching them on each load
   screen_load("spot 40.00899 -99.99562 K 24.1230 5 0 30\nspot 39.99500 -99.99100 KA 34.7120 2 0 90\n");   // the made-up loop's door opener, seen on 5 drives before (SEEN HERE), and a Ka gun (AREA RISK)
+  screen_risk_load("# made-up crash heat around the sim's loop: CCRS 2019-2025\nrisk 39.99500 -99.99100 80 260\nrisk 39.99770 -99.99100 55 180\nrisk 40.00950 -100.00200 30 90\n");
   screen_init(Y,U,V); }
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),

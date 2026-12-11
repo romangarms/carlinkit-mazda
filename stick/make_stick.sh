@@ -21,6 +21,8 @@ echo "start-up image and tools:"
 put "$(pick U2W_AUTOKIT_Update.img)" "$S/U2W_AUTOKIT_Update.img"
 for f in hu mitm gauge airmirror optest ds1test encbench doom test.h264; do put "$(pick $f)" "$S/tools/$f"; done
 put tools/desk.sh "$S/tools/desk.sh"
+# RADAR's speed-crash map, if tools/crash_heat.py made one (public CHP crash data; regenerate rather than commit)
+[ -f build/risk.txt ] && put build/risk.txt "$S/risk.txt"
 
 # SSH server: a static dropbear from ludwig-v's repository (not ours to redistribute, so it is fetched)
 if [ ! -s "$S/ssh/dropbear" ]; then

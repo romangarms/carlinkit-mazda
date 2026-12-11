@@ -109,7 +109,8 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
 int screen_action(void);
 void screen_mirror_refused(void);
 void screen_radar_setting(int *num, int *val);         // after ACT_RADAR_SET: the DS1 setting number and its new value
-void screen_radar_lock(void);                          // the wheel's hang-up pressed twice during an alert: note the alerts now as locked out
+void screen_radar_lock(void);
+void screen_risk_load(const char *text);               // the speed-crash heat for AREA RISK: risk.txt from the stick (tools/crash_heat.py), once at start                          // the wheel's hang-up pressed twice during an alert: note the alerts now as locked out
                                                        //   here (the platform asks the DS1 itself; no ACT_RADAR_LOCK follows)                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 // settings.txt on the stick (docs/stick.md): the platform passes the file's text once at start ("" if there is none),
 // and on ACT_SETTINGS stores what screen_settings_save gives (its length; 0 if it did not fit). screen_setting tells

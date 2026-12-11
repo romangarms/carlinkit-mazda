@@ -172,15 +172,25 @@ and guns may drift ±100 MHz from 24.125 or 24.150. So K starts low and the behav
 
 ### Area risk
 
-Between alerts, AREA RISK = 10 + 40 x the sum over our places within a mile where an alert once scored HIGH (60+)
-and that are not locked out, each weighted by (1 - distance / 1 mile) x its highest risk / 100; at most 100. It is
-worked out once a second and needs the car's GPS. It only knows our own drives so far.
+Between alerts, AREA RISK = the speed-crash heat at this point x 0.9 (at least 10), plus 40 x the sum over our
+places within a mile where an alert once scored HIGH (60+) and that are not locked out, each weighted by
+(1 - distance / 1 mile) x its highest risk / 100; at most 100. Worked out once a second; it needs the car's GPS.
 
-Highway Radar's road risk comes from crowdsourced police reports (its own users and, by forum accounts, Waze)
-over the last 365 days, by place, time of day and weekday within about 3 miles; that data is not public. Possible
-outside sources for us later, as a file on the stick added to the sum: OpenStreetMap's speed cameras and
-enforcement points (public, ODbL), and cities' open traffic-citation data where published. The dongle has no
-internet in the car, so any of it would be prepared on a computer.
+**The speed-crash heat** comes from CHP's California Crash Reporting System (CCRS) on data.ca.gov: every reported
+crash in the state with its position and primary collision factor, public domain, a file a year from 2016.
+`tools/crash_heat.py` (run on a computer; the dongle has no internet in the car) takes the crashes blamed on speed
+(Vehicle Code 22350 unsafe speed, 22348/22349/22356 over the limit, 22406 trucks, 23103/23104 reckless), counts them
+on a 300 m grid, smooths each point over a mile, and scales so the state's busiest 1% of points score 100. Points
+under 10 are left out. The output, `build/risk.txt`, is sorted by latitude, one point a line:
+`risk <lat> <lon> <score> <speed crashes within a mile>`. `make_stick.sh` copies it to the stick; `gauge` reads it at
+start (`crash map read: N KB`), and RADAR finds the nearest point within 250 m by a binary search on latitude.
+The raw downloads stay on the computer in `build/ccrs/speed-<year>.json` (position, county, time, weekday, cited,
+cause, road, freeway, injured, killed), for other cuts later, such as by time of day.
+
+Speed crashes are not tickets: they show where people speed and crash, which is where CHP has reason to patrol
+(Hwy 17 has its own CHP enforcement program for that reason). Ticket locations are not public in California: the
+state's stop data (RIPA) gives only the closest city. Highway Radar's road risk comes from crowdsourced police
+reports, which its documentation says are read from Waze by pointing it at waze.com, against Waze's terms.
 
 ### Places (seen here before)
 

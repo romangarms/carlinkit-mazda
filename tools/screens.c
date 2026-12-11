@@ -1671,16 +1671,33 @@ static int radar_input(int code){
   if(code==IN_PRESS){ pending_action=ACT_RADAR_MUTE; return 1; }
   if(code==IN_TILT_DOWN){ if(ra_now_n){ radar_lock_now(); ra_lock_req=1; pending_action=ACT_RADAR_LOCK; } return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_UP; }
-// AREA RISK, between alerts: places near here (within a mile, nearer counts more) where an alert once scored HIGH
-// (60+) and was not locked out. Only our own drives so far; an outside list of enforcement spots could add to it later.
-static int area_r=-1, area_n; static double area_t=-1;
+// The speed-crash heat (risk.txt on the stick, made by tools/crash_heat.py from CHP's crash records): a 300 m grid,
+// sorted by latitude, each point a score 0-100 (100 = the state's busiest 1% for crashes blamed on speed, smoothed
+// over a mile) and the speed crashes within a mile. screen_risk_load takes the file's text once at start.
+typedef struct { float lat, lon; uint8_t score; uint16_t n; } Heat;
+static Heat*heat; static int heat_n; static char heat_years[16];
+void screen_risk_load(const char*s){ int cap=0; heat_n=0; heat_years[0]=0;
+  for(;s&&*s;s=strchr(s,'\n')?strchr(s,'\n')+1:0){ float la,lo; int sc,n,y0,y1;
+    if(!heat_years[0]&&*s=='#'){ const char*q=strstr(s,"CCRS "); if(q&&q<strchr(s,'\n')&&sscanf(q,"CCRS %d-%d",&y0,&y1)==2)snprintf(heat_years,sizeof heat_years,"%d-%02d",y0,y1%100); continue; }
+    if(strncmp(s,"risk ",5)||sscanf(s+5,"%f %f %d %d",&la,&lo,&sc,&n)!=4)continue;
+    if(heat_n==cap){ cap=cap?cap*2:4096; Heat*h=realloc(heat,cap*sizeof*heat); if(!h)return; heat=h; }
+    Heat*h=&heat[heat_n++]; h->lat=la; h->lon=lo; h->score=(uint8_t)(sc<0?0:sc>100?100:sc); h->n=(uint16_t)(n>65535?65535:n); } }
+static const Heat*heat_at(double la,double lo){ int a=0,b=heat_n; double dl=250/111320.0, best=250; const Heat*hit=0;   // the nearest point within 250 m
+  while(a<b){ int m=(a+b)/2; if(heat[m].lat<la-dl)a=m+1; else b=m; }
+  for(int i=a;i<heat_n&&heat[i].lat<=la+dl;i++){ double d=sp_dist(la,lo,heat[i].lat,heat[i].lon); if(d<best){ best=d; hit=&heat[i]; } }
+  return hit; }
+// AREA RISK, between alerts: the speed-crash heat here (up to 90), plus our own places within a mile (nearer counts
+// more) where an alert once scored HIGH (60+) and was not locked out. At least 10.
+static int area_r=-1, area_n, area_heat=-1, area_crashes; static double area_t=-1;
 static int area_risk(const Car*c){
   if(c->t-area_t<1&&area_t>=0)return area_r; area_t=c->t;
   if(!gps_fresh(c)){ area_r=-1; return area_r; }
   double w=0; area_n=0;
   for(int i=0;i<sp_n;i++){ if(sp[i].locked||sp[i].maxr<60)continue; double d=sp_dist(c->gps_lat,c->gps_lon,sp[i].lat,sp[i].lon); if(d>=1609)continue;
     area_n++; w+=(1-d/1609)*sp[i].maxr/100.0; }
-  int r=(int)(10+40*w+0.5); area_r=r>100?100:r; return area_r; }
+  const Heat*h=heat_n?heat_at(c->gps_lat,c->gps_lon):0; area_heat=heat_n?(h?h->score:0):-1; area_crashes=h?h->n:0;
+  int base=area_heat>0?area_heat*9/10:0; if(base<10)base=10;
+  int r=(int)(base+40*w+0.5); area_r=r>100?100:r; return area_r; }
 // ALERTS: the link and the DS1's volume on top; the alert, or ALL CLEAR with the AREA RISK, below; a camera panel at
 // the right only while the DS1 says a camera is ahead
 static void risk_box(int x,int y,const char*title,int rk,Col around){ char b[24];
@@ -1716,12 +1733,15 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
       fit_l(&FONT_SML,256,168,band_note(a),a->loud?16:200,R-12-256);
       if(has_freq(a->freq)){ double kk=0.72; int w=(int)(text_w(&FONT_BIG,f)*kk); text_kc(&FONT_BIG,84+w/2,380,f,a->loud?16:150,kk); text(&FONT_MED,84+w+12,380,"GHZ",a->loud?16:150); }
       else text(&FONT_MED,84,350,"LIGHT, NOT RADIO",a->loud?16:150); } }
-  if(a||on){ int ar=a?rk:area_r; snprintf(k,sizeof k,"%d|%d|%d",ar,a?a->loud:2,area_n);        // the RISK box, and what made it
+  if(a||on){ int ar=a?rk:area_r; snprintf(k,sizeof k,"%d|%d|%d|%d",ar,a?a->loud:2,area_n,area_crashes);        // the RISK box, and what made it
     if(strcmp(k,ra_krisk)){ strcpy(ra_krisk,k); risk_box(R-198,230,a?"RISK":"AREA RISK",ar,a?(a->loud?band_col(a->band):PANEL):PANEL);
       if(!a){ rect(84,340,R-310,40,PANEL);
+        int m=0;
         if(ar<0)snprintf(b,sizeof b,"AREA RISK NEEDS THE CAR'S GPS");
-        else if(!area_n)snprintf(b,sizeof b,"NO HIGH-RISK ALERTS WITHIN A MILE BEFORE");
-        else snprintf(b,sizeof b,"%d HIGH-RISK PLACE%s WITHIN A MILE",area_n,area_n==1?"":"S");
+        else { if(area_heat<0)m=snprintf(b,sizeof b,"NO CRASH MAP (risk.txt)");
+          else if(area_crashes)m=snprintf(b,sizeof b,"%d SPEED CRASHES WITHIN A MILE (%s)",area_crashes,heat_years);
+          else m=snprintf(b,sizeof b,"FEW SPEED CRASHES HERE (%s)",heat_years);
+          if(area_n)snprintf(b+m,sizeof b-m,".  %d HIGH-RISK PLACE%s OF OURS",area_n,area_n==1?"":"S"); }
         fit_c(&FONT_SML,(60+R-210)/2,368,b,130,R-330); } }
     if(a){ snprintf(k,sizeof k,"%s%s",a->loud?"":"MUTED   ",why);
       if(strcmp(k,ra_krow)){ strcpy(ra_krow,k); rect(256,176,R-268,32,a->loud?band_col(a->band):PANEL); fit_l(&FONT_SML,256,198,k,a->loud?16:170,R-218-256); } } }

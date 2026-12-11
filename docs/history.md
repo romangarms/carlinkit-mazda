@@ -127,6 +127,8 @@ Kept because the dead ends save time.
 35. **RADAR risk, places, lockouts and detector settings (2026-12-11)**: one RISK score from band, strength,
     instant-on, a source moving with us and places seen before (from the car's GPS, now passed on by `mitm`); hang-up
     twice during an alert locks it out; a second RADAR page reads and writes the DS1's own settings.
+36. **AREA RISK from crash data (2026-12-11)**: between alerts RADAR scores the road itself, from CHP's public crash
+    records (every California crash blamed on speed since 2019, smoothed on a 300 m grid) plus our own high-risk places.
 
 ## Open questions
 

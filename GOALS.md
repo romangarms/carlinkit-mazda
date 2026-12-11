@@ -108,7 +108,9 @@ moment instead. Fixing it would make this dongle usable full time.
 - [ ] Car test: does `BTreqMMEM` answer ACK, and does the DS1 then stay quiet there? Does a setting written from the page stick?
 - [ ] Tune the RISK weights against drive logs (and the strength range, so far 1-3)
 - [x] AREA RISK between alerts, from our places with HIGH alerts within a mile; alerts in the last 15 min (2026-12-11, simulator)
-- [ ] Outside data for AREA RISK: OpenStreetMap speed cameras / enforcement, city citation data; prepared on a computer as a stick file
+- [x] Speed-crash heat for AREA RISK: CHP crash records (CCRS) for all of California, `tools/crash_heat.py` -> risk.txt on the stick (2026-12-11, simulator)
+- [ ] Car test: is AREA RISK HIGH where it should be (Hwy 17 summit, Laurel Curve)? How long does gauge take to read risk.txt?
+- [ ] Time of day / weekday in AREA RISK, from the crash times already downloaded
 - Later: a speed camera database of our own, and a map app with alerts and cameras on it
 
 ## Goofy

@@ -554,6 +554,11 @@ static Car view;                                      // the main thread's copy 
 static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt",*trips_w; static double save_at;
 // The fuel totals on the stick: written to a new file, synced, then renamed over the old one, so pulling the power
 // mid-write leaves the previous copy.
+// RADAR's speed-crash heat (tools/crash_heat.py): read once at start, a few MB for all of California
+static void risk_load(void){ FILE*f=fopen("/mnt/UPAN/risk.txt","r"); if(!f){ LOG("no /mnt/UPAN/risk.txt: AREA RISK has no crash map"); return; }
+  fseek(f,0,SEEK_END); long n=ftell(f); fseek(f,0,SEEK_SET); char*b=n>0?malloc(n+1):0;
+  if(b&&fread(b,1,n,f)==(size_t)n){ b[n]=0; double t=now(); screen_risk_load(b); LOG("crash map read: %ld KB in %.1f s",n/1024,now()-t); }
+  free(b); fclose(f); }
 static void totals_load(void){ static char b[32768]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); return; }
   size_t n=fread(b,1,sizeof b-1,f); fclose(f); b[n]=0; screen_load(b); LOG("fuel totals read from %s",trips); }
 static int quiet;                                     // the engine is off: write as little as possible to the stick (quiet_step)
@@ -806,7 +811,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   if(fps<1)fps=1; if(fps>30)fps=30;
   for(int k=0;k<T_COUNT;k++)E.tile[k]=NOVAL; strcpy(E.status,demo?"DEMO VALUES":"NO OBD ADAPTER"); pub=E;
   LOG("gauge starting: %g frames/s%s%s",fps,demo?", demo values":"",nobg?", nothing read while hidden":"");
-  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); }   // demo and -o runs neither read nor write them
+  if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); risk_load(); }   // demo and -o runs neither read nor write them
   { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
   if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
