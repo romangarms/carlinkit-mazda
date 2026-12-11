@@ -342,6 +342,11 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
   with the engine running)
 - FUEL (whether `9D` gives sensible numbers; trip mpg against the car's own) and the reading while hidden
 - CAR: every mode 22 request, and whether the Tactrix takes a third filter (726)
+- Several mode 22 identifiers in one request (`multi_test()`, once per run after the survey; mode 01 pairs already
+  work). Each `multi` log line says whether the set was answered, how many identifiers came back, and one combined
+  request's time against the singles. Sets: engine 2, 4 and 6 identifiers, transmission 4, ABS 760 four wheels.
+  Eric (Havne) says the once-a-second limit seen with MazdaEdit is that tool's, not the car's. If combined
+  requests work, `poll_xwanted()` can bundle per module and drop the 4-per-pass limit; then remove the test
 
 - Commander inputs held back from CarPlay and passed to the screens
 - The survey repeating after a replug

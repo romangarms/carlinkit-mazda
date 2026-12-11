@@ -208,6 +208,35 @@ static void poll_xwanted(void){ uint8_t a[64]; char hx[60]; static uint32_t key[
       if(++xrefused[best]>=3){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s) refused 3 times (code %02x); not asking again",r->what,r->tx,rq,a[0]); } xdue[best]=now()+10; }
     else { xdue[best]=now()+(n==-1?5.0:interval(xwant[best])); if(n==-1){ E.xno[best]=2; publish(); if(best==X_PROBE)LOG("probe %03x %s: no answer",r->tx,rq); }
       if(n==-1&&++xsilent[best]>=6){ E.xdead|=1ull<<best; publish(); LOG("%s (%03x %s): no answer 6 times; not asking again",r->what,r->tx,rq); } } } }
+// Several mode 22 identifiers in one request (ISO 14229 allows it; mode 01 pairs already work here). Once per run,
+// after the survey: each set asked whole, then its identifiers one by one, 3 rounds, timed. Read-only. The log says,
+// per set, whether every identifier came back in the answer and how long one combined request takes against the
+// singles. 760 gets an adapter filter through xmodule() like any other module.
+typedef struct { uint16_t tx; int n; uint16_t did[6]; const char*what; } MultiSet;
+static const MultiSet MULTI[]={
+  {0x7E0,2,{0x1310,0x0496},"engine: oil temp, wide MAP"},
+  {0x7E0,4,{0x1310,0x0496,0x070C,0xF40C},"engine: oil temp, wide MAP, rear coupling, rpm"},
+  {0x7E0,6,{0x1310,0x0496,0x070C,0xF40C,0xF40D,0xF405},"engine: six"},
+  {0x7E1,4,{0x1E1C,0x1E12,0x1E13,0x1E24},"transmission: temp, gear, turbine, lock-up"},
+  {0x760,4,{0x2B06,0x2B07,0x2B08,0x2B09},"ABS: four wheel speeds"},
+};
+static int multi_done;
+static void multi_test(void){ uint8_t q[16],a[64]; char hx[60],rq[64]; multi_done=1; LOG("multi: several mode 22 identifiers per request");
+  for(unsigned s=0;s<sizeof MULTI/sizeof*MULTI;s++){ const MultiSet*m=&MULTI[s]; int qn=1+2*m->n; q[0]=0x22;
+    if(!xmodule(m->tx)){ LOG("multi %03x (%s): no filter for the module; skipped",m->tx,m->what); continue; }
+    int o=snprintf(rq,sizeof rq,"22"); for(int i=0;i<m->n;i++){ q[1+2*i]=m->did[i]>>8; q[2+2*i]=(uint8_t)m->did[i]; o+=snprintf(rq+o,sizeof rq-o," %04x",m->did[i]); }
+    double tm=0,ts=0; int okm=0,oks=0,n=0,last=0;
+    for(int round=0;round<3;round++){
+      double t=now(); n=req(m->tx,m->tx+8u,q,qn,a,200); t=now()-t; if(n==-9)return;
+      if(n>0){ okm++; tm+=t; last=n; if(round==0){ hexs(hx,a,n); } }
+      else { if(n==-3)LOG("multi %03x %s (%s): refused (code %02x)",m->tx,rq,m->what,a[0]); else LOG("multi %03x %s (%s): no answer",m->tx,rq,m->what); break; }
+      for(int i=0;i<m->n;i++){ uint8_t q1[3]={0x22,q[1+2*i],q[2+2*i]}; uint8_t b[64]; double t1=now(); int k=req(m->tx,m->tx+8u,q1,3,b,200); t1=now()-t1; if(k==-9)return; if(k>0){ oks++; ts+=t1; } } }
+    if(!okm)continue;
+    // walk the answer: 62, then each identifier we asked for followed by its data; count the ones found in order
+    int found=0,p=1; for(int i=0;i<m->n;i++){ for(int j=p;j+1<last;j++)if(a[j]==q[1+2*i]&&a[j+1]==q[2+2*i]){ found++; p=j+2; break; } }
+    LOG("multi %03x %s (%s): answered, %d bytes, %d of %d identifiers in it; %.0f ms per combined request vs %.0f ms for the %d singles (%d of %d answered): %s%s",
+        m->tx,rq,m->what,last,found,m->n,tm/okm*1000,oks?ts/oks*m->n*1000:0,m->n,oks,3*m->n,hx,last>16?"...":""); }
+  LOG("multi: done"); }
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
   if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
@@ -341,6 +370,7 @@ static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: ask the car nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
+        if(surveyed&&!multi_done&&ecu_ok)multi_test();
         if(ecu_ok&&(wflags&W_BOOST))boost_step(); else if(ecu_ok&&(wflags&W_TEMPS))temps_step();
         poll_wanted(); poll_xwanted(); }
       set_status(); publish(); }
