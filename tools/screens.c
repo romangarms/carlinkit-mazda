@@ -1703,9 +1703,10 @@ static int area_risk(const Car*c){
 // a box coloured by the risk, with the score big and its word under it: read at a glance while driving
 static void risk_box(int x,int y,const char*title,int rk,Col around){
   rect(x-8,y-4,198,196,around); rrect(x-2,y,186,184,16,BG);
-  if(rk<0){ rrect(x+3,y+5,176,174,12,PANEL); text_c(&FONT_SML,x+91,y+60,title,170); fit_c(&FONT_MED,x+91,y+128,"NO GPS",170,160); return; }
+  if(rk<0){ rrect(x+3,y+5,176,174,12,PANEL); fit_c(&FONT_SML,x+91,y+60,title,170,136); fit_c(&FONT_MED,x+91,y+128,"NO GPS",170,136); return; }
   char b[8]; snprintf(b,sizeof b,"%d",rk);
-  rrect(x+3,y+5,176,174,12,risk_col(rk)); text_c(&FONT_SML,x+91,y+42,title,16); text_kc(&FONT_BIG,x+91,y+124,b,16,0.6); text_c(&FONT_SML,x+91,y+162,risk_word(rk),16); }
+  rrect(x+3,y+5,176,174,12,risk_col(rk)); fit_c(&FONT_SML,x+91,y+42,title,16,136);
+  double k=0.6; int w=text_w(&FONT_BIG,b); if(w*k>136)k=136.0/w; text_kc(&FONT_BIG,x+91,y+124,b,16,k); fit_c(&FONT_SML,x+91,y+162,risk_word(rk),16,136); }
 static void icon_muted(int x,int y,Col c){ rect(x,y+18,16,22,c); tri(x+14,y+18,x+34,y+2,x+34,y+56,c); tri(x+14,y+40,x+34,y+56,x+14,y+18,c);   // a speaker, crossed out
   line(x+44,y+16,x+68,y+42,6,c); line(x+44,y+42,x+68,y+16,6,c); }
 static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF||c->ds1>DS1_FAILED?DS1_FAILED:c->ds1, on=st==DS1_CONNECTED;
@@ -1718,7 +1719,7 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
   snprintf(k,sizeof k,"%d|%d|%d",st,c->ds1_mute,c->ds1_volume);                               // the status line
   if(strcmp(k,ra_kst)){ strcpy(ra_kst,k); rect(0,66,W,50,BG);
     static const char*SN[]={"RADAR OFF","LOOKING FOR THE DS1","DS1 CONNECTED","RADAR PROGRAM STOPPED"};
-    Col sc=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?VAC:OFF; rrect(60,72,330,40,10,sc); text_c(&FONT_SML,225,100,SN[st],st==DS1_OFF?200:16);
+    Col sc=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?VAC:OFF; rrect(60,72,330,40,10,sc); fit_c(&FONT_SML,225,100,SN[st],st==DS1_OFF?200:16,290);
     if(on&&c->ds1_mute==DS1M_VOLUME)text_r(&FONT_SML,1220,100,"VOLUME 0",235);
     else if(on&&c->ds1_volume>=0){ snprintf(b,sizeof b,"VOLUME %d",c->ds1_volume); text_r(&FONT_SML,1220,100,b,c->ds1_volume?170:235); } }
   // the main panel: the alert now, or why there is none
@@ -1727,13 +1728,13 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
   if(strcmp(k,ra_kmain)){ strcpy(ra_kmain,k); ra_krisk[0]=0; rect(54,120,1172,320,BG); ra_kcam[0]=0;
     if(!a){ static const char*BIG[]={"RADAR IS OFF","LOOKING FOR THE DS1","ALL CLEAR","THE RADAR PROGRAM STOPPED"};
       static const char*SUB[]={"TURN IT ON IN SETTINGS > RADAR","IS IT ON AND IN THE CAR?  TRIES EVERY 45 S",0,"ds1test QUIT OR IS MISSING: SEE gauge.log"};
-      int cx=on?(60+R-210)/2:(60+R)/2; rrect(60,126,R-60,306,16,PANEL); text_c(&FONT_MED,cx,250,BIG[st],on?220:200);
+      int cx=on?(60+R-210)/2:(60+R)/2; rrect(60,126,R-60,306,16,PANEL); int tw=(on?R-210:R)-60-48; fit_c(&FONT_MED,cx,250,BIG[st],on?220:200,tw);
       if(SUB[st])snprintf(b,sizeof b,"%s",SUB[st]); else if(!recent)snprintf(b,sizeof b,"NO ALERTS IN THE LAST %d MIN",RECENT_S/60);
       else snprintf(b,sizeof b,"%d ALERT%s IN THE LAST %d MIN",recent,recent==1?"":"S",RECENT_S/60);
-      text_c(&FONT_SML,cx,300,b,150); }
+      fit_c(&FONT_SML,cx,300,b,150,tw); }
     else { Col bc=band_col(a->band); char f[12]; snprintf(f,sizeof f,"%.6s",a->freq);
-      rrect(60,126,R-60,306,16,a->loud?bc:PANEL); rrect(84,146,150,58,12,a->loud?BG:bc); text_c(&FONT_MED,159,190,a->band,a->loud?235:16);
-      if(!a->loud)icon_muted(256,146,WHT);
+      rrect(60,126,R-60,306,16,a->loud?bc:PANEL); int bw=text_w(&FONT_MED,a->band)+48; if(bw<150)bw=150; if(bw>400)bw=400; rrect(84,146,bw,58,12,a->loud?BG:bc); fit_c(&FONT_MED,84+bw/2,190,a->band,a->loud?235:16,bw-40);
+      if(!a->loud)icon_muted(84+bw+22,146,WHT);
       if(has_freq(a->freq)){ double kk=0.72; int w=(int)(text_w(&FONT_BIG,f)*kk); text_kc(&FONT_BIG,84+w/2,380,f,a->loud?16:150,kk); text(&FONT_MED,84+w+12,380,"GHZ",a->loud?16:150); }
       else text(&FONT_MED,84,350,"LIGHT, NOT RADIO",a->loud?16:150); } }
   if(a||on){ int ar=a?rk:area_r; snprintf(k,sizeof k,"%d|%d",ar,a?a->loud:2);                            // the RISK box
@@ -1741,9 +1742,9 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
   // the camera panel, only while one is ahead (the DS1's GPS database)
   snprintf(k,sizeof k,"%d|%s|%d|%d|%d",cam,c->ds1_cam,c->ds1_cam_dist,c->ds1_cam_limit,over);
   if(cam&&strcmp(k,ra_kcam)){ strcpy(ra_kcam,k); rect(846,120,380,320,BG); rrect(852,126,368,306,16,over?RED:AMB);
-    fit_c(&FONT_MED,1036,220,cam_name(c->ds1_cam),16,340);
-    if(c->ds1_cam_dist!=NOVAL){ snprintf(b,sizeof b,"%d AHEAD",c->ds1_cam_dist); fit_c(&FONT_MED,1036,290,b,16,340); }
-    if(c->ds1_cam_limit!=NOVAL&&c->ds1_cam_limit>0){ snprintf(b,sizeof b,"LIMIT %d%s",c->ds1_cam_limit,over?":  TOO FAST":""); text_c(&FONT_SML,1036,350,b,16); } }
+    fit_c(&FONT_MED,1036,220,cam_name(c->ds1_cam),16,300);
+    if(c->ds1_cam_dist!=NOVAL){ snprintf(b,sizeof b,"%d AHEAD",c->ds1_cam_dist); fit_c(&FONT_MED,1036,290,b,16,300); }
+    if(c->ds1_cam_limit!=NOVAL&&c->ds1_cam_limit>0){ snprintf(b,sizeof b,"LIMIT %d%s",c->ds1_cam_limit,over?":  TOO FAST":""); fit_c(&FONT_SML,1036,350,b,16,300); } }
   // the footer
   snprintf(k,sizeof k,"%d|%d",a?1:0,on&&!strcmp(c->ds1_flag,"LOWBATT"));
   if(strcmp(k,ra_kfoot)){ strcpy(ra_kfoot,k); rect(0,446,W,34,BG);
