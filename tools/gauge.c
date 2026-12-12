@@ -355,35 +355,90 @@ static int scan_ident(void){ static const uint16_t dids[]={0xF113,0xF111,0xF188,
       if(*p&&(bp==0||(pl&&bp<2))){ snprintf(best,sizeof best,"%s",p); for(char*c=best;*c;c++)*c=(char)toupper((unsigned char)*c); bp=pl?2:1; } }
     memcpy(h->id,best,sizeof h->id); publish(); }
   return 0; }
-// Which values the modules we want to read hold (scan_probe): the instrument cluster (720), the head-up display (7B2)
-// and the head unit (784, car78). Mode 22 to every identifier F100-F1FF (the standard's identification block) and
-// DD00-DDFF (Ford's global values, which Mazda kept: DD01 is the odometer on a CX-5's cluster), then UDS 24 (read
-// scaling data: the format and unit of a value, from the module itself) for each one that answered. A refusal comes
-// back in 10-20 ms (car78), so a module takes 5-15 s; one that stays silent to the first 16 is left. Everything is
-// logged raw: `module probe: 784 22 DD01 -> 62 dd 01 ...`, `module probe: 784 24 DD01 -> refused (code 11)`.
-static const uint16_t PROBE[]={0x720,0x7B2,0x784};
+// The head unit's diagnostics (scan_probe, 784, car78): what MDARS can reach in it, as a map for finding what its
+// backup/restore needs. Every step only asks; nothing is written, started, reset, erased or downloaded:
+//   1. sessions: 10 03 and every sub-function 04-7E (02, programming, is never asked: on a head unit it can mean the
+//      boot loader). One accepted goes back with 10 01 at once; a session also lapses by itself after 5 s.
+//   2. services: each ID with no parameters (a module that has the service answers "wrong length", 13, one that has
+//      not "not supported", 11), in the default session and in 10 03. Reset, clear codes, communication control,
+//      DTC setting, the download services and write-memory are not asked.
+//   3. security levels: 27 <odd level> asks for a seed, 01-7D, in 10 03. A seed is logged; no key is ever sent (a
+//      wrong key counts toward a lock-out).
+//   4. routines: 31 03 <id> (request the results) for 0000-FFFF in 10 03. It runs nothing: a routine that exists but
+//      was not started answers 24 (sequence error), one that does not 31 (out of range).
+//   5. values: 22 <id> for 0000-FFFF in 10 03. An answer is logged raw; a refusal other than 31 too (33: there but
+//      locked behind security access, 22: there but not now).
+// 10 03 is kept alive with Tester Present (3E 80) every 2 s and asked again every 4096 ids. A refusal takes ~22 ms
+// at 784 (car81), so steps 4 and 5 take ~25 min each; a sweep that mostly gets no answer at all is left. A press of the knob stops it; the log keeps what was found.
+// Logged as `head unit: ...`.
+static volatile int scan_abort;                         // set by a press on SCAN while probing
+static const ScanHit*hu; static int hu_ext; static double hu_tp;
 static void probe_log(uint32_t tx,int svc,int did,const uint8_t*a,int n){ char t[100],hx[400]; int tn=0,pr=n>3;
   for(int j=3;j<n&&tn<(int)sizeof t-1;j++){ if(a[j]>=0x20&&a[j]<0x7F)t[tn++]=(char)a[j]; else if(a[j]&&a[j]!=0xFF)pr=0; } t[tn]=0;
   hx[0]=0; for(int j=0;j<n&&j<128;j++)sprintf(hx+3*j,"%02x ",a[j]);
-  if(pr&&tn>=3)LOG("module probe: %03x %02X %04X -> \"%s\" (raw %s)",tx,svc,did,t,hx); else LOG("module probe: %03x %02X %04X -> %s",tx,svc,did,hx); }
-static int scan_probe(void){ uint8_t a[160]; static uint16_t hit[512];
-  for(int p=0;p<(int)(sizeof PROBE/sizeof*PROBE);p++){ int i=0; while(i<E.scan_n&&E.scan[i].tx!=PROBE[p])i++; if(i>=E.scan_n)continue;
-    const ScanHit*h=&E.scan[i]; int nh=0,heard=0,ref=0; double t1=now();
-    E.scan_state=SCAN_PROBING; E.scan_at=i<<12; publish(); LOG("module probe: %03x, identifiers F100-F1FF and DD00-DDFF",h->tx);
-    for(int k=0;k<512;k++){ int did=k<256?0xF100+k:0xDD00+k-256; const uint8_t q[3]={0x22,(uint8_t)(did>>8),(uint8_t)did};
-      if(!(k&15)){ E.scan_at=i<<12|k; publish(); }
-      int n=can_ask(h->tx,h->rx,q,3,a,sizeof a); if(n==-9)return -9;
-      if(n!=-1)heard=1; else if(!heard&&k>=15){ LOG("module probe: %03x does not answer, left",h->tx); break; }
-      if(n==-3){ ref++; continue; } if(n<3)continue;
-      probe_log(h->tx,0x22,did,a,n); hit[nh++]=(uint16_t)did; }
-    E.scan_at=i<<12|512; publish();
-    for(int k=0;k<nh;k++){ const uint8_t q[3]={0x24,(uint8_t)(hit[k]>>8),(uint8_t)hit[k]};
-      int n=can_ask(h->tx,h->rx,q,3,a,sizeof a); if(n==-9)return -9;
-      if(n==-3)LOG("module probe: %03x 24 %04X -> refused (code %02x)",h->tx,hit[k],a[0]);
-      else if(n<0)LOG("module probe: %03x 24 %04X -> no answer",h->tx,hit[k]); else probe_log(h->tx,0x24,hit[k],a,n);
-      if(n==-3&&k==2&&a[0]==0x11){ LOG("module probe: %03x does not know service 24, the rest not asked",h->tx); break; } }
-    LOG("module probe: %03x done, %d answered, %d refused, %.1f s",h->tx,nh,ref,now()-t1); }
-  return 0; }
+  if(pr&&tn>=3)LOG("head unit: %03x %02X %04X -> \"%s\" (raw %s)",tx,svc,did,t,hx); else LOG("head unit: %03x %02X %04X -> %s",tx,svc,did,hx); }
+static int hu_ask(const uint8_t*q,int qn,uint8_t*a,int an){
+  if(hu_ext&&now()-hu_tp>2.0){ const uint8_t d[8]={2,0x3E,0x80}; if(op_can_send(hu->tx,d)<0)return -9; hu_tp=now(); }
+  return can_ask(hu->tx,hu->rx,q,qn,a,an); }
+static int hu_session(int sub,uint8_t*a){ const uint8_t q[2]={0x10,(uint8_t)sub}; int n=can_ask(hu->tx,hu->rx,q,2,a,32);
+  if(n>=2){ hu_ext=sub!=1; hu_tp=now(); } else if(sub==1)hu_ext=0; return n; }
+static void hu_at(int k){ E.scan_at=(int)(hu-E.scan)<<12|k; publish(); }
+static void hu_hex(char*hx,const uint8_t*a,int n){ hx[0]=0; for(int j=0;j<n&&j<64;j++)sprintf(hx+3*j,"%02x ",a[j]); }
+static int hu_services(const char*where){ static const uint8_t S[]={0x10,0x19,0x22,0x23,0x24,0x27,0x29,0x2A,0x2C,0x2E,0x2F,0x31,0x35,0x38,0x3E,
+    0x83,0x84,0x86,0x87,0x12,0x17,0x18,0x1A,0x21,0x30,0x3B,0x81,0x82,0xA0,0xA1,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF,
+    0xB0,0xB1,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,0xB9,0xBA,0xBB,0xBC,0xBD,0xBE};
+  char ok[400]="",no[400]=""; int oo=0,no_=0; uint8_t a[64];
+  for(int i=0;i<(int)sizeof S;i++){ int n=hu_ask(S+i,1,a,sizeof a); if(n==-9)return -9;
+    if(n==-3&&a[0]==0x11)no_+=snprintf(no+no_,sizeof no-no_,"%02X ",S[i]);
+    else if(n==-3)oo+=snprintf(ok+oo,sizeof ok-oo,"%02X(%02x) ",S[i],a[0]);
+    else if(n<0)oo+=snprintf(ok+oo,sizeof ok-oo,"%02X(silent) ",S[i]);
+    else { char hx[200]; hu_hex(hx,a,n); oo+=snprintf(ok+oo,sizeof ok-oo,"%02X(answer %s) ",S[i],hx); } }
+  LOG("head unit: services, %s: there (code): %s",where,ok); LOG("head unit: services, %s: not supported: %s",where,no); return 0; }
+// steps 4 and 5: one id range with one service; `sub` is 03 for routines, -1 for values
+static int hu_sweep(int svc,int sub,int k0,int k1){ uint8_t a[160]; int silent=0,quiet_n=0,logged=0,hits=0,cnt[256]={0},first=-1,same=1; double t1=now();
+  const char*what=svc==0x31?"routines (31 03)":"values (22)";
+  LOG("head unit: %s 0000-FFFF in session 03",what);
+  for(int id=0;id<0x10000;id++){
+    if(scan_abort){ LOG("head unit: %s stopped by the knob at %04X",what,id); return 1; }
+    if(!(id&63))hu_at(k0+(k1-k0)*id/0x10000);
+    if(!(id&4095)&&hu_session(3,a)<2)LOG("head unit: session 03 refused or silent at %04X",id);
+    uint8_t q[4]; int qn=0; q[qn++]=(uint8_t)svc; if(sub>=0)q[qn++]=(uint8_t)sub; q[qn++]=(uint8_t)(id>>8); q[qn++]=(uint8_t)id;
+    int n=hu_ask(q,qn,a,sizeof a); if(n==-9)return -9;
+    if(n==-1){ if(++quiet_n>256&&quiet_n>id*3/4){ LOG("head unit: %s: most ids get no answer at all, left at %04X",what,id); return 0; }
+      if(++silent>=8){ int s=hu_session(3,a); if(s==-9)return -9;
+        if(s<2){ LOG("head unit: silent from %04X on, waiting 3 s",id-7); usleep(3000000); if(hu_session(3,a)<2){ LOG("head unit: still silent, %s left",what); return 0; } }
+        silent=0; } continue; }
+    silent=0;
+    if(n==-3){ cnt[a[0]]++; if(first<0)first=a[0]; else if(a[0]!=first)same=0;
+      if(id==63&&same&&first!=0x31){ LOG("head unit: %s: the first 64 all refused with %02x, so this tells nothing; left",what,first); return 0; }
+      if(a[0]!=0x31&&logged<3000){ logged++; LOG("head unit: %02X %04X -> refused (code %02x)",svc,id,a[0]); }
+      continue; }
+    hits++; if(svc==0x22)probe_log(hu->tx,0x22,id,a,n); else { char hx[200]; hu_hex(hx,a,n); LOG("head unit: 31 03 %04X -> %s",id,hx); } }
+  char c[300]=""; int o=0; for(int i=0;i<256;i++)if(cnt[i])o+=snprintf(c+o,sizeof c-o,"%02x:%d ",i,cnt[i]);
+  LOG("head unit: %s done, %d answered, refusals by code %s, %.0f s",what,hits,c,now()-t1); return 0; }
+static int scan_probe(void){ uint8_t a[64]; char hx[200]; int i=0; while(i<E.scan_n&&E.scan[i].tx!=0x784)i++;
+  if(i>=E.scan_n){ LOG("head unit: 784 did not answer the scan, not probed"); return 0; }
+  hu=&E.scan[i]; hu_ext=0; double t1=now(); E.scan_state=SCAN_PROBING; hu_at(0);
+  LOG("head unit: probing 784 (answers from %03x); asks only, writes nothing",hu->rx);
+  int n=hu_session(3,a); if(n==-9)return -9;                                                  // 1. sessions
+  if(n>=2){ hu_hex(hx,a,n); LOG("head unit: session 03 accepted: %s",hx); }
+  else if(n==-3)LOG("head unit: session 03 refused (code %02x)",a[0]); else LOG("head unit: session 03: no answer");
+  char no[300]=""; int o=0;
+  for(int sub=4;sub<=0x7E&&!scan_abort;sub++){ n=hu_session(sub,a); if(n==-9)return -9;
+    if(n>=2){ hu_hex(hx,a,n); LOG("head unit: session %02X accepted: %s",sub,hx); if(hu_session(1,a)==-9)return -9; }
+    else if(n==-3&&a[0]==0x12)continue; else o+=snprintf(no+o,sizeof no-o,"%02X(%s%02x) ",sub,n==-3?"":"silent ",n==-3?a[0]:0); }
+  LOG("head unit: sessions 04-7E other than accepted or not-supported (12): %s",no);
+  hu_at(3); if(hu_session(1,a)==-9||hu_services("default session"))return -9;                  // 2. services
+  if(hu_session(3,a)==-9||hu_services("session 03"))return -9;
+  hu_at(6); char sd[1200]=""; o=0;                                                            // 3. security levels
+  for(int lv=1;lv<=0x7D&&!scan_abort;lv+=2){ const uint8_t q[2]={0x27,(uint8_t)lv}; n=hu_ask(q,2,a,sizeof a); if(n==-9)return -9;
+    if(n>=2){ hu_hex(hx,a,n); LOG("head unit: security level %02X gives a seed: %s",lv,hx); }
+    else if(n==-3&&a[0]==0x12)continue; else o+=snprintf(sd+o,sizeof sd-o,"%02X(%s%02x) ",lv,n==-3?"":"silent ",n==-3?a[0]:0); }
+  LOG("head unit: security levels other than a seed or not-supported (12): %s",sd);
+  int r=hu_sweep(0x31,3,8,260); if(r<0)return r;                                              // 4. routines
+  if(!r&&(r=hu_sweep(0x22,-1,260,512))<0)return r;                                            // 5. values
+  if(hu_session(1,a)==-9)return -9; hu_at(512);
+  LOG("head unit: done in %.0f min",(now()-t1)/60); return 0; }
 static void scan_end(int st){ E.scan_state=st; publish();
   if(op_ok){ op_can_close(); fmods_n=0; if(op_iso_open()){ LOG("module scan: the ISO 15765 channel would not open again"); lost(); } } }
 static void scan_run(void){ uint8_t seen[256]={0};
@@ -833,7 +888,8 @@ static int act(int a){
   if(a==ACT_RADAR_MUTE)ds1_mute("RADAR pressed");
   if(a==ACT_RADAR_SET){ int n,v; char b[32]; screen_radar_setting(&n,&v); snprintf(b,sizeof b,"set %d %d",n,v); ds1_cmd(b); }
   if(a==ACT_RADAR_LOCK)ds1_cmd("lock");
-  if(a==ACT_SCAN){ LOG("screen asked for a module scan"); pthread_mutex_lock(&mu); scan_req=1; pub.scan_state=SCAN_BUSY; pthread_mutex_unlock(&mu); }
+  if(a==ACT_SCAN){ pthread_mutex_lock(&mu); if(pub.scan_state==SCAN_PROBING){ scan_abort=1; LOG("screen asked to stop the head unit probe"); }
+    else { LOG("screen asked for a module scan"); scan_abort=0; scan_req=1; pub.scan_state=SCAN_BUSY; } pthread_mutex_unlock(&mu); }
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }

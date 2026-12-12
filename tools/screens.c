@@ -1759,7 +1759,8 @@ static void icon_radar(int cx,int cy){ rrect(cx-52,cy-4,66,38,8,WHT); rect(cx-44
 
 // ---------------------------------------------------------------- MODULE SCAN (TESTS > SCAN): which modules answer on this car
 // A press asks the platform to scan (ACT_SCAN): Tester Present to every 11-bit address 700-7FF, about 20 s, then each
-// module found is asked who it is (up to 17 s more); nothing else is read meanwhile. Each module found is a cell: the
+// module found is asked who it is (up to 17 s more), then the head unit's diagnostics are mapped (about 50 min, a press
+// stops it); nothing else is read meanwhile. Each module found is a cell: the
 // address it is asked on, a name, and what it said it is (its part number), or the address it answers from until
 // then. The name is ours where we know the module, else guessed from the part number's group. Amber: it refused
 // Tester Present (it is there all the same; the code is in the log). The starting point for identifier sweeps.
@@ -1774,9 +1775,9 @@ static const char*ms_name(const ScanHit*h){ switch(h->tx){ case 0x7E0: return "E
   case 51: return "LAMPS"; case 55: return "METER"; case 57: return "AIRBAG"; case 61: return "HVAC"; case 66: return "AUDIO";
   case 67: return "ELEC"; default: return ""; } }
 static void modules_enter(void){ header_static("MODULE SCAN"); ms_state=ms_at=ms_n=-1;
-  text(&FONT_SML,60,462,"UP TO 90 S.  PARKED, IGNITION ON.  RAW ANSWERS IN THE LOG",110); }
+  text(&FONT_SML,60,462,"ABOUT 50 MIN.  PARKED, ENGINE RUNNING.  RAW ANSWERS IN THE LOG",110); }
 static int modules_input(int code){
-  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING&&ms_state!=SCAN_PROBING)pending_action=ACT_SCAN; return 1; }
+  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING)pending_action=ACT_SCAN; return 1; }   // while probing: stop
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
 static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->scan_n<0?0:c->scan_n>SCAN_MAX?SCAN_MAX:c->scan_n;
   if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING||st==SCAN_PROBING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
@@ -1787,7 +1788,7 @@ static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->sc
       snprintf(b,sizeof b,"ASKING WHO %03X IS ...  %d OF %d",at<n?c->scan[at].tx:0,at+1>n?n:at+1,n); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_PROBING){ int i=c->scan_at>>12, k=c->scan_at&4095; if(k>512)k=512;
       rect(60,82,1160,10,PANEL); rect(60,82,k*1160/512,10,VAC);
-      snprintf(b,sizeof b,"READING %03X ...",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
+      snprintf(b,sizeof b,"READING %03X ...  PRESS TO STOP",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_IDLE)text(&FONT_MED,60,128,"PRESS THE KNOB TO SCAN",235);
     else if(st==SCAN_FAILED)text(&FONT_MED,60,128,"SCAN FAILED: NO ADAPTER?  PRESS TO RETRY",235);
     else { int o=snprintf(b,sizeof b,"%d MODULE%s",n,n==1?"":"S"); if(n>MS_N)o+=snprintf(b+o,sizeof b-o," (%d ONLY IN THE LOG)",n-MS_N);

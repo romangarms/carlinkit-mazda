@@ -346,11 +346,14 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   nothing. The head unit is 784 (`BGMC-669C0`, software `7000C0A-NA06_12016`, the format of Mazda's head unit
   updates). The head-up display is probably 7B2 (`BGKP-55HU0`). 707, 726 and 750 share `DN4J-67560-D` (body control).
   FORScan does not support this car and the head unit's update packages are encrypted, so the way to the values of
-  these modules is OBD. Next, after naming, SCAN reads what the cluster (720), head-up display (7B2) and head unit
-  (784) hold: mode 22 to every identifier `F100-F1FF` (the standard's identification block) and `DD00-DDFF` (Ford's
-  global values, which Mazda kept: `DD01` is the odometer on a CX-5's cluster), then UDS `24` (read scaling data: a
-  value's format and unit, from the module itself) for each that answered. A module silent to the first 16 is left.
-  Logged raw: `module probe: 784 22 DD01 -> 62 dd 01 ...`. Added 2026-12-11, car test pending.
+  these modules is OBD. car81 (2026-12-12) read `F100-F1FF` and `DD00-DDFF` from 720, 7B2 and 784: identity only.
+  The cluster gave 10 answers (part numbers, boot software `DFR5-554K6`, serial), the HUD 8, the head unit 35
+  (part numbers of seven sub-parts in `F117`-`F11D`, serials in `F141`-`F147`; `DD00`-`DD1B` all zero, so no
+  odometer or outside air there). None knows UDS `24` (scaling). SCAN now maps the head unit's diagnostics after
+  naming, to find what MDARS uses for its backup/restore: sessions (`10 03`-`7E`, never `02`), which services exist,
+  which security levels give a seed (no key is sent), routines by `31 03` (results only: an existing routine that
+  was not started answers 24), and every value `22 0000-FFFF` in session 03. It only asks: nothing is written,
+  started, reset or erased. About 50 minutes, parked; a press stops it. Logged as `head unit: ...`.
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`

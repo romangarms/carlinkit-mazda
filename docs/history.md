@@ -139,6 +139,9 @@ Kept because the dead ends save time.
 39. **No hour limit in car mode (2026-12-12, logs/car80)**: the dongle rebooted mid-drive. It had stayed powered
     for 58 minutes with the car off and parked, and `desk.sh car` ran `mitm` for 3600 s: when that ran out, the hub
     lost its socket and the dongle rebooted at 11:01, two minutes into the drive. Car mode now runs until power-off.
+40. **Identity sweep done, head unit map next (2026-12-12, logs/car81)**: `F100-F1FF` and `DD00-DDFF` of the cluster,
+    HUD and head unit held only part numbers, serials and versions, and none knows service 24. The 720 and 7B2
+    probes were removed; SCAN now maps the head unit's sessions, services, seed levels, routines and values instead.
 
 ## Open questions
 
