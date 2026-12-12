@@ -136,6 +136,9 @@ Kept because the dead ends save time.
 38. **Parking fines out, enforcement corridors in (2026-12-11)**: towns whose parking charges reach a quarter of
     their fines, and big cities, no longer score on fines; `tools/corridors.txt` (Hwy 17, PCH in Malibu, Oregon's
     three active safety corridors) puts a floor under the map where police are known to be.
+39. **No hour limit in car mode (2026-12-12, logs/car80)**: the dongle rebooted mid-drive. It had stayed powered
+    for 58 minutes with the car off and parked, and `desk.sh car` ran `mitm` for 3600 s: when that ran out, the hub
+    lost its socket and the dongle rebooted at 11:01, two minutes into the drive. Car mode now runs until power-off.
 
 ## Open questions
 

@@ -337,7 +337,8 @@ int main(int argc,char**argv){
   if(mirpath){ mir_ls=socket(AF_UNIX,SOCK_STREAM,0); struct sockaddr_un ma; memset(&ma,0,sizeof ma); ma.sun_family=AF_UNIX; strncpy(ma.sun_path,mirpath,sizeof ma.sun_path-1);
     unlink(mirpath); if(bind(mir_ls,(struct sockaddr*)&ma,sizeof ma)||listen(mir_ls,2)){ LOG("cannot listen for a mirror source on %s",mirpath); close(mir_ls); mir_ls=-1; } else LOG("waiting for a mirror source on %s",mirpath); }
   if(waitsock)LOG("took the place of the car-facing program's socket as soon as it appeared");
-  LOG("listening on %s, upstream %s, %d s",lpath,upath,secs); double end=now()+secs;
+  if(secs>0)LOG("listening on %s, upstream %s, %d s",lpath,upath,secs); else LOG("listening on %s, upstream %s, until stopped",lpath,upath);
+  double end=secs>0?now()+secs:1e300;   // -t 0: no limit (car mode: stopping drops the hub, and the dongle reboots)
   unsigned long passed=0,dropped=0,sent=0,up2hub=0;
   while(now()<end&&!stopflag){
     struct pollfd pl={ls,POLLIN,0}; if(poll(&pl,1,500)<=0)continue;

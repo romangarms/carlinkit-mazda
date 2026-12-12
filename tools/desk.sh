@@ -27,7 +27,7 @@ start_mirror() {
   [ -f $T/log/direct ] || { [ -d $T/log ] && ML=$T/log/mirror.log && CL=$T/log/car.log; }
   MK=$T/airmirror.pem; [ -d /mnt/UPAN/logs ] && MK=/mnt/UPAN/airmirror.pem
   # A stale binary that does not know a flag prints its usage and exits (logs/car54, car55): say so in the car log too
-  (sleep $1; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t ${SECS:-3600} >> $ML 2>&1 &
+  (sleep $1; nohup nice -n 5 $T/airmirror -n "Mazda Mirror" -s ${MIRROR_SIZE:-1040x720} -S $T/mirror.sock -k $MK -p 39300 -e -t ${SECS:-0} >> $ML 2>&1 &
    sleep 5; pidof airmirror > /dev/null || { M="desk.sh: airmirror exited within 5 s of starting, so there is no AirPlay receiver; see $ML"; echo "$M" >> $ML; [ -n "$CL" ] && echo "$M" >> $CL; }) &
 }
 case "$1" in
@@ -55,7 +55,9 @@ car)
   # This waits for the car-facing program to create its socket, slips the pass-through in front of it
   # before the hub connects, shows the test clip for a while once CarPlay is on screen, then hands the
   # picture back to the phone. (Restarting the car-facing program while a car is attached reboots the dongle.)
-  SECS=${2:-3600}; VID=${3:-$T/test.h264}; SHOW=${4:-0}
+  # SECS = 0: no time limit. When mitm stops, the hub loses its socket and the dongle reboots, so car mode must outlive
+  # the drive (a 3600 s limit rebooted it at 11:01 on 2026-12-12, an hour after it powered up with the car off).
+  SECS=${2:-0}; VID=${3:-$T/test.h264}; SHOW=${4:-0}
   # SHOW = seconds of automatic demo once CarPlay is up; 0 = none, the hang-up button toggles instead
   AFTER=150; [ "$SHOW" = 0 ] && { AFTER=999999999; SHOW=1; }
   L=$T/car.log; [ -d /mnt/UPAN/logs ] && { n=1; while [ -e /mnt/UPAN/logs/car$n.log ]; do n=$((n+1)); done; L=/mnt/UPAN/logs/car$n.log; }
