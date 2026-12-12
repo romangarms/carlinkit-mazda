@@ -1759,8 +1759,8 @@ static void icon_radar(int cx,int cy){ rrect(cx-52,cy-4,66,38,8,WHT); rect(cx-44
 
 // ---------------------------------------------------------------- MODULE SCAN (TESTS > SCAN): which modules answer on this car
 // A press asks the platform to scan (ACT_SCAN): Tester Present to every 11-bit address 700-7FF, about 20 s, then each
-// module found is asked who it is (up to 17 s more), then the head unit's diagnostics are mapped (about 50 min, a press
-// stops it); nothing else is read meanwhile. Each module found is a cell: the
+// module found is asked who it is (up to 17 s more), then the head unit's sessions, services and seed levels (~10 s);
+// nothing else is read meanwhile. Bottom right: how far the head unit sweep that runs while driving has got. Each module found is a cell: the
 // address it is asked on, a name, and what it said it is (its part number), or the address it answers from until
 // then. The name is ours where we know the module, else guessed from the part number's group. Amber: it refused
 // Tester Present (it is there all the same; the code is in the log). The starting point for identifier sweeps.
@@ -1774,10 +1774,11 @@ static const char*ms_name(const ScanHit*h){ switch(h->tx){ case 0x7E0: return "E
   switch(ms_group(h->id)){ case 18: return "ENGINE"; case 21: return "TRANS"; case 32: return "STEER"; case 43: return "BRAKES";
   case 51: return "LAMPS"; case 55: return "METER"; case 57: return "AIRBAG"; case 61: return "HVAC"; case 66: return "AUDIO";
   case 67: return "ELEC"; default: return ""; } }
-static void modules_enter(void){ header_static("MODULE SCAN"); ms_state=ms_at=ms_n=-1;
-  text(&FONT_SML,60,462,"ABOUT 50 MIN.  PARKED, ENGINE RUNNING.  RAW ANSWERS IN THE LOG",110); }
+static int ms_hu=-1;
+static void modules_enter(void){ header_static("MODULE SCAN"); ms_state=ms_at=ms_n=ms_hu=-1;
+  text(&FONT_SML,60,462,"PARKED, ENGINE RUNNING.  RAW ANSWERS IN THE LOG",110); }
 static int modules_input(int code){
-  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING)pending_action=ACT_SCAN; return 1; }   // while probing: stop
+  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING&&ms_state!=SCAN_PROBING)pending_action=ACT_SCAN; return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
 static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->scan_n<0?0:c->scan_n>SCAN_MAX?SCAN_MAX:c->scan_n;
   if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING||st==SCAN_PROBING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
@@ -1788,7 +1789,7 @@ static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->sc
       snprintf(b,sizeof b,"ASKING WHO %03X IS ...  %d OF %d",at<n?c->scan[at].tx:0,at+1>n?n:at+1,n); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_PROBING){ int i=c->scan_at>>12, k=c->scan_at&4095; if(k>512)k=512;
       rect(60,82,1160,10,PANEL); rect(60,82,k*1160/512,10,VAC);
-      snprintf(b,sizeof b,"READING %03X ...  PRESS TO STOP",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
+      snprintf(b,sizeof b,"READING %03X ...",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_IDLE)text(&FONT_MED,60,128,"PRESS THE KNOB TO SCAN",235);
     else if(st==SCAN_FAILED)text(&FONT_MED,60,128,"SCAN FAILED: NO ADAPTER?  PRESS TO RETRY",235);
     else { int o=snprintf(b,sizeof b,"%d MODULE%s",n,n==1?"":"S"); if(n>MS_N)o+=snprintf(b+o,sizeof b-o," (%d ONLY IN THE LOG)",n-MS_N);
@@ -1803,6 +1804,9 @@ static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->sc
       while(k>0&&text_w(&FONT_SML,id)>262-(20+lw)-8)id[--k]=0;                       // cut to fit beside the name
       text_r(&FONT_SML,x+262,y+27,id,170); ms_named|=1ull<<i; }
     else { snprintf(b,sizeof b,"%03X",h->rx); text_r(&FONT_SML,x+262,y+27,b,130); ms_named&=~(1ull<<i); } }
+  if(c->hu_sweep!=ms_hu){ int p=c->hu_sweep<0?0:c->hu_sweep>1000?1000:c->hu_sweep; ms_hu=c->hu_sweep;     // the driving sweep
+    rect(860,440,W-860,32,BG); if(p>=1000)snprintf(b,sizeof b,"HEAD UNIT SWEEP DONE"); else snprintf(b,sizeof b,"HEAD UNIT SWEEP %d.%d%%",p/10,p%10);
+    text_r(&FONT_SML,1220,462,b,p>=1000?235:170); }
   ms_state=st; ms_at=c->scan_at; ms_n=n; header(c); }
 static void icon_modules(int cx,int cy){ rect(cx-50,cy-3,100,6,WHT);                        // a bus with modules on it
   for(int i=0;i<3;i++){ int x=cx-48+i*36; rect(x+10,cy-26,4,26,WHT); rect(x,cy-46,24,20,i==1?AMB:GRN); rect(x+10,cy,4,24,WHT); rect(x,cy+24,24,20,GRN); } }

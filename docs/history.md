@@ -141,7 +141,8 @@ Kept because the dead ends save time.
     lost its socket and the dongle rebooted at 11:01, two minutes into the drive. Car mode now runs until power-off.
 40. **Identity sweep done, head unit map next (2026-12-12, logs/car81)**: `F100-F1FF` and `DD00-DDFF` of the cluster,
     HUD and head unit held only part numbers, serials and versions, and none knows service 24. The 720 and 7B2
-    probes were removed; SCAN now maps the head unit's sessions, services, seed levels, routines and values instead.
+    probes were removed. SCAN now maps the head unit's sessions, services and seed levels parked (~10 s); its routines
+    and values are swept in the background while driving, resumed from trips.txt, since 50 minutes parked was too long.
 
 ## Open questions
 

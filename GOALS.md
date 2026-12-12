@@ -75,7 +75,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] SCAN asks each module found who it is: `22 F113`, `F111`, `F188`, `F197` over raw CAN with our own ISO 15765 framing; the cell shows a name guessed from the part number's group (2026-12-11, simulator; car test pending)
 - [x] `module id:` lines (car78, 2026-12-11): F113/F111/F188 answer on 27 modules, F197 nowhere. F113 carries the group, F188 is mostly `xxxx-66Sxx` (software). The head unit is 784 (software `7000C0A-NA06_12016`, Mazda's head unit update format); cluster 720, head-up display probably 7B2
 - [x] `module probe:` lines (car81, 2026-12-12): 720, 7B2 and 784 hold only identity in F1xx/DDxx; none knows service 24
-- [ ] Head unit map (SCAN, ~50 min parked): read the `head unit:` lines. Which sessions, services and seed levels exist, which routines answer 24 to `31 03`, which values answer or say 33 (locked) in session 03. The aim is the backup/restore that MDARS unlocks
+- [ ] Head unit map: run SCAN parked once (sessions, services incl. 23/35 memory read and 34/36/37, seed levels), let the driving sweep reach DONE on SCAN, then read the `head unit:` lines: which routines answer 24 to `31 03`, which values answer or say 33 (locked) in session 03. The aim is the backup/restore that MDARS unlocks, and a memory dump if 23 or 35 opens
 - [ ] Identifier sweeps of the modules SCAN finds, starting with the head unit: the commander knob's touch sensor (shown in Mazda's developer menu, unused by CarPlay) may be a readable value. Sweep with and without a finger on the knob and compare
 
 ## Later

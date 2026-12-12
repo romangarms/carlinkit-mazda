@@ -207,7 +207,7 @@ static void radar_step(void){ static int had;
   if(car.ds1_n&&!had){ car.ds1_alerts++; snprintf(car.ds1_last,sizeof car.ds1_last,"%s %s STRENGTH %d",car.ds1_a[0].band,car.ds1_a[0].freq,car.ds1_a[0].rssi); }
   had=car.ds1_n; if(!car.ds1_n)ds1_muted=0;
   car.ds1_mute=ds1_muted?DS1M_MUTE:DS1M_NONE; }
-static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
+static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE; car.hu_sweep=(int)fmod(car.t*2,1100);   // the driving sweep, made up
   if(scan_t0>=0){ static const uint16_t A[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,0x750,   // the 28 of car73
       0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7E0,0x7E1,0x7F1};
     static const char*ID[]={"DFR5-67XCX-","DN4J-67560-D","BFWM-55430-","BGDP-67890-","DN4J-67560-D","BCKA-6788Z-","BDGF-61590-",   // car78's F113
@@ -217,7 +217,7 @@ static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_S
     int na=(int)(sizeof A/sizeof*A); double e=car.t-scan_t0; int at=0x700+(int)(e/20*256); car.scan_n=0;
     for(int i=0;i<na;i++)if(A[i]<at){ ScanHit*h=&car.scan[car.scan_n++]; *h=(ScanHit){A[i],(uint16_t)(A[i]+8),A[i]==0x7E1?0x11:0,""};
       if(e>=20&&(e-20)/0.4>i+1)snprintf(h->id,sizeof h->id,"%s",ID[i]); }
-    static const int P[]={2,18,17};                                                     // then 3 s reading each of 720, 7B2, 784
+    static const int P[]={17};                                                          // then 3 s probing the head unit (784)
     double ep=e-20-0.4*na; int np=(int)(sizeof P/sizeof*P);
     if(at<0x800)car.scan_at=at; else if(ep<0){ car.scan_state=SCAN_NAMING; car.scan_at=(int)((e-20)/0.4); }
     else if(ep<3*np){ car.scan_state=SCAN_PROBING; car.scan_at=P[(int)(ep/3)]<<12|(int)(fmod(ep,3)/3*512); }

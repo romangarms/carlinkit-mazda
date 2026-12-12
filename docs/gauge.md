@@ -349,11 +349,15 @@ always go to the phone; holding call-decline is the way back to CarPlay.
   these modules is OBD. car81 (2026-12-12) read `F100-F1FF` and `DD00-DDFF` from 720, 7B2 and 784: identity only.
   The cluster gave 10 answers (part numbers, boot software `DFR5-554K6`, serial), the HUD 8, the head unit 35
   (part numbers of seven sub-parts in `F117`-`F11D`, serials in `F141`-`F147`; `DD00`-`DD1B` all zero, so no
-  odometer or outside air there). None knows UDS `24` (scaling). SCAN now maps the head unit's diagnostics after
-  naming, to find what MDARS uses for its backup/restore: sessions (`10 03`-`7E`, never `02`), which services exist,
-  which security levels give a seed (no key is sent), routines by `31 03` (results only: an existing routine that
-  was not started answers 24), and every value `22 0000-FFFF` in session 03. It only asks: nothing is written,
-  started, reset or erased. About 50 minutes, parked; a press stops it. Logged as `head unit: ...`.
+  odometer or outside air there). None knows UDS `24` (scaling). The head unit is now mapped, to find what MDARS uses for its backup/restore. Everything only asks;
+  nothing is written, started, reset or erased, and no security key is sent. Parked, after naming, SCAN asks in
+  about 10 s which sessions open (`10 03`-`7E`, never `02`), which services exist (each sent with no parameters,
+  the flashing ones `34 36 37` included: "wrong length" means there), and which security levels give a seed.
+  While driving, the gauge sweeps in the background: `31 03` (a routine's results: runs nothing; an existing
+  routine that was not started answers 24) for `0000-FFFF`, then `22` for `0000-FFFF`, in session 03, through a
+  filter for 784 next to its own requests (1 a pass while our screen shows, 3 while hidden). Where it is goes into
+  trips.txt as a `husweep` line every 30 s, so each drive goes on from the last; SCAN shows the percentage, bottom
+  right. At ~22 ms a request, expect a few hours of driving. Logged as `head unit: ...`.
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`

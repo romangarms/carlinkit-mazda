@@ -84,6 +84,7 @@ typedef struct {
   // the car's own GPS (NMEA $GPRMC from the head unit, about once a second, through mitm); gps_t on Car.t's clock, <0 never
   double gps_t, gps_lat, gps_lon, gps_kn, gps_course;
   int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked (SCAN_NAMING: the index in scan[]), the modules found
+  int hu_sweep;                             // the head unit sweep that runs while driving (gauge.c hu_bg): per mille done, 1000 = finished
 } Car;
 enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: radar off in settings; looking for the detector; linked; ds1test missing or quit
 enum { DS1M_NONE, DS1M_MUTE, DS1M_VOLUME };                  // Car.ds1_mute: not muted by us; muted with BTreqMUTE; volume turned to 0 until the alerts end
