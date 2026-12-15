@@ -153,6 +153,38 @@ static void hdr_icons(int k,int cx,int cy,Col c,Col bg){   // bg: what the holes
   else if(k==T_TRANS){ for(int i=0;i<8;i++){ double a=i*M_PI/4; rect(cx+(int)(11*cos(a))-3,cy+(int)(11*sin(a))-3,7,7,c); } disc(cx,cy,10,c); disc(cx,cy,4,bg); }
   else { rect(cx-13,cy-9,26,19,c); for(int i=0;i<4;i++)rect(cx-9+i*6,cy-6,2,13,bg); } }
 
+// ---------------------------------------------------------------- fades
+// A new screen (another app, or another level of a menu) dips through black: the old picture at half brightness, then
+// black, then the new at 35% and 70%, one frame each. New content in the menus' pane fades in the same way over two
+// frames. The screens keep drawing their true picture: screen_draw puts it back (from FD_NEW) before they draw and
+// writes the dimmed copy over it after. Only blocks lit in either picture are marked, so black costs the encoder
+// nothing. Any input jumps to the end.
+#define FD_SZ (W*H*3/2)
+#define PANE_X 716                     /* the menus' pane (see the list below) */
+#define PANE_Y 70
+static uint8_t FD_OLD[FD_SZ], FD_NEW[FD_SZ];
+static int fd_on, fd_full, fd_i, fd_n, fd_req, fd_from;          // fd_req: asked for this frame, 1 the pane, 2 the whole screen
+static const double FD_KF[]={.5,0,.35,.7,1}, FD_KP[]={.35,.7,1};
+static void planes_get(uint8_t*b){ memcpy(b,Y,W*H); memcpy(b+W*H,U,W*H/4); memcpy(b+W*H*5/4,V,W*H/4); }
+static void planes_put(const uint8_t*b){ memcpy(Y,b,W*H); memcpy(U,b+W*H,W*H/4); memcpy(V,b+W*H*5/4,W*H/4); }
+static void fade_full(void){ if(fd_req==2)return; planes_get(FD_OLD); fd_from=fd_on&&fd_full?1:0; fd_req=2; }   // during a dip: straight to black
+static void fade_pane(void){ if(!fd_req&&!(fd_on&&fd_full))fd_req=1; }
+static int fd_lit(const uint8_t*b,int bx,int by){                // a 16x16 block not plain black
+  for(int j=0;j<16;j++){ const uint8_t*p=b+(by*16+j)*W+bx*16; for(int i=0;i<16;i++)if(p[i]>18)return 1; }
+  for(int j=0;j<8;j++){ const uint8_t*u=b+W*H+(by*8+j)*(W/2)+bx*8,*v=b+W*H*5/4+(by*8+j)*(W/2)+bx*8;
+    for(int i=0;i<8;i++)if(u[i]<126||u[i]>130||v[i]<126||v[i]>130)return 1; }
+  return 0; }
+static void fade_after(void){ int x0=0,y0=0,x1=W,y1=H;
+  if(fd_req==2){ fd_on=1; fd_full=1; fd_n=5; fd_i=fd_from; } else if(fd_req==1){ fd_on=1; fd_full=0; fd_n=3; fd_i=0; }
+  fd_req=0; if(!fd_on)return;
+  if(!fd_full){ x0=PANE_X; y0=PANE_Y; }
+  planes_get(FD_NEW);
+  double k=fd_full?FD_KF[fd_i]:FD_KP[fd_i]; const uint8_t*src=fd_full&&fd_i<2?FD_OLD:FD_NEW;
+  if(k<1){ for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)Y[y*W+x]=(uint8_t)(16+(src[y*W+x]-16)*k);
+    for(int y=y0/2;y<y1/2;y++)for(int x=x0/2;x<x1/2;x++){ int o=y*(W/2)+x; U[o]=(uint8_t)(128+(src[W*H+o]-128)*k); V[o]=(uint8_t)(128+(src[W*H*5/4+o]-128)*k); } }
+  for(int by=y0/16;by<y1/16;by++)for(int bx=x0/16;bx<x1/16;bx++)if(fd_lit(FD_NEW,bx,by)||(fd_full&&fd_lit(FD_OLD,bx,by)))dirty[by*(W/16)+bx]=1;
+  if(++fd_i>=fd_n)fd_on=0; }
+
 // ---------------------------------------------------------------- the menus' look: Home, folders, SETTINGS, RADAR's detector page
 // Mazda Connect's look: black, white and grey text in Source Sans 3 (font_ui.h), red for accents, a list on the left in
 // front of a thin arc, a pane on the right that shows what the selected row is or does. Lines and circles are
@@ -259,16 +291,14 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 #define LS_VIS 6
 #define LS_A 0.3925                    /* asin(215/560): the arc runs from y 35 to 465 */
 #define PX 975
-#define PANE_X 716
-#define PANE_Y 70
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
 typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum; } LsRow;   // vlum: the value's luma (0: grey, white when selected)
 static double ls_arcx(double y){ double d=y-LS_CY; return LS_X+sqrt((double)LS_R*LS_R-d*d); }
-static void ls_frame(const char*title){ rect(0,0,W,H,BLK); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
+static void ls_frame(const char*title){ fade_full(); rect(0,0,W,H,BLK); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
   int x1=(int)ls_arcx(86)-4; for(int x=LS_X-10;x<x1;x+=4)rect(x,86,4,2,grey(106-(106*(x-LS_X+10))/(x1-LS_X+10))); }
 static void ls_arc(int top,int n){ aa_arc(LS_X,LS_CY,LS_R,7,-LS_A,LS_A,BLK); aa_arc(LS_X,LS_CY,LS_R,2,-LS_A,LS_A,MGRY);
   if(n>LS_VIS){ double f0=(double)top/n, f1=(double)(top+LS_VIS)/n; aa_arc(LS_X,LS_CY,LS_R,4,-LS_A+2*LS_A*f0,-LS_A+2*LS_A*f1,MRED); } }
-static void pane_clear(void){ rect(PANE_X,PANE_Y,W-PANE_X,H-PANE_Y,BLK); }
+static void pane_clear(void){ fade_pane(); rect(PANE_X,PANE_Y,W-PANE_X,H-PANE_Y,BLK); }
 static void checkbox(int x,int y,int s,int on){
   if(on){ rect(x,y,s,s,grey(240)); aa_line(x+s*.22,y+s*.52,x+s*.42,y+s*.72,s/8.0,BLK); aa_line(x+s*.42,y+s*.72,x+s*.80,y+s*.30,s/8.0,BLK); }
   else { int t=s>40?4:2; Col g=grey(138); rect(x,y,s,s,BLK); rect(x,y,s,t,g); rect(x,y+s-t,s,t,g); rect(x,y,t,s,g); rect(x+s-t,y,t,s,g); } }
@@ -1917,7 +1947,7 @@ static const char*const ST_SAY[]={"What our screens show, and how smoothly they 
                                   "Remote access and developer tools.","The Radenso DS1 radar detector."};
 #define ST_NT (set_dev()?4:3)                                  // the Radar section only in developer mode
 static int st_lvl, st_tab, st_sel, st_top, st_edit;            // st_lvl 0: the sections, 1: a section's settings
-static char st_k[LS_VIS][64], st_kp[64], st_kf[32]; static int st_kfr=-1;   // what each row, the pane and the list's frame (level, section, top) show; -1: draw all
+static char st_k[LS_VIS][64], st_kp[64], st_kf[32]; static int st_kfr=-1;   // what each row, the pane and the frame (level, section) show; st_kfr: the top row drawn, -1 all
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
 static void st_follow(void){ if(st_sel<st_top)st_top=st_sel; if(st_sel>=st_top+LS_VIS)st_top=st_sel-LS_VIS+1; }
 static void settings_enter(void){ set_defaults(); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=st_top=0; } st_kfr=-1; }
@@ -1967,13 +1997,14 @@ static void set_pic(int i){ const char*k=SET[i].key; int on=set_val[i]; char b[3
   else line_icon(ST_IC[SET[i].shown-1],PX,210,130,2.6,grey(230)); }
 static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o); char k[64];
   if(st_lvl==0){ snprintf(k,sizeof k,"0|%d",ST_NT);
-    if(st_kfr<0||strcmp(k,st_kf)){ ls_frame("Settings"); ls_arc(0,ST_NT); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; strcpy(st_kf,k); st_kfr=0; st_kp[0]=0; }
+    if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame("Settings"); ls_arc(0,ST_NT); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; strcpy(st_kf,k); st_kfr=0; st_kp[0]=0; }
     for(int v=0;v<LS_VIS;v++){ snprintf(k,sizeof k,"%d|%d",v<ST_NT,v==st_tab); if(!strcmp(k,st_k[v]))continue; strcpy(st_k[v],k);
       if(v>=ST_NT){ ls_row(v,0,0,0); continue; } LsRow r={ST_TABS[v],ST_IC[v],LR_MORE}; ls_row(v,&r,v==st_tab,0); }
     snprintf(k,sizeof k,"S%d",st_tab); if(strcmp(k,st_kp)){ strcpy(st_kp,k); pane_clear(); line_icon(ST_IC[st_tab],PX,210,130,2.6,grey(230)); pane_say(ST_SAY[st_tab],372,176); }
     hdr_ui(c); return; }
-  snprintf(k,sizeof k,"1|%d|%d|%d",st_tab,st_top,n);
-  if(st_kfr<0||strcmp(k,st_kf)){ ls_frame(ST_TABS[st_tab]); ls_arc(st_top,n); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; strcpy(st_kf,k); st_kfr=0; st_kp[0]=0; }
+  snprintf(k,sizeof k,"1|%d|%d",st_tab,n);
+  if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame(ST_TABS[st_tab]); strcpy(st_kf,k); st_kfr=-2; st_kp[0]=0; }
+  if(st_kfr!=st_top){ st_kfr=st_top; ls_arc(st_top,n); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; }                      // a scroll: every row again
   for(int v=0;v<LS_VIS;v++){ int r=st_top+v;
     if(r>=n){ if(st_k[v][0]!='-'){ strcpy(st_k[v],"-"); ls_row(v,0,0,0); } continue; }
     int i=o[r], sel=r==st_sel, ed=sel&&st_edit; snprintf(k,sizeof k,"%d|%d|%d|%d",i,set_val[i],sel,ed); if(!strcmp(k,st_k[v]))continue; strcpy(st_k[v],k);
@@ -2204,8 +2235,9 @@ static void ds_draw(const Car*c){ char v[32], k[128]; int on=c->ds1==DS1_CONNECT
       if(!on){ rect(PX-112,446,8,8,MRED); text_c(&FONT_TXT,PX,458,"DS1 not connected",230); } }
     return; }
   int t0=DS_T0[ds_tab], n=DS_T0[ds_tab+1]-t0; ds_follow();
-  snprintf(k,sizeof k,"1|%d|%d",ds_tab,ds_top);
-  if(strcmp(k,ds_kf)){ strcpy(ds_kf,k); ls_frame(DS_TABS[ds_tab]); ls_arc(ds_top,n); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; ds_kp[0]=0; }
+  static int ds_topdrawn=-1; snprintf(k,sizeof k,"1|%d",ds_tab);
+  if(strcmp(k,ds_kf)){ strcpy(ds_kf,k); ls_frame(DS_TABS[ds_tab]); ds_topdrawn=-1; ds_kp[0]=0; }
+  if(ds_topdrawn!=ds_top){ ds_topdrawn=ds_top; ls_arc(ds_top,n); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; }                 // a scroll: every row again
   int shown_sel=-1, pend_sel=0;
   for(int r=0;r<LS_VIS;r++){ int i=t0+ds_top+r;
     if(ds_top+r>=n){ if(ds_k[r][0]!='-'){ strcpy(ds_k[r],"-"); ls_row(r,0,0,0); } continue; }
@@ -2598,6 +2630,7 @@ int screen_doom_in(DoomIn*in,int shown){ int on=shown&&cur==A_DOOM;
 const char*screen_name(void){ return APPS[cur].name; }
 int screen_select(const char*name){ for(int i=0;i<NAPPS;i++)if(!strcmp(APPS[i].name,name)&&APPS[i].kind!=ACTION){ go(i); return 1; } return 0; }
 void screen_input(int code){
+  if(fd_on&&code!=IN_RELEASE)fd_i=fd_n-1;                                // a fade ends at once: the next frame is the true picture
   if(code==IN_EJECT){ if(cur!=A_EJECT)go(A_EJECT); else { ej_on=1; pending_action=ACT_EJECT; } return; }   // Back held 5 s
   if(code==IN_RELEASE&&eat_release){ eat_release=0; return; }       // the release of the press that opened this screen
   if(code==IN_PRESS)eat_release=0;
@@ -2657,7 +2690,9 @@ static void sb_after(const Car*c){ int start=0;
   else sb_copy(sb_over,1); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   hdr_temps=cur!=A_BOOST||bs_page;
+  if(fd_on)planes_put(FD_NEW);                                           // a fade: the true picture back to draw on
   sb_before();
-  if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
+  if(!entered){ fade_full(); if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car);
-  sb_after(car); }
+  sb_after(car);
+  fade_after(); }
