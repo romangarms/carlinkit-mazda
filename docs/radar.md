@@ -128,7 +128,7 @@ To check first:
 
 ## The RADAR app
 
-RADAR is on Home in developer mode only (`developer = on`); without it the tile and the SETTINGS > RADAR tab are hidden and
+RADAR is on Home in developer mode only (`developer = on`); without it the row and the SETTINGS > Radar section are hidden and
 `radar` and `radar_show` count as off, whatever the file says. `radar = on` in SETTINGS > RADAR (off by default, since the detector is not always in this car)
 makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, with its output in
 `/tmp/log/ds1.log`. `desk.sh logsync` copies that to `logs/carN.ds1.log` once a minute. Turning it off stops it.
@@ -139,9 +139,10 @@ makes `gauge` run `/tmp/ds1test -k /mnt/UPAN/ds1key.txt -R -S /tmp/ds1.state`, w
 - `-S` keeps a small state file, rewritten on every change: link state, alerts this drive, each alert now (band,
   frequency, strength, loud or muted), the decoded etc line, the mute state and the DS1's volume. `gauge` reads it
   4 times a second into `Car.ds1*`.
-- Two pages, tilt left/right: ALERTS and DETECTOR SETTINGS. DETECTOR SETTINGS has five tabs (SOUND, BANDS,
-  FILTERS, GPS, LOCKOUTS; tilt left/right, left of SOUND is ALERTS), at most 6 rows each so nothing scrolls
-  (2026-12-11). Without a DS1 link the footer shows DS1 NOT CONNECTED in amber and the values `--`.
+- Two pages: ALERTS, and tilt right for the detector's settings. Those drill down like SETTINGS: five sections (Sound,
+  Bands, Filters, GPS, Lockouts), press opens one, tilt left/right goes to the next, Back or tilt left on the
+  sections returns to ALERTS. At most 6 rows a section, so nothing scrolls. The pane shows a picture that follows
+  the value and one sentence. Without a DS1 link it says DS1 not connected and the values show `--` (2026-12-15).
 - ALERTS: the link (RADAR OFF, LOOKING FOR THE DS1, DS1 CONNECTED, RADAR PROGRAM STOPPED) and the DS1's volume.
   During an alert: the loudest one in a panel coloured by band (Ka and laser red, K and X amber), the band, a
   crossed-out speaker when muted, the frequency in big digits, and a RISK box (the score 0-100 in big digits, LOW / MEDIUM / HIGH
@@ -282,9 +283,9 @@ Both presses also mute it.
 The DS1 sends its settings as one byte each (81 on firmware 1.21); byte n is setting n, and `BTreqSETC:n=v` writes
 it (from Nexus 1.57). The DETECTOR SETTINGS page shows these and writes one at a time: `gauge` puts `set <n> <v>`
 in `/tmp/ds1.state.cmd` and sends `ds1test` SIGUSR2; `ds1test` writes it and reads the settings back 0.5 s later.
-A value waiting for the read-back shows amber. On/off rows switch with a press; number rows are picked with a press,
-turned, and written with a second press (Back cancels). The LOCKOUTS tab also shows how many of our places
-there are and how many are locked.
+A value waiting for the read-back shows white, with "Sending to the DS1" under the sentence. On/off rows switch with
+a press; number rows are picked with a press, turned, and written with a second press (Back cancels). Forget our
+places also shows how many of our places there are and how many are locked.
 
 | n | Setting | Ours (2026-12-11) |
 |---|---|---|

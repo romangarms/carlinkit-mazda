@@ -11,7 +11,7 @@ the same file runs in two places:
     python3 sim/serve.py        # needs `pip install ziglang`; on Windows use `python` if `python3` lacks it
 
 This builds the screens, opens http://127.0.0.1:8765/ and keeps watching. Saving `tools/screens.c`,
-`tools/screen.h`, `tools/font.h` or `sim/sim.c` rebuilds in under a second and swaps the new code into the
+`tools/screen.h`, `tools/font.h`, `tools/font_ui.h` or `sim/sim.c` rebuilds in under a second and swaps the new code into the
 open page. The page stays on the same screen and keeps the slider values. What the screen code itself
 remembers (the boost peak, the knob count) starts over. A failed build shows the compiler's messages above
 the picture while the last good build keeps running. A crash in the screen code (for example a write
@@ -33,29 +33,38 @@ needed). Run it after `sim/build.sh` when a pictured screen changes.
 
 ## How the screens are organised
 
-The car starts on BOOST. **Home** opens HOME, a grid of tiles: turning the knob or tilting up/down moves the
-highlight, tilting left/right goes to the previous or next page, press opens the tile, and the line under the grid describes it. A tile is one of:
+The car starts on BOOST. **Home** opens HOME, a list in Mazda Connect's look: six rows show at a time in front of
+a thin arc, and a red piece on the arc shows which part of the list is in view. Turning the knob or tilting up/down
+moves the selection and stops at the ends; press opens the row. The pane right of the arc shows the selected app:
+a small live preview where the app has one (the Boost ring, trip mpg, tire pressures, gear and torque, the best
+0-60, the radar, the stick), else its icon and one sentence. A row is one of:
 
 - an **app**: a screen of its own (BOOST, KNOB, DATA);
-- a **folder**: another grid (TESTS holds KNOB and DATA);
-- an **action**: asks the dongle to do something and stays on the grid (CARPLAY hands the screen back to the phone).
+- a **folder**: another list (TESTS holds KNOB, DATA and SCAN);
+- an **action**: asks the dongle to do something and stays on the list (CARPLAY hands the screen back to the phone).
 
-Back leaves an app for the grid it came from, and a folder for its parent. Home or Back on HOME returns to the
-last app. A menu with up to four tiles shows one row of tall tiles; more than four, two rows of smaller ones,
-eight per page.
+Back leaves an app for the list it came from, and a folder for its parent. Home or Back on HOME goes to its first
+row. A new screen, or another level of a menu, dips through black over five frames; new content in the pane fades
+in over two. Any input ends a fade at once.
+
+SETTINGS and RADAR's detector page drill down the same way: a list of sections, then a section's settings. Tilt
+left/right in a section goes to the one before or after. The pane shows a picture of the selected setting that
+follows its value (the speedometer of a speed mute, the frames of the frame rate) and one sentence of at most two
+lines; a third line is not drawn, and a red bar under the second marks the mistake.
 
 ## Adding an app
 
-An app is four functions and one line in `APPS[]` at the bottom of `screens.c`. The line gives its name (for
-logs), tile label, description, kind (`APP`, `MENU` or `ACTION`), which folder it sits in (`A_HOME`,
-`A_TESTS`, ...) and its functions. A folder needs only a line and an icon.
+An app is three functions and one line in `APPS[]` at the bottom of `screens.c`. The line gives its name (for
+logs), its label in the list, its sentence for the pane, kind (`APP`, `MENU` or `ACTION`), which folder it sits in
+(`A_HOME`, `A_TESTS`, ...), its line icon (`LI_...`, drawn by `line_icon()`) and its functions. A folder needs only
+a line.
 
 | Function | When | What to do |
 |---|---|---|
 | `enter()` | the app becomes current | draw everything that never changes (background, labels) |
 | `input(code)` | a commander input or the Home / NAV / MEDIA key arrives | return 1 if used. Unused Back goes up a level; unused Home opens HOME |
 | `draw(car)` | every frame | redraw only what changes |
-| `icon(cx, cy)` | the tile is drawn | draw the tile picture centred there, within about 110x90 pixels; `rect`, `rrect`, `disc` and `tri` are available |
+| `pv(car, full)`, `pw(want, xw)` | while the app is selected on Home (optional) | `pv` draws its preview in the pane (centred on `PX`; `full`: the pane was just cleared), `pw` asks for what it needs, as `wants` |
 | `wants(want, xw)` | often, while the app shows (optional) | set `want[pid]` to `R_SLOW`, `R_MED` or `R_FAST` for the mode 01 values drawn, `xw[X_..]` the same for mode 22 values (`XREQ[]` in `screens.c` says which module and identifier), return `W_BOOST` for the boost set. The dongle reads only what is wanted; requests for values the engine computer does not offer are dropped |
 
 Work that must go on while CarPlay shows (the fuel totals) goes in `screen_update()`, which the dongle calls
@@ -64,9 +73,10 @@ that outlive a drive go through `screen_save()` / `screen_load()`: the dongle ke
 the stick, the simulator in the browser's localStorage.
 
 `car` (`Car` in `tools/screen.h`) holds boost, the four temperatures (`NOVAL` when the car gives nothing),
-the status text, the clock and a running time for animation. Drawing is `rect()` and `text()` with the
-three sizes in `tools/font.h`; text only touches brightness, so it is white or grey, and colour comes from
-the rectangle under it.
+the status text, the clock and a running time for animation. Drawing is `rect()` and `text()`; the data screens
+use the three DejaVu Sans Bold sizes in `tools/font.h`, the menus four Source Sans 3 sizes in `tools/font_ui.h`
+(`FONT_ROW`, `FONT_TXT`, `FONT_N64`, `FONT_NUM`). Text only touches brightness, so it is white or grey, and colour
+comes from what is under it. The menus also draw anti-aliased lines, arcs and dots (`aa_line`, `aa_arc`, `aa_dot`).
 
 The apps so far: `boost` (press resets the peak), `fuel` (instant mpg, TRIP / LAST / TANK totals, range, a bar
 for each minute; press twice to reset TANK), `car` (tires, oil, battery, fuel, mileage,
@@ -103,7 +113,7 @@ heavy boost, with friction on top, so FUEL's engine map shows a spread of colour
   every frame will look fine here and crawl in the car.
 - **Inputs.** Screens get the knob, press, Back, tilt, Home, NAV and MEDIA. Call answer/decline, track skip
   and the talk button always go to the phone; holding call-decline toggles CarPlay. Tilt right and tilt up (112, 113) are assumed codes: only left (111) and down (114)
-  have been seen in a log. The grid works with the knob alone (turn and press), so it does not depend on them.
+  have been seen in a log. The menus work with the knob alone (turn, press, Back), so they do not depend on them.
 - **Picture quality.** No H.264 here. `gauge -demo -o out.h264 -n 100` on a computer shows the encoded result.
 - **Clock.** The page uses the computer's time; the dongle's clock is set by the phone.
 - **DOOM.** There is no game in the simulator. A stand-in draws a striped room that turns, moves and flashes the

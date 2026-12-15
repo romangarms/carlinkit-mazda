@@ -58,8 +58,9 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
   driver), fills a `Car` struct, calls the screen code, encodes I420 frames with x264 (~10 fps on the dongle).
 - **`tools/screens.c`** is pure C with no I/O, behind the interface in `tools/screen.h`. The same file is linked
   into `gauge` on the dongle and compiled to WebAssembly by `sim/sim.c` for the browser simulator. An app is
-  `enter()` / `input(code)` / `draw(car)` / `icon()` plus one entry in `APPS[]`, which also holds folders (TESTS)
-  and action tiles (CARPLAY); Home opens a tile grid. Screens request platform actions (mirroring, back to
+  `enter()` / `input(code)` / `draw(car)` plus one entry in `APPS[]` (label, sentence, line icon, optional Home
+  preview), which also holds folders (TESTS) and actions (CARPLAY). Home and the menus are lists in Mazda Connect's
+  look (black, white, red, Source Sans 3 in `font_ui.h`) with a pane on the right; SETTINGS drills down. Screens request platform actions (mirroring, back to
   CarPlay) via `screen_action()` rather than running anything themselves. Drawing is `rect()` and
   `text()` only; text touches luma only, colour comes from the rectangle beneath.
 - **`tools/airmirror.c`** is the AirPlay receiver ("Mazda Mirror") on UxPlay's library; its stream is fed to the
@@ -72,7 +73,7 @@ car; they exchange framed messages over a local Unix socket (`/var/run/phonemirr
 
 ## Conventions and constraints
 
-- After changing `tools/screens.c`, `screen.h`, `font.h` or `sim/sim.c`, rebuild the simulator and commit the
+- After changing `tools/screens.c`, `screen.h`, `font.h`, `font_ui.h` or `sim/sim.c`, rebuild the simulator and commit the
   regenerated `sim/screens.wasm.js` with it (it is committed so `sim/index.html` works from disk after a clone).
 - Keep screen code cheap: the dongle encodes ~10 fps and full-screen redraws cost far more than small ones. Draw
   static content in `enter()` and only changes in `draw()`. Things that look fine in the simulator can crawl in

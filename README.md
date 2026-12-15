@@ -4,7 +4,7 @@ Our own screens, a live boost gauge and iPhone screen mirroring on a 4th-gen Maz
 **Carlinkit 3.0 wireless CarPlay dongle**. The car is not modified and nothing is written to the
 dongle's flash.
 
-![HOME, the grid of our apps, as the simulator draws it](docs/img/home.png)
+![HOME, the list of our apps with a live preview of the selected one, as the simulator draws it](docs/img/home.png)
 
 Everything is activated by a USB stick. With the stick in, the dongle runs our programs from RAM next to
 its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle is stock.
@@ -55,9 +55,9 @@ In the car:
 
 - **CarPlay** comes up as usual.
 - **Hold call-decline** for most of a second to switch to our screens and back.
-- Our screens open on BOOST. **Home** opens a grid of apps (BOOST, FUEL, CAR, POWER, 0-60, MIRROR,
-  TESTS in developer mode; DOOM, CARPLAY, SETTINGS and EJECT on the second page): **turn** the knob to pick, **press** to open, **Back** to go
-  up a level. On BOOST, press resets the peak. Call buttons, track skip and Siri still go to the phone.
+- Our screens open on BOOST. **Home** opens a list of apps in Mazda Connect's look (BOOST, FUEL, CAR, POWER, 0-60,
+  MIRROR, DOOM, CARPLAY, SETTINGS, EJECT; RADAR and TESTS in developer mode), with a live preview of the selected
+  one on the right: **turn** the knob to pick, **press** to open, **Back** to go up a level. On BOOST, press resets the peak. Call buttons, track skip and Siri still go to the phone.
 - **Screen mirroring:** about half a minute after start, "Mazda Mirror" appears under Screen Mirroring on the
   phone. Use it parked. Landscape is the orientation that fits; see `docs/airplay.md` for what gets cropped.
 
@@ -93,7 +93,7 @@ firmware versions and cars will differ; read `docs/device.md` before reusing any
 | `tools/mitm.c` | The pass-through: video injection, the CarPlay/our-screen toggle, input handling, navigation fix, mirroring |
 | `tools/gauge.c`, `tools/openport.h` | OBD through the Tactrix and the x264 encoder (`docs/gauge.md`) |
 | `tools/doom.c`, `tools/doom.h`, `tools/build_doom.sh` | Doom on doomgeneric, run by `gauge` for the DOOM screen (`docs/doom.md`) |
-| `tools/screens.c`, `tools/screen.h`, `tools/font.h` | What is drawn and how it reacts to the commander; shared with the simulator |
+| `tools/screens.c`, `tools/screen.h`, `tools/font.h`, `tools/font_ui.h` | What is drawn and how it reacts to the commander; shared with the simulator |
 | `sim/` | Desktop simulator: `python3 sim/serve.py` rebuilds and reloads it on every save, or open `sim/index.html` (`docs/simulator.md`); `node sim/shots.js` renders the README screenshots into `docs/img/` |
 | `tools/airmirror.c` | AirPlay screen-mirroring receiver, built on UxPlay's library (`docs/airplay.md`) |
 | `tools/desk.sh` | Starts and stops the above on the dongle (`car`, `record`, `inject`, `stop`, `status`) |

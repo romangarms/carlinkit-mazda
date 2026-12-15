@@ -181,7 +181,7 @@ stand-in head unit, not the car. So iOS apparently will not mirror while it runs
 
 The way round it is the one the parked MIRROR TEST already proved: stop CarPlay on the phone side first.
 
-- **MIRROR tile** (home screen): press the knob and our screen asks `mitm` (`'M'` from `gauge`) to run
+- **MIRROR** (on Home): press the knob and our screen asks `mitm` (`'M'` from `gauge`) to run
   `/script/phone_link_deamon.sh CarPlay stop`. The car loses CarPlay and our screen goes away. On the phone:
   Control Center, Screen Mirroring, Mazda Mirror. When the stream arrives, `mitm` fakes a connect as before.
 - **Back to CarPlay:** when mirroring stops on the phone, when call decline is held, or after 240 s with no mirroring,

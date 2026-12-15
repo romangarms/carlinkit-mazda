@@ -165,6 +165,13 @@ Kept because the dead ends save time.
     like MazdaEdit's virtual dyno, with the shifts marked on it. On 2026-12-15 it was renamed VIRTUAL DYNO and got a
     live cursor: a dotted line at the engine's rpm up to the curve, with dots at its hp and lb-ft at any throttle. The
     chart is kept as drawn (about 600 KB) so the cursor's strip is copied back instead of the chart being redrawn.
+45. **Menus in Mazda Connect's look (2026-12-15)**: the owner wanted our menus to blend in with the car's own. After
+    browser mockups (a knob carousel, a list with a preview, a quieter grid; tabs or a drill-down for settings) they
+    chose a list with a preview pane and a drill-down, in black and white with red accents (the car's interior is red).
+    The 4 x 2 tile grid and its coloured icons went. Home is a list in Source Sans 3 (`font_ui.h`) in front of a thin
+    arc; the pane shows a live preview of the selected app. SETTINGS and RADAR's detector page drill down, each setting
+    with a picture that follows its value (Mazda draws a sun for headlight sensitivity) and one sentence of at most
+    two lines. A new screen dips through black; new pane content fades in. The data screens keep their own look for now.
 
 ## Open questions
 

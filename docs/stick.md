@@ -36,10 +36,10 @@ The dongle mounts the stick at `/mnt/UPAN`.
 
 `settings.txt` on the stick holds one `name = on` or `name = off` a line (`fps` takes a number). Lines starting with `#` are notes.
 A setting that is missing, or the whole file missing, counts as on, except `developer`, `radar`, and `radar_show`, which count as off. `make_stick.sh` puts the default file there
-and never overwrites it. In the car, the SETTINGS app (tabs DISPLAY, CARPLAY, SYSTEM, and RADAR in developer mode; tilt left/right between them, turn to
-pick a row, three showing at a time with a scroll bar when a tab has more; press to switch) changes all but `gauge` and rewrites the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
-New features can get a BETA tab while they are tried in the car: off until switched on there, and moved to their
-proper tab, on by default, once proved. None is in beta now (the song pop-up left it on 2026-12-15).
+and never overwrites it. In the car, the SETTINGS app (sections Display, CarPlay, System, and Radar in developer mode; press opens one, tilt
+left/right goes to the next, turn to pick a row, press to switch; a number is pressed, turned and pressed again) changes all but `gauge` and rewrites the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
+New features can get a Beta section while they are tried in the car: off until switched on there, and moved to their
+proper section, on by default, once proved. None is in beta now (the song pop-up left it on 2026-12-15).
 
 | Setting | Off means | Takes effect |
 |---|---|---|
@@ -50,7 +50,7 @@ proper tab, on by default, once proved. None is in beta now (the song pop-up lef
 | `temps` | No coolant/oil/trans/IAT2 at the top of the screens (BOOST still shows them) | At once |
 | `clock` | No time at the top of the screens | At once |
 | `fps` | A number, not on/off: frames a second on our screens, 10, 15, 20 (default), 25 or 30. In SETTINGS a press selects it, turning changes it (in effect at once, stopping at 10 and 30) and a press or Back stores it. BOOST and POWER top out near 20-23 (docs/gauge.md); lower it if CarPlay audio stutters. `GAUGE_FPS` in `desk.sh`'s environment overrides it | At once |
-| `developer` | Off by default. On: RADAR and the TESTS folder (KNOB, DATA, SCAN) on Home, the RADAR tab in SETTINGS, and OBD readings per second at the top right where the temperatures are not shown | At once |
+| `developer` | Off by default. On: RADAR and the TESTS folder (KNOB, DATA, SCAN) on Home, the Radar section in SETTINGS, and OBD readings per second at the top right where the temperatures are not shown | At once |
 | `radar` | Off by default, and off whatever the file says unless `developer` is on. On: `gauge` runs `ds1test` for the RADAR app, connecting to the Radenso DS1 with `ds1key.txt` (`docs/radar.md`) and retrying about every 45 s while it is not in the car | At once |
 | `radar_show` | Off by default, and off unless `developer` is on. On: a loud Ka or laser alert switches from CarPlay to RADAR, and back 4 s after the last alert unless the knob was touched | At once |
 | `song_banner` | No box with the phone's song title and artist at the top right for 4 s when the song changes while our screens show (`docs/gauge.md`) | At once |
@@ -101,7 +101,7 @@ their routine lines meanwhile. Wait about 10 s after switching off, then pull th
 with `gauge = off`) there is no engine reading: then the once-a-minute copies go on, and EJECT is the safe way.
 
 **EJECT, any time.** Holding Back for 5 s (anywhere, CarPlay included; `mitm` times it from the press and release in
-`/tmp/ttyLog`, `onButton: 0c, 224`) or the EJECT tile on Home opens the EJECT screen. It makes `/tmp/quiet` and
+`/tmp/ttyLog`, `onButton: 0c, 224`) or the EJECT row on Home opens the EJECT screen. It makes `/tmp/quiet` and
 holds it whatever the engine does: logsync writes what was waiting at once, then nothing more. The screen says
 FINISHING WRITES, then SAFE TO REMOVE THE STICK (green) once logsync has made that last copy (`/tmp/stick_safe`) and
 `/proc/mounts` shows the stick read-only, or NOT SAFE YET (amber) if that has not happened in 10 s. A press on the

@@ -325,7 +325,7 @@ with the brake held the turbine stays at 0.
 
 ## 0-60
 
-**0-60** (tile on HOME) times 0-30 mph, 0-60 mph, 60 ft, 1/8 mile and 1/4 mile from a standing start, with the
+**0-60** (on HOME) times 0-30 mph, 0-60 mph, 60 ft, 1/8 mile and 1/4 mile from a standing start, with the
 speed at the 1/8 and 1/4. It asks only for `01 0D` (whole km/h) as fast as the bus allows, at most 20 a second. The
 gauge keeps every answer with its time in `Car.spd_*` (32 deep), so readings between frames are not lost.
 
@@ -344,8 +344,8 @@ gauge keeps every answer with its time in `Car.spd_*` (32 deep), so readings bet
 
 What is drawn lives in `tools/screens.c`, shared with the desktop simulator (`docs/simulator.md`). While our
 screen is showing, the injector holds the commander's inputs back from CarPlay and hands them to the current
-screen instead. Home opens the app grid (turn or tilt to pick, press to open, Back goes up a level), press on
-BOOST resets the peak, and NAV / MEDIA are there for screens to use. The CARPLAY tile hands the screen back
+screen instead. Home opens the list of apps (turn or tilt to pick, press to open, Back goes up a level), press on
+BOOST resets the peak, and NAV / MEDIA are there for screens to use. The CARPLAY row hands the screen back
 to the phone, the same as the call-decline toggle. Call answer/decline, track skip and the talk button
 always go to the phone; holding call-decline is the way back to CarPlay.
 
@@ -462,7 +462,7 @@ shows, a small box with the title and artist sits at the top right, over the hea
 ## Building
 
     tools/build_x264_tools.sh     # fetches, patches and builds x264 for ARM, then gauge and encbench
-    tools/make_font.py            # only if you want a different font or sizes (regenerates tools/font.h)
+    tools/make_font.py            # only for other fonts or sizes: tools/font.h (DejaVu); `ui Regular.ttf Light.ttf`: tools/font_ui.h (Source Sans 3)
 
 On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with made-up values.
 
