@@ -288,7 +288,7 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 #define LS_A 0.4037                    /* asin(220/560): the arc runs from y 35 to 475 */
 #define PX 955
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
-typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum; } LsRow;   // vlum: the value's luma (0: grey, white when selected)
+typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum, big; } LsRow;   // vlum: the value's luma (0: grey, white when selected); big: selected larger (Home only, as Mazda's)
 static double ls_arcx(double y){ double d=y-LS_CY; return LS_X+sqrt((double)LS_R*LS_R-d*d); }
 static void ls_frame(const char*title){ rect(0,0,W,H,BLK); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
   int x1=(int)ls_arcx(86)-4; for(int x=LS_X-10;x<x1;x+=4)rect(x,86,4,2,grey(106-(106*(x-LS_X+10))/(x1-LS_X+10))); }
@@ -311,9 +311,9 @@ static void ls_row(int v,const LsRow*r,int sel,int edit){ int y=LS_TOP+v*LS_RH, 
   rect(LS_X-14,y,xr+3-(LS_X-14),LS_RH,BLK);
   if(!r)return;
   if(sel)ls_band(y,xr,edit);
-  int tx=LS_X; if(r->ic){ line_icon(r->ic,LS_X+19,cy,sel?46:40,sel?2.8:2.5,sel?grey(242):grey(168)); tx=LS_X+(sel?66:60); }
+  int tx=LS_X; if(r->ic){ int g=sel&&r->big; line_icon(r->ic,LS_X+19,cy,g?46:40,g?2.8:2.5,sel?grey(242):grey(168)); tx=LS_X+(g?66:60); }
   int xe=xr-20, room=xe-tx-16-(r->kind==LR_CHECK?34:r->kind==LR_VALUE?text_w(&FONT_LST,r->val):r->kind==LR_MORE?12:0);
-  if(sel&&text_w(&FONT_SEL,r->label)<=room)text(&FONT_SEL,tx,cy+18,r->label,255);    // the selected row larger, as Mazda's, when it fits
+  if(sel&&r->big&&text_w(&FONT_SEL,r->label)<=room)text(&FONT_SEL,tx,cy+18,r->label,255);    // Home's selected row larger, as Mazda's, when it fits
   else text(&FONT_LST,tx,cy+14,r->label,sel?255:207);
   if(r->kind==LR_CHECK)checkbox(xe-34,cy-17,34,r->on);
   else if(r->kind==LR_VALUE)text_r(&FONT_LST,xe,cy+14,r->val,r->vlum?r->vlum:sel?242:168);
@@ -2623,7 +2623,7 @@ static int slot(int m,int a){ int k[NAPPS],n=kids(m,k); for(int i=0;i<n;i++)if(k
 static int mn_sel, mn_top, mn_n, mn_pane;                      // what the screen shows; -1: draw it again
 static void menu_row(const int*k,int n,int i,int s,int top){ if(i<top||i>=top+LS_VIS)return;
   if(i>=n){ ls_row(i-top,0,0,0); return; }
-  LsRow r={APPS[k[i]].label,APPS[k[i]].ic,APPS[k[i]].kind==MENU?LR_MORE:LR_PLAIN}; ls_row(i-top,&r,i==s,0); }
+  LsRow r={APPS[k[i]].label,APPS[k[i]].ic,APPS[k[i]].kind==MENU?LR_MORE:LR_PLAIN}; r.big=cur==A_HOME; ls_row(i-top,&r,i==s,0); }
 static void menu_enter(void){ ls_frame(APPS[cur].label); mn_sel=mn_top=mn_n=mn_pane=-1; }
 static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), top=mtop[cur];
   if(s<top)top=s; if(s>=top+LS_VIS)top=s-LS_VIS+1; if(top>n-LS_VIS)top=n-LS_VIS; if(top<0)top=0; mtop[cur]=top;
