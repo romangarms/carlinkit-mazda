@@ -630,6 +630,17 @@ static double en_eff, en_rpm, en_nm, en_dt; static int en_ok, en_gear;   // en_g
 #define EM_WARM_C 70            /* only a warm engine is mapped: warming up it runs rich, with more friction */
 #define EM_CAP 30000.0         /* kJ of fuel a cell keeps (~7 min cruising): past it old data is scaled down, so the map follows the season or a new tune */
 static double em_w[EM_R][EM_C], em_f[EM_R][EM_C];
+static const double GR[6]={3.552,2.022,1.452,1.000,0.708,0.599};   // the 6-speed's ratios, 1st to 6th
+// SHIFT POINTS (POWER's third page): crank hp and boost at full throttle per gear, in SH_RPM bins from SH_R0, learned on
+// every drive (sh_update, beside the drivetrain's values) and kept on the stick. sh_k: mph per rpm at a 1:1 ratio
+// (the final drive and the tires), learned in a locked gear; sh_pmax: the pedal (01 49) floored, learned too.
+#define SH_N 26
+#define SH_R0 1000.0
+#define SH_RPM 250.0
+#define SH_CAP 8.0             /* readings a bin keeps: past it old ones count less, so it follows the season or a tune */
+#define SH_K0 0.02109          /* 75 mph in 6th is about 2130 rpm, until it is learned */
+static double sh_hp[6][SH_N], sh_psi[6][SH_N], sh_n[6][SH_N], sh_k=SH_K0, sh_pmax;
+static int sh_seq;             // goes up with each reading taken
 static void engine_update(const Car*c);
 static int tb_of(double mph){ return mph<40?-1:mph<50?TB_40:mph<60?TB_50:mph<70?TB_60:mph<80?TB_70:TB_UP; }
 static void went_dist(double mi_,double mph){ int b=tb_of(mph); if(b>=0)tp_bmi[b]+=mi_; }
@@ -686,6 +697,8 @@ int screen_save(char*buf,int max){ if(!f_dirty&&!sp_dirty)return 0; f_dirty=sp_d
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
   if(k<max)k+=snprintf(buf+k,max-k,"# engine map (FUEL): row (40 lb-ft) column (500 rpm) kJ-at-the-crank kJ-of-fuel\n");
   for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)if(em_f[i][j]>0&&k<max)k+=snprintf(buf+k,max-k,"em %d %d %.0f %.0f\n",i,j,em_w[i][j],em_f[i][j]);
+  if(k<max)k+=snprintf(buf+k,max-k,"# shift points (POWER): mph-per-rpm-at-1:1 pedal-floored-%%, then gear bin (250 rpm from 1000) hp psi readings\nshk %.6f %.1f\n",sh_k,sh_pmax);
+  for(int g=0;g<6;g++)for(int j=0;j<SH_N;j++)if(sh_n[g][j]>0&&k<max)k+=snprintf(buf+k,max-k,"sh %d %d %.1f %.1f %.1f\n",g+1,j,sh_hp[g][j],sh_psi[g][j],sh_n[g][j]);
   for(int i=0;i<NWALKS;i++)if(WALKS[i].found&&k<max)k+=snprintf(buf+k,max-k,"found %s %03x %04x\n",WALKS[i].key,XREQ[WALKS[i].x].tx,XREQ[WALKS[i].x].did);
   if(sp_n&&k<max)k+=snprintf(buf+k,max-k,"# RADAR places: latitude longitude band GHz times-seen locked-out highest-risk\n");
   for(int i=0;i<sp_n&&k<max;i++)k+=snprintf(buf+k,max-k,"spot %.5f %.5f %s %.4f %d %d %d\n",sp[i].lat,sp[i].lon,sp[i].band,sp[i].ghz,sp[i].n,sp[i].locked,sp[i].maxr);
@@ -696,6 +709,8 @@ void screen_load(const char*s){
       if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else if(!strcmp(nm,"recent"))trip[TR_RECENT]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
     else if(!strncmp(s,"em ",3)){ int i,j; double w,f; if(sscanf(s+3,"%d %d %lf %lf",&i,&j,&w,&f)==4&&i>=0&&i<EM_R&&j>=0&&j<EM_C){ em_w[i][j]=w; em_f[i][j]=f; } }
+    else if(!strncmp(s,"shk ",4)){ double a,b; if(sscanf(s+4,"%lf %lf",&a,&b)==2&&a>0.01&&a<0.04){ sh_k=a; sh_pmax=b; } }
+    else if(!strncmp(s,"sh ",3)){ int g,j; double h,p,n; if(sscanf(s+3,"%d %d %lf %lf %lf",&g,&j,&h,&p,&n)==5&&g>=1&&g<=6&&j>=0&&j<SH_N){ sh_hp[g-1][j]=h; sh_psi[g-1][j]=p; sh_n[g-1][j]=n; } }
     else if(!strncmp(s,"spot ",5)&&sp_n<SP_N){ Spot*q=&sp[sp_n]; memset(q,0,sizeof*q); q->seen=-1e9;
       if(sscanf(s+5,"%lf %lf %7s %f %d %d %d",&q->lat,&q->lon,q->band,&q->ghz,&q->n,&q->locked,&q->maxr)>=6)sp_n++; }                 // an old "steer" line (WHEEL FINDER, removed) is ignored
     else { char key[16]; unsigned tx,did; if(sscanf(s,"found %15s %x %x",key,&tx,&did)==3)for(int i=0;i<NWALKS;i++){ Walk*w=&WALKS[i];
@@ -807,7 +822,6 @@ static void split_draw(const Car*c){ char b[96];
   // that rpm. A numbered disc per gear, coloured by the map there (grey: not measured yet); the gear the car is in white,
   // the best measured one ringed in white when it beats it by 2 points. Gears under 1000 or over 6300 rpm, or past the
   // map's torque, are left out. Without the gear, a plain dot where the engine is.
-  static const double GR[6]={3.552,2.022,1.452,1.000,0.708,0.599};
   int mx[7],my[7],mg[7],ml[7],n=0,bg=-1,cu=-1; double be=-1,ce=-1;      // ml: colour level, -1 grey, 5 white
   if(en_ok&&en_rpm>=300){
     if(en_ok>0&&en_gear&&en_nm>0){ double p=en_nm*en_rpm;
@@ -1040,8 +1054,8 @@ static void doom_draw(const Car*c){ char b[48];
   header(c); }
 
 // ---------------------------------------------------------------- screen 10: power (drivetrain and powertrain)
-// Two pages in the manner of an energy monitor, both with the front of the car at the left; turning the knob flips
-// between them.
+// Three pages: two in the manner of an energy monitor, both with the front of the car at the left, then SHIFT POINTS
+// (further down, by power_enter); turning the knob steps through them and stops at the ends.
 // DRIVETRAIN: the car from above. Engine torque and power, the gear, the torque converter (locked or slipping), the
 // rear coupling (i-ACTIV AWD's clutch ahead of the rear diff: there is no transfer case), the four wheels rolling and
 // the split front/rear. Shafts carrying torque move: green driving, blue engine braking.
@@ -1283,7 +1297,7 @@ static void pt_enter(void){
   for(int x=1116;x<1222;x++){ int h=45-(x-1116)*25/106; rect(x,TB_Y-h,1,2*h,(x-1116)%9<5?METAL:FIN); }   // pleats tapering
   rrect(1218,TB_Y-22,12,44,4,rgb(150,158,172));                                         // to the end cap
   tri(1236,165,1262,148,1262,182,METAL);                                                // air comes in
-  text(&FONT_SML,60,472,"TURN LEFT: DRIVETRAIN",110); }
+  text(&FONT_SML,60,472,"TURN LEFT: DRIVETRAIN     TURN RIGHT: SHIFT POINTS",110); }
 static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   double baro=pok(c,0x33,1)?c->pid[0x33].b[0]:101;
   double map=pok(c,0x87,3)&&(c->pid[0x87].b[0]&1)?(c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0:pok(c,0x0B,1)?c->pid[0x0B].b[0]:NAN;
@@ -1366,18 +1380,114 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
     disc(cx,cy,8,WHT); }
   header(c); }
 
-static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");
+// ---- SHIFT POINTS: what to shift at, from the car's own full-throttle pulls. Each reading of the engine computer's
+// torque (01 62) taken with the pedal floored, in a gear (not within SH_SETTLE s of a shift: the torque is cut
+// through one), above 5 mph and warm, goes into its gear's bin by the rpm at that moment: crank hp and boost. At the
+// same road speed the wheels' pull is the engine's power over that speed whatever the gear, so the best gear is the
+// one with the most power: shift from g to g+1 where g+1, at the rpm it would land on, makes as much power as g.
+// A boost cut in a low gear shows as a lower curve and peak psi there, and moves its shift point.
+// The chart: power against mph (rpm x sh_k / ratio), a line per gear; a white line down from each shift. Right: per
+// gear the shift rpm ("+": still ahead at the highest rpm the next gear was seen at, so at least that) and its peak
+// boost, amber when 3 psi under the best gear's. The car's mph is a mark under the chart in its gear's colour.
+#define SH_PED 4.0             /* pedal points under its floored reading that still count as floored */
+#define SH_SETTLE 0.6
+#define SH_X0 110              /* the chart: mph 0-140 at SH_PX px each from x SH_X0; hp 0-320 up from y SH_Y0 */
+#define SH_PX 5.5
+#define SH_MPH 140
+#define SH_Y0 400
+#define SH_HP 320
+#define SH_GAP 3               /* bins a line may bridge */
+static int sh_full; static double sh_full_t=-9, sh_mph=-1; static int sh_gear;
+static double sh_boost(const Car*c){ double baro=pok(c,0x33,1)?c->pid[0x33].b[0]:101;          // psi; 01 87 reads past 01 0B's 255 kPa
+  if(pok(c,0x87,3)&&(c->pid[0x87].b[0]&1))return ((c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0-baro)*0.145038;
+  return tp_psi; }
+static void sh_update(const Car*c){ static double t62=-1, gt=-9; static int lg=-1;
+  Dv d; dv_read(c,&d); int g=d.gear>=1&&d.gear<=6?d.gear:0;
+  if(g!=lg){ lg=g; gt=c->t; }
+  sh_gear=g; sh_mph=isnan(d.mph)?-1:d.mph;
+  if(g&&!isnan(d.mph)&&d.mph>25&&!isnan(d.rpm)&&d.rpm>1000&&c->t-gt>2&&(d.tcc==1||(d.tcc<0&&g>=3))){
+    double k=d.mph*GR[g-1]/d.rpm; if(fabs(k/sh_k-1)<0.3)sh_k+=(k-sh_k)*0.002; }                   // locked: rpm and speed agree
+  if(pok(c,0x49,1)){ double p=c->pid[0x49].b[0]*100/255.0; if(p>sh_pmax+0.5){ sh_pmax=p; f_dirty=1; }
+    sh_full=sh_pmax>=50&&p>=sh_pmax-SH_PED; } else sh_full=0;
+  if(sh_full)sh_full_t=c->t;
+  const Pid*q=&c->pid[0x62];
+  if(!sh_full||!g||c->t-gt<SH_SETTLE||isnan(d.mph)||d.mph<5||!pok(c,0x62,1)||q->t==t62)return; t62=q->t;
+  if(!pok(c,0x05,1)||c->pid[0x05].b[0]-40<EM_WARM_C)return;
+  double r=rpm_at(q->t), nm=engine_nm(c,0), psi=sh_boost(c); if(isnan(r)||isnan(nm)||nm<=0||psi==NOVAL)return;
+  int j=(int)lround((r-SH_R0)/SH_RPM); if(j<0||j>=SH_N)return;
+  double n=fmin(sh_n[g-1][j]+1,SH_CAP); sh_hp[g-1][j]+=(nm*r/7121-sh_hp[g-1][j])/n; sh_psi[g-1][j]+=(psi-sh_psi[g-1][j])/n;
+  sh_n[g-1][j]=n; sh_seq++; f_dirty=1; }
+// the pedal always; while floored (and 3 s after) rpm and torque as often as the link allows, so a 2-second pull in
+// 1st still fills its bins
+static void sh_wants(uint8_t*want,uint8_t*xw){ int hot=T-sh_full_t<3;
+  if(want[0x49]<R_MED)want[0x49]=R_MED; if(!want[0x05])want[0x05]=R_SLOW;
+  if(!hot)return;
+  if(want[0x0C]<R_FAST)want[0x0C]=R_FAST; if(want[0x62]<R_FAST)want[0x62]=R_FAST; if(want[0x63]<R_SLOW)want[0x63]=R_SLOW;
+  int b=offered(0x87)?0x87:0x0B; if(want[b]<R_MED)want[b]=R_MED; if(want[0x0D]<R_MED)want[0x0D]=R_MED;
+  if(xw[X_GEAR]<R_MED)xw[X_GEAR]=R_MED; }
+static int sh_ok(int g,int j){ return j>=0&&j<SH_N&&sh_n[g][j]>=1; }
+// gear g's (0-5) hp at rpm r, between learned bins at most SH_GAP apart; -1 where not known
+static double sh_at(int g,double r){ double f=(r-SH_R0)/SH_RPM; int a=(int)floor(f),b;
+  while(a>=0&&!sh_ok(g,a)&&f-a<SH_GAP)a--; if(!sh_ok(g,a))return -1;
+  if(f-a<1e-6)return sh_hp[g][a];
+  for(b=a+1;b<SH_N&&!sh_ok(g,b)&&b-a<=SH_GAP;b++); if(!sh_ok(g,b)||b-a>SH_GAP)return -1;
+  return sh_hp[g][a]+(sh_hp[g][b]-sh_hp[g][a])*(f-a)/(b-a); }
+// shift g (0-4) to g+1: the lowest rpm from 3000 where g+1 makes as much power at the same speed; *atleast when g
+// stayed ahead everywhere both were seen (then the highest such rpm). 0: they were never seen at the same speed.
+static int sh_shift(int g,int*atleast){ int last=0; *atleast=0;
+  for(int r=3000;r<=SH_R0+(SH_N-1)*SH_RPM;r+=50){ double a=sh_at(g,r), b=a<0?-1:sh_at(g+1,r*GR[g+1]/GR[g]);
+    if(b<0)continue; if(b>=a)return r; last=r; }
+  *atleast=last>0; return last; }
+static double sh_peak(int g){ double m=NOVAL; for(int j=0;j<SH_N;j++)if(sh_ok(g,j)&&(m==NOVAL||sh_psi[g][j]>m))m=sh_psi[g][j]; return m; }
+static int sh_x(double mph){ return SH_X0+(int)(fmin(fmax(mph,0),SH_MPH)*SH_PX); }
+static int sh_y(double hp){ return SH_Y0-(int)(fmin(fmax(hp,0),SH_HP)); }
+static Col sh_col(int g){ static const int C[6][3]={{255,90,80},{255,170,40},{230,220,70},{50,215,105},{70,170,255},{190,110,255}};
+  return rgb(C[g][0],C[g][1],C[g][2]); }
+static int sh_drawn=-1, sh_mk=-1; static double sh_drawn_t=-9;
+static void sh_chart(void){ int w=(int)(SH_MPH*SH_PX)+1;
+  rect(SH_X0,SH_Y0-SH_HP,w,SH_HP+1,PANEL);
+  for(int h=100;h<=300;h+=100)rect(SH_X0,sh_y(h),w,1,OFF);
+  for(int m=20;m<=SH_MPH;m+=20)rect(sh_x(m),SH_Y0-SH_HP,1,SH_HP+1,OFF);
+  for(int g=0;g<5;g++){ int al, r=sh_shift(g,&al); if(!r||al)continue; double h=sh_at(g,r); if(h<0)continue;   // shifts under the curves
+    int x=sh_x(r*sh_k/GR[g]), y=sh_y(h); rect(x-1,y,2,SH_Y0-y,WHT); }
+  for(int g=0;g<6;g++){ Col cl=sh_col(g); int px=-1,py=0,lx=-1,ly=0;
+    for(double r=SH_R0;r<=SH_R0+(SH_N-1)*SH_RPM;r+=SH_RPM/2){ double h=sh_at(g,r); if(h<0){ px=-1; continue; }
+      int x=sh_x(r*sh_k/GR[g]), y=sh_y(h); if(px>=0)line(px,py,x,y,3,cl); else rect(x-1,y-1,3,3,cl); px=x; py=y; lx=x; ly=y; }
+    if(lx>=0){ char t[4]; snprintf(t,sizeof t,"%d",g+1); badge(&FONT_SML,lx+6>SH_X0+(int)(SH_MPH*SH_PX)-30?lx-34:lx+6,ly+10,t,cl,0); } } }
+static void sh_enter(void){
+  for(int h=100;h<=300;h+=100){ char v[8]; snprintf(v,sizeof v,h==300?"%d HP":"%d",h); text_r(&FONT_SML,SH_X0-10,sh_y(h)+8,v,130); }
+  for(int m=20;m<=SH_MPH;m+=20){ char v[8]; snprintf(v,sizeof v,"%d",m); text_c(&FONT_SML,sh_x(m),438,v,130); }
+  text_r(&FONT_SML,SH_X0-10,438,"MPH",130);
+  text_r(&FONT_SML,1126,100,"SHIFT AT",150); text_r(&FONT_SML,1206,100,"PSI",150);
+  text(&FONT_SML,60,472,"TURN LEFT: POWERTRAIN",110);
+  sh_drawn=-1; sh_mk=-1; }
+static void sh_draw(const Car*c){ char k[64];
+  if(sh_drawn<0||(sh_seq!=sh_drawn&&T-sh_drawn_t>=2)){ sh_drawn=sh_seq; sh_drawn_t=T; sh_chart(); }
+  double best=NOVAL; for(int g=0;g<6;g++){ double p=sh_peak(g); if(p!=NOVAL&&(best==NOVAL||p>best))best=p; }
+  for(int g=0;g<6;g++){ int al=0, r=g<5?sh_shift(g,&al):0; double p=sh_peak(g); int cut=p!=NOVAL&&best!=NOVAL&&best>5&&p<best-3;
+    char s[12]="", ps[8]="--"; if(g<5)snprintf(s,sizeof s,r?"%d":"--",r); if(p!=NOVAL)snprintf(ps,sizeof ps,"%.0f",p);
+    snprintf(k,sizeof k,"%d|%s|%d|%s|%d",g+1==sh_gear,s,al,ps,cut); if(!pw_changed(g,k))continue;
+    int yb=150+g*52, y=yb-36; rect(930,y,290,46,g+1==sh_gear?OFF:PANEL); rect(930,y,8,46,sh_col(g));
+    char t[4]; snprintf(t,sizeof t,"%d",g+1); text(&FONT_MED,954,yb,t,235);
+    if(*s){ text_r(&FONT_MED,1126,yb,s,r?235:110); if(al)text(&FONT_SML,1130,yb-14,"+",235); }
+    if(cut)badge(&FONT_SML,1210,yb-5,ps,AMB,1); else text_r(&FONT_SML,1206,yb-5,ps,p!=NOVAL?220:110); }
+  int x=sh_mph>=1&&sh_gear?sh_x(sh_mph):-1, mk=x<0?-1:x*8+sh_gear;
+  if(mk!=sh_mk){ if(sh_mk>=0)rect(sh_mk/8-6,404,13,10,BG); if(x>=0)rect(x-6,404,13,10,sh_col(sh_gear-1)); sh_mk=mk; }
+  header(c); }
+
+static void power_enter(void){ header_static(pw_page==2?"SHIFT POINTS":pw_page?"POWERTRAIN":"DRIVETRAIN"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");
   TYRE=rgb(70,74,84); BODY=rgb(16,19,25); METAL=rgb(120,128,142); DARK=rgb(26,30,38); FIN=rgb(70,76,88);
-  if(pw_page)pt_enter(); else dt_enter(); }
+  if(pw_page==2)sh_enter(); else if(pw_page)pt_enter(); else dt_enter(); }
 static int power_input(int code){
-  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=code==IN_RIGHT||code==IN_TILT_RIGHT;   // right: page 2, left: page 1
-    if(p!=pw_page){ pw_page=p; pw_flip=1; } return 1; }
+  if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=pw_page+(code==IN_RIGHT||code==IN_TILT_RIGHT?1:-1);   // stops at the ends
+    if(p>=0&&p<=2){ pw_page=p; pw_flip=1; } return 1; }
   return code==IN_PRESS||code==IN_RELEASE; }
-static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if(pw_page)pt_draw(c); else dt_draw(c); }
+static void power_draw(const Car*c){ if(pw_flip){ pw_flip=0; power_enter(); } if(pw_page==2)sh_draw(c); else if(pw_page)pt_draw(c); else dt_draw(c); }
 static int power_wants(uint8_t*want,uint8_t*xw){
   if(!pw_page){ want[0x0C]=want[0x62]=R_MED; want[0x63]=want[0x0D]=want[0xA4]=R_SLOW;
     xw[X_WH_FR]=xw[X_WH_FL]=xw[X_WH_RR]=xw[X_WH_RL]=xw[X_COUPLING]=xw[X_GEAR]=xw[X_TURBINE]=xw[X_TCC_SLIP]=R_MED;
     xw[X_TCC]=R_MED; xw[X_LEVER]=xw[X_TQ_ACT]=R_SLOW; }
+  else if(pw_page==2){ want[0x0D]=want[0x0C]=R_MED; xw[X_GEAR]=R_MED; xw[X_TCC]=R_SLOW; }      // sh_wants adds the rest
   else { want[offered(0x87)?0x87:0x0B]=R_MED; want[0x0C]=R_MED;
     static const uint8_t P[]={0x33,0x46,0x0F,0x68,0x11,0x05,0x3C,0x62,0x63}; for(unsigned i=0;i<sizeof P;i++)want[P[i]]=R_SLOW; xw[X_OUT_T]=R_SLOW;
     xw[X_BOOST_AIR_T]=xw[X_CAC_T]=xw[X_FAN]=R_SLOW; }
@@ -2026,7 +2136,7 @@ static const App APPS[]={
   { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP, TORQUE, G AND RPM",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
-  { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },
+  { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH.  SHIFT POINTS",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },
   { "acceleration","0-60",     "0-30, 0-60, 60 FT, 1/8 AND 1/4 MILE FROM A STANDING START",       APP,    A_HOME,   0, icon_timer, accel_enter, accel_input, accel_draw, accel_wants },
   { "radar",       "RADAR",    "RADENSO DS1 ALERTS AND CAMERAS.  MUTE WITH THE HANG-UP BUTTON",   APP,    A_HOME,   0, icon_radar, radar_enter, radar_input, radar_draw },
   { "engine data", "DATA",     "EVERY VALUE THE ENGINE COMPUTER OFFERS, IN US UNITS",             APP,    A_TESTS,   0, icon_data, data_enter, data_input, data_draw, data_wants },
@@ -2130,6 +2240,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
   if(shown&&(cur!=A_BOOST||bs_page))r|=W_TEMPS;                                                    // the header's four temperatures
   fuel_wants(want);                                                                      // the fuel totals, always
   went_wants(want,xwant,shown&&cur==A_BOOST&&(!bs_page||g3==G3_BOOST),shown&&cur==A_FUEL&&fu_page);                  // where the fuel goes and the engine map, always
+  sh_wants(want,xwant);                                                                  // shift points: learned on every drive
   pw_stop_wants(want,xwant);                                                             // the stop-light log, always
   walk_wants(xwant);
   if(sup_cn)for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;                  // an unanswered request costs a timeout
@@ -2138,7 +2249,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
 void screen_update(const Car*c){ T=c->t; controls_update(c);
   sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
-  went_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); radar_lock_places(c); }
+  went_update(c); sh_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); radar_lock_places(c); }
 // ---------------------------------------------------------------- song banner
 // SETTINGS > BETA > SONG POP-UP (song_banner). When the phone's song changes while one of our screens shows, its title and artist sit in a small box at the top
 // right, over the header, for 3 s. The screen keeps drawing underneath: before each draw the box's area gets back what

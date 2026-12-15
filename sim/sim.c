@@ -14,7 +14,7 @@
 #define EXPORT(n) __attribute__((export_name(#n)))
 static uint8_t Y[SW*SH],U[SW*SH/4],V[SW*SH/4],RGBA[SW*SH*4];
 static Car car;
-static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=-1, wheel_deg; static int has_codes, cleared, brake, ac, lever;
+static double mph, rpm, fuel_pct=62, tire_psi=36, out_f=72, odo_km=23456, odo_t=-1, wheel_deg; static int has_codes, cleared, brake, ac, lever, gear;
 // what this car answers to 01 00, 01 20, .. 01 80 (logged on the real car)
 static const uint8_t SUP[5][4]={{0xfe,0x7f,0xb8,0x13},{0xa0,0x17,0xf0,0x11},{0xfe,0xd0,0x8c,0x81},{0x67,0x18,0x00,0x01},{0x02,0x04,0x00,0x0d}};
 // a made-up area risk map: a spot of this score, 300 m across, into the tile under it (handed to the screens again each time)
@@ -32,11 +32,12 @@ EXPORT(sim_init) void sim_init(void){ memset(&car,0,sizeof car); for(int i=0;i<T
 // field: 0 have, 1 boost psi, 2..5 the four temperatures (deg F, or -9999), 6 clock_ok, 7 hour, 8 minute,
 // 9 speed (mph), 10 rpm, 11 the car has trouble codes (changing it brings cleared codes back), 12 fuel level (%),
 // 13 tire pressure (psi; the four tires differ a little from it), 14 steering wheel (degrees, + left), 16 brake pedal down,
-// 17 A/C on, 18 outside air (deg F), 19 gear lever (0 auto: P with the engine off, else D; 1-4 P R N D)
+// 17 A/C on, 18 outside air (deg F), 19 gear lever (0 auto: P with the engine off, else D; 1-4 P R N D),
+// 20 gear (1-6 from the drive loop; 0: picked from speed)
 EXPORT(sim_set) void sim_set(int field,double v){ if(field==0)car.have=v!=0; else if(field==1)car.boost_psi=v; else if(field>=2&&field<2+T_COUNT)car.tile[field-2]=(int)v;
   else if(field==6)car.clock_ok=v!=0; else if(field==7)car.hour=(int)v; else if(field==8)car.minute=(int)v;
   else if(field==9)mph=v; else if(field==10)rpm=v; else if(field==11){ if((v!=0)!=has_codes)cleared=0; has_codes=v!=0; }
-  else if(field==12)fuel_pct=v; else if(field==13)tire_psi=v; else if(field==14)wheel_deg=v; else if(field==16)brake=v!=0; else if(field==17)ac=v!=0; else if(field==18)out_f=v; else if(field==19)lever=(int)v; }
+  else if(field==12)fuel_pct=v; else if(field==13)tire_psi=v; else if(field==14)wheel_deg=v; else if(field==16)brake=v!=0; else if(field==17)ac=v!=0; else if(field==18)out_f=v; else if(field==19)lever=(int)v; else if(field==20)gear=(int)v; }
 static char status[48]; EXPORT(sim_status_buf) char*sim_status_buf(void){ return status; }       // page writes a C string here, then calls sim_frame
 
 // ---- the engine computer
@@ -55,7 +56,7 @@ static void w16(uint8_t*b,int v){ b[0]=(uint8_t)(v>>8); b[1]=(uint8_t)v; }
 static double sim_nm(double kpa){ if(rpm<=0)return 0; double nm=(kpa-32)*515/(253-32);
   if(rpm>4000)nm*=1-0.35*fmin(1,(rpm-4000)/2000); return fmax(-25,nm); }
 static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
-  int g=mph<12?1:mph<22?2:mph<35?3:mph<45?4:mph<55?5:6, lock=g>=3&&mph>25, hard=rpm>0&&mph<20&&load>50;
+  int g=gear>=1&&gear<=6?gear:mph<12?1:mph<22?2:mph<35?3:mph<45?4:mph<55?5:6, lock=g>=3&&mph>25, hard=rpm>0&&mph<20&&load>50;
   double slip=rpm<=0?0:mph<1?rpm:lock?4:80+load*3, nm=sim_nm(kpa), boost=car.boost_psi, kmh=mph*1.609;
   double cpl=rpm<=0?0:hard?95:load>60?15:0,                          // on demand: nothing while cruising
          comp=(out_f-32)*5/9+10+fmax(0,boost)*4;

@@ -59,6 +59,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] POWER: DRIVETRAIN (torque, gear, converter lock-up and slip, rear coupling, four wheel speeds, front/rear split) and POWERTRAIN (air path temperatures and pressures, radiator fan) pages (2026-12-08, simulator; car test pending, requests from OBDb)
 - [x] POWER: wheel speeds at 760 `22 2B06`-`2B09` work (logs/car54-55); shown as rolling tread, not numbers (2026-12-09)
 - [x] POWER: lock-up flag 7E1 `22 1E24` (1 locked) drives LOCKED (logs/car57, right in the car)
+- [x] POWER: SHIFT POINTS page: full-throttle hp per gear against mph, learned over drives, shift rpm where the next gear makes as much power, peak boost per gear to show a low-gear boost cut (2026-12-14, simulator; car test pending)
 - [x] POWER: rear coupling 7E0 `22 070C`, compressor outlet `0520`, pre-throttle pressure `0496` (logs/car57)
 - [ ] POWER: check the new readings on a drive: coupling % on launches, FROM THE TURBO after boost
 - [x] POWER: rear diff temperature: nothing answered (761 silent, 7E0 `070D` refused); CAR shows trans fluid instead (2026-12-09)

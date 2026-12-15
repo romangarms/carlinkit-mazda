@@ -200,8 +200,8 @@ or unanswered 6 times in a row is dropped for the run (`Car.xdead`).
 
 ## POWER
 
-Two pages in the manner of the Prius energy monitor, both with the front of the car at the left; turning right shows the
-second, left the first. Requests are from OBDb's Mazda 3 list (github.com/OBDb/Mazda-3), checked against a sweep of every
+Three pages: DRIVETRAIN and POWERTRAIN in the manner of the Prius energy monitor, both with the front of the car at the
+left, then SHIFT POINTS. Turning right goes to the next page, left to the one before; it stops at the ends. Requests are from OBDb's Mazda 3 list (github.com/OBDb/Mazda-3), checked against a sweep of every
 identifier a CX-5 2.5T (same generation) answered, which a Havne developer shared (`ref/`, gitignored, kept locally).
 None is verified on this car yet (2026-12-08). A value the car does not give shows `--`; the gauge log shows the first
 answer to each, or that it was refused.
@@ -286,6 +286,31 @@ dropping, and turbine speed rising toward engine rpm (slip falling) with the car
 within 2-4 s rises to about 710 rpm against 750 engine rpm. Meanwhile torque (`1ee4`) falls from +23 to about -4 Nm,
 load from 26 to 18% and fuel from 0.34 to 0.22 g/s. The gear stays 1; line pressure sits at `00c8` (400 kPa as scaled here). In R
 with the brake held the turbine stays at 0.
+
+**SHIFT POINTS.** Where to shift for the most pull, learned from the car's own full-throttle runs. At the same road
+speed the wheels' pull is the engine's power over that speed, whatever the gear, so the best gear is the one making the
+most power there. The chart plots crank hp against mph with one line per gear. A white line drops from where one gear's
+line meets the next one's, which is the speed to shift at. The car's speed shows as a mark under the chart, in its gear's
+colour. The table on the right gives each gear's shift rpm and its peak boost. A shift rpm with a `+` means the gear was
+still ahead at the highest rpm the next gear has been seen at, so shift at that rpm or later (usually: hold it to the
+limiter). `--` means the two gears have not yet been seen at the same speed. A peak boost on amber is 3 psi or more under
+the best gear's, which is how a boost cut in 1st or 2nd shows. A cut also lowers that gear's line and moves its shift.
+
+- Learning runs on every drive, also while CarPlay shows. A reading counts when the pedal (`01 49`) is within 4 points of
+  floored, the gear (7E1 `22 1E12`) has held for 0.6 s (torque is cut through a shift), the car is above 5 mph and the
+  coolant at 70 C or more. "Floored" is the highest pedal reading ever seen, and only counts from 50%. Each torque reading
+  (`01 62` x `01 63`, with `TQ_CAL`) goes into a 250 rpm bin of its gear, by the rpm interpolated to that moment, with
+  boost from `01 87` (it reads past `01 0B`'s 255 kPa, about 22 psi). A bin averages its last 8 readings, so it follows a
+  tune or the season. Lines bridge up to 3 empty bins.
+- While the pedal is floored, and for 3 s after, rpm and torque are asked for as often as the link allows, and boost,
+  speed and gear 5 times a second. The pedal itself is read 5 times a second all the time.
+- mph comes from rpm, the gear ratios (3.552, 2.022, 1.452, 1.000, 0.708, 0.599) and a mph-per-rpm factor learned
+  while the converter is locked. It starts at 75 mph in 6th = 2130 rpm.
+- The bins, the factor and the floored pedal are kept in `trips.txt` on the stick (`sh` and `shk` lines).
+- Converter slip is not modelled. In 1st from a standstill the converter multiplies torque, so the low end of 1st's
+  line understates its pull. That does not affect the shift points, which are all above 3000 rpm.
+- Shift rpm is the engine rpm before the shift. To use it, hold the gear in M mode (paddles) until that rpm. In D at
+  full throttle the transmission picks its own points.
 
 ## 0-60
 
@@ -418,6 +443,9 @@ shows, a small box with the title and artist sits at the top right, over the hea
 On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with made-up values.
 
 ## Not yet tested in the car
+
+- SHIFT POINTS: whether `01 49` reads near its top when floored (the gauge log's `shk` line has it), whether readings
+  land during pulls in 1st and 2nd, and whether a boost cut shows in the amber psi
 
 - The song banner: `now playing:` lines in carN.log, the banner on a track skip, and that the screen under it comes back
 - BOOST read 20 times a second (was 10 until 2026-12-09): whether music still plays smoothly
