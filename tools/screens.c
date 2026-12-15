@@ -106,11 +106,12 @@ static void text_kc(const Font*f,int xc,int y,const char*s,int luma,double k){ d
           for(int sx=(int)floor(sx0);sx<sx1;sx++){ if(sx<0||sx>=g->w)continue; sum+=a[sy*g->w+sx]*wy*(fmin(sx+1,sx1)-fmax(sx,sx0)); } }
         int al=(int)(sum*k*k+0.5); if(al<=0)continue; if(al>255)al=255; uint8_t*p=Y+py*W+px; *p=(uint8_t)(*p+((luma-*p)*al)/255); } }
     fx+=g->adv*k; } }
-static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT,GRY, BLK,MRED,MREDH,MGRY;   // the last four: the menus' black, red, bright red, line grey
-// Mazda's cluster colours: black, neutral grey panels, white for normal (GRN keeps its name: it was green until
-// 2026-12-15), amber for caution, red for warning, blue for cold and vacuum
-static void colors(void){ BG=rgb(0,0,0); PANEL=rgb(26,26,28); OFF=rgb(52,52,55); VAC=rgb(80,140,230); GRN=rgb(228,228,228); AMB=rgb(240,160,32); RED=rgb(214,52,44); WHT=rgb(255,255,255); GRY=rgb(128,128,131);
-  BLK=rgb(0,0,0); MRED=rgb(196,50,43); MREDH=rgb(224,69,60); MGRY=rgb(74,74,76); }
+static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT,GRY,LIVE, BLK,MRED,MREDH,MGRY;   // the last four: the menus' black, red, bright red, line grey
+// Mazda's look, with the cues kept: black, neutral grey panels; green for a good state (a tire, a temperature, a link),
+// Mazda red (LIVE) for what is working now (the drivetrain's flow, boost), amber for caution, red for warning, white
+// beyond (boost past 22 psi), blue for cold and vacuum
+static void colors(void){ BG=rgb(0,0,0); PANEL=rgb(26,26,28); OFF=rgb(52,52,55); VAC=rgb(80,140,230); GRN=rgb(70,190,110); AMB=rgb(240,160,32); RED=rgb(214,52,44); WHT=rgb(255,255,255); GRY=rgb(128,128,131);
+  BLK=rgb(0,0,0); MRED=rgb(196,50,43); MREDH=rgb(224,69,60); MGRY=rgb(74,74,76); LIVE=MREDH; }
 
 // top row shared by every screen: title left, clock centre, status right
 static int hdr_temps=1;           // the header shows the four temperatures (all but BOOST's first page)
@@ -371,7 +372,7 @@ static void boost_draw(const Car*v){ char b[48];
   if(v->have){ snprintf(b,sizeof b,"PEAK %.1f",peak_psi); text(&FONT_MED,612,135,b,180); } else text(&FONT_MED,612,135,"PEAK --",110);
   int vi=v->have?(int)floor((v->boost_psi-PSI_MIN)/0.5):-1000;                             // bar
   for(int i=0;i<SEGS;i++){ double p=PSI_MIN+0.5*i; int lit=v->have&&((p>=0&&i<=vi&&v->boost_psi>0)||(p<0&&i>=vi&&v->boost_psi<0));
-    Col c=!lit?OFF:p<0?VAC:p<18?GRN:p<22?AMB:RED; rect(BAR_X+(int)(i*1160/(double)SEGS),BAR_Y,13,BAR_H,c); }
+    Col c=!lit?OFF:p<0?VAC:p<18?LIVE:p<22?AMB:WHT; rect(BAR_X+(int)(i*1160/(double)SEGS),BAR_Y,13,BAR_H,c); }
   rect(BAR_X+(int)((0-PSI_MIN)*PX_PER_PSI)-3,BAR_Y-6,3,BAR_H+12,WHT);                       // zero line
   rect(BAR_X-6,BAR_Y-18,1176,10,BG);                                                       // peak marker strip
   if(v->have&&peak_psi>0.2){ int x=BAR_X+(int)((peak_psi-PSI_MIN)*PX_PER_PSI); if(x>BAR_X+1160)x=BAR_X+1160; rect(x-4,BAR_Y-18,8,10,WHT); }
@@ -396,7 +397,7 @@ static int test_input(int code){ if(code==IN_BACK||code==IN_HOME)return 0;      
   memmove(ev+1,ev,sizeof ev-sizeof ev[0]); ev[0]=code; if(n_ev<6)n_ev++; return 1; }
 static void test_draw(const Car*c){ char b[48];
   rect(40,140,560,150,BG); snprintf(b,sizeof b,"%d",knob); text(&FONT_BIG,60,270,b,235);
-  rect(60,310,540,70,pressed?GRN:PANEL); text(&FONT_MED,80,362,pressed?"PRESSED":"NOT PRESSED",pressed?16:150);
+  rect(60,310,540,70,pressed?LIVE:PANEL); text(&FONT_MED,80,362,pressed?"PRESSED":"NOT PRESSED",pressed?255:150);
   rect(650,140,580,280,BG);
   for(int i=0;i<n_ev;i++){ const char*n=in_name(ev[i]); if(n)snprintf(b,sizeof b,"%s",n); else snprintf(b,sizeof b,"CODE %d",ev[i]); text(&FONT_MED,660,182+i*46,b,i?130:235); }
   header(c);
@@ -1289,7 +1290,7 @@ static void line(int x0,int y0,int x1,int y1,int t,Col c){ int dx=x1-x0,dy=y1-y0
   for(int i=0;i<=n;i++)rect(x0+dx*i/n-t/2,y0+dy*i/n-t/2,t,t,c); }
 // a value on a coloured badge (text only touches luma, so the colour is the badge's); dark text on it
 static int badge(const Font*f,int x,int yb,const char*s,Col c,int right){ int med=f==&FONT_MED, w=text_w(f,s)+(med?24:16), h=med?44:28, x0=right?x-w:x;
-  rrect(x0,yb-(med?36:21),w,h,8,c); text(f,x0+(med?12:8),yb,s,ckey(c)==ckey(OFF)?200:16); return x0; }
+  rrect(x0,yb-(med?36:21),w,h,8,c); text(f,x0+(med?12:8),yb,s,c.y>120?16:235); return x0; }   // dark on light colours, white on red, grey and blue
 // a shaft w x h (vertical when h > w) with dashes moving along it: dir +1 right/down, -1 left/up; on 0 still and dim
 static void shaft(int x,int y,int w,int h,int dir,int on,Col c){ int len=w>h?w:h, ph=(int)fmod(T*80,24); if(dir<0)ph=23-ph;
   rect(x,y,w,h,on?PANEL:OFF); if(!on)return;
@@ -1408,7 +1409,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   // always turns with them); past the coupling to the rear wheels only while it is engaged. Blue, and backwards, engine braking.
   int fl=run&&roll&&geared, dir=brake?-1:1;
   double share=isnan(d.cpl)?NAN:d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE; int rear=fl&&!isnan(share)&&share>0;
-  Col fc=brake?VAC:GRN;
+  Col fc=brake?VAC:LIVE;
   shaft(478,176,DT_TX-155-478,8,dir,run,fc);                                            // engine -> transmission
   shaft(DT_TX-4,236,8,DT_CY-4-236,dir,fl,fc);                                         // transmission down onto the shaft
   shaft(DT_FX+28,DT_CY-4,DT_TX-4-DT_FX-28,8,-dir,fl,fc);                              // .. forward to the front diff
@@ -1451,7 +1452,7 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   *u=0; if(lk<0)strcpy(b,"--"); else if(lk)strcpy(b,"LOCKED"); else if(!isnan(sf)&&roll){ snprintf(b,sizeof b,"%.0f",sf); strcpy(u,"RPM SLIP"); } else strcpy(b,"OPEN");
   *s=0; if(!roll&&run&&!isnan(d.slip)&&d.gear>=1&&d.gear<=6&&fabs(d.slip)<150)strcpy(s,"IN D: LET GO");   // turbine near engine speed in D (logs/car55)
   if(!isnan(d.tslip)){ char t[24]; snprintf(t,sizeof t,"%sTCM %.0f",*s?"  ":"",d.tslip); if(text_w(&FONT_SML,s)+text_w(&FONT_SML,t)<=238)strcat(s,t); }
-    Col cc=lk<0?OFF:lk?GRN:AMB;
+    Col cc=lk<0?OFF:lk?LIVE:AMB;
   ibox(6,502,274,348,112,lk>0?IC_CONV_LOCKED:IC_CONV,cc,"TORQUE CONVERTER","",b,u,s,lk>=0,cc);
   // the split, front at the left as on the car, and the road speed
   if(!isnan(d.mph))snprintf(r,sizeof r,"%.0f MPH",d.mph); else strcpy(r,"-- MPH");
@@ -1513,9 +1514,9 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   // turbo: the wheel turns while there is boost
   double ang=boosting?fmod(T*(2.5+bp*0.25),2*M_PI):0.3;
   snprintf(k,sizeof k,"%d|%d",(int)(ang*100),boosting);
-  if(pw_changed(0,k))ic_turbo(ang,boosting,boosting?GRN:rgb(96,104,118));
+  if(pw_changed(0,k))ic_turbo(ang,boosting,boosting?LIVE:rgb(100,100,104));
   if(!isnan(bp))snprintf(b,sizeof b,"%.1f PSI",bp); else strcpy(b,"-- PSI");
-  Col bc=isnan(bp)?OFF:bp>21?RED:bp>18?AMB:boosting?GRN:VAC;                          // stock peaks about 17 psi, this tune 21
+  Col bc=isnan(bp)?OFF:bp>21?WHT:bp>18?AMB:boosting?LIVE:VAC;                          // stock peaks about 17 psi, this tune 21
   snprintf(k,sizeof k,"%s|%d",b,ckey(bc));
   if(pw_changed(1,k)){ rect(460,220,426,48,BG);           // wide enough for the label beside the widest badge
     int x0=badge(&FONT_MED,880,258,b,bc,1); text_r(&FONT_SML,x0-10,252,boosting?"BOOST":"VACUUM",150); }
@@ -1547,7 +1548,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   if(!isnan(nm))snprintf(b,sizeof b,"%.0f",nm*0.737562); else strcpy(b,"--");
   if(!isnan(nm)&&!isnan(rpm))snprintf(s,sizeof s,"%.0f HP",fmax(0,nm*rpm/7121)); else strcpy(s,"-- HP");
   snprintf(k,sizeof k,"%s|%s|%d",b,s,run);
-  if(pw_changed(8,k)){ int x=520,y=270,w=320,h=175,tx=x+112; Col ec=run?GRN:OFF; rect(x,y,w,h,PANEL); rect(x,y,8,h,ec); text(&FONT_SML,x+22,y+30,"ENGINE",150);
+  if(pw_changed(8,k)){ int x=520,y=270,w=320,h=175,tx=x+112; Col ec=run?LIVE:OFF; rect(x,y,w,h,PANEL); rect(x,y,8,h,ec); text(&FONT_SML,x+22,y+30,"ENGINE",150);
     ic_engine(x+62,y+100,run?METAL:OFF); int bw=text_w(&FONT_MED,b);
     text(&FONT_MED,tx,y+98,b,isnan(nm)?110:235);
     if(tx+bw+8+text_w(&FONT_SML,"LB-FT")<=x+w-14){ text(&FONT_SML,tx+bw+8,y+98,"LB-FT",150); text(&FONT_SML,tx,y+132,s,170); }
@@ -1562,7 +1563,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   if(!isnan(cool))snprintf(b,sizeof b,"%.0f~F",cool); else strcpy(b,"--");
   if(isnan(fan))strcpy(s,"--"); else if(fon)snprintf(s,sizeof s,"%.0f%%",fan); else strcpy(s,"OFF");
   snprintf(k,sizeof k,"%s|%s|%d|%d",b,s,fph,ckey(cc));
-  if(pw_changed(10,k)){ int x=60,y=270,w=190,h=175, cx=x+142, cy=y+128; Col fb=fon?GRN:OFF;
+  if(pw_changed(10,k)){ int x=60,y=270,w=190,h=175, cx=x+142, cy=y+128; Col fb=fon?LIVE:OFF;
     rect(x,y,w,h,PANEL); rect(x,y,8,h,cc); text(&FONT_SML,x+22,y+30,"RADIATOR",150); text(&FONT_MED,x+22,y+76,b,isnan(cool)?110:235);
     text(&FONT_SML,x+22,y+128,"FAN",150); text(&FONT_SML,x+22,y+156,s,fon?235:170);
     disc(cx,cy,38,DARK);
@@ -1822,7 +1823,7 @@ static void d3_draw(const Car*c,double rpm){ char b[24]; double lo=D3_LO[g3], sw
   int ok=c->have&&!isnan(v); if(ok&&v>d3_pk)d3_pk=v;
   int pk=d3_pk>(g3==G3_BOOST?0.2:100)?(int)((d3_pk-lo)/sw-1e-9):-1;
   for(int i=0;i<D3_SEGS;i++){ double p=lo+i*sw; int lit=ok&&((p>=0&&p<v)||(p<0&&p+sw>v));
-    int ci=g3==G3_BOOST?(p<0?0:p<18?1:p<22?2:3):(p<RPM_AMB?1:p<RPM_RED?2:3); const Col cl[6]={OFF,VAC,GRN,AMB,RED,WHT};
+    int ci=g3==G3_BOOST?(p<0?0:p<18?1:p<22?2:3):(p<RPM_AMB?1:p<RPM_RED?2:3); const Col cl[6]={OFF,VAC,LIVE,AMB,WHT,WHT};
     uint8_t st=lit?(uint8_t)(1+ci):i==pk?5:0; if(st==d3_st[i])continue; d3_st[i]=st;      // only segments that changed
     d3_seg(i,cl[st]); }
   if(!ok)strcpy(b,g3==G3_BOOST?"--.-":"--"); else if(g3==G3_BOOST)snprintf(b,sizeof b,"%.1f",v); else snprintf(b,sizeof b,"%.0f",round(v/50)*50);
