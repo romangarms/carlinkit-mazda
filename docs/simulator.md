@@ -33,8 +33,8 @@ needed). Run it after `sim/build.sh` when a pictured screen changes.
 
 ## How the screens are organised
 
-The car starts on BOOST. **Home** opens HOME, a list in Mazda Connect's look: six rows show at a time in front of
-a thin arc, and a red piece on the arc shows which part of the list is in view. Turning the knob or tilting up/down
+The car starts on BOOST. **Home** opens HOME, a list in Mazda Connect's look: five rows, 74 px apart, show at a time in front of
+a thin arc (the selected row's label is larger, 54 px against 42, when it fits), and a red piece on the arc shows which part of the list is in view. Turning the knob or tilting up/down
 moves the selection and stops at the ends; press opens the row. The pane right of the arc shows the selected app:
 a small live preview where the app has one (the Boost ring, trip mpg, tire pressures, gear and torque, the best
 0-60, the radar, the stick), else its icon and one sentence. A row is one of:
@@ -73,8 +73,8 @@ the stick, the simulator in the browser's localStorage.
 
 `car` (`Car` in `tools/screen.h`) holds boost, the four temperatures (`NOVAL` when the car gives nothing),
 the status text, the clock and a running time for animation. Drawing is `rect()` and `text()`; the data screens
-use the three sizes in `tools/font.h`, the menus four in `tools/font_ui.h`, all Source Sans 3
-(`FONT_ROW`, `FONT_TXT`, `FONT_N64`, `FONT_NUM`). Text only touches brightness, so it is white or grey, and colour
+use the three sizes in `tools/font.h`, the menus six in `tools/font_ui.h`, all Source Sans 3
+(`FONT_ROW`, `FONT_LST`, `FONT_SEL`, `FONT_TXT`, `FONT_N64`, `FONT_NUM`). Text only touches brightness, so it is white or grey, and colour
 comes from what is under it. The menus also draw anti-aliased lines, arcs and dots (`aa_line`, `aa_arc`, `aa_dot`).
 
 The apps so far: `boost` (press resets the peak), `fuel` (instant mpg, TRIP / LAST / TANK totals, range, a bar

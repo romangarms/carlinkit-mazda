@@ -3,7 +3,7 @@
    make_font.py <dir>     <dir> holds SourceSans3-Regular.ttf, -Semibold.ttf and -Light.ttf, from
                           TTF-source-sans-3.052R.zip (github.com/adobe-fonts/source-sans/releases, tag 3.052R)
 Writes tools/font.h (the data screens: BIG, MED, SML, sized so their capitals are as tall as the DejaVu Sans Bold
-they replaced, so the layouts kept their places) and tools/font_ui.h (the menus: ROW, TXT, N64, NUM).
+they replaced, so the layouts kept their places) and tools/font_ui.h (the menus: ROW, LST, SEL, TXT, N64, NUM).
 Each glyph is an 8-bit coverage map; screens.c blends it into the luma plane. '~' is drawn as a degree sign.
 font_ui.h uses the Glyph and Font types from font.h, so it is included after it."""
 import sys
@@ -15,7 +15,9 @@ DIGITS = '0123456789.-+%:/ ~'
 OUTS = [('font.h', True, [('BIG', REG, 166, '0123456789.-+ '),                              # was DejaVu Sans Bold 150
                           ('MED', REG, 51, ASCII),                                             # 46
                           ('SML', SEMI, 26, ASCII)]),                                         # 24
-        ('font_ui.h', False, [('ROW', REG, 32, ASCII),          # list rows and titles
+        ('font_ui.h', False, [('ROW', REG, 32, ASCII),          # titles, the clock
+                              ('LST', REG, 42, ASCII),          # list rows
+                              ('SEL', REG, 54, ASCII),          # the selected row's label
                               ('TXT', REG, 25, ASCII),          # sentences, the header
                               ('N64', LIGHT, 64, ASCII),        # mid-size readings in the previews and pictures
                               ('NUM', LIGHT, 104, DIGITS)])]    # big readings

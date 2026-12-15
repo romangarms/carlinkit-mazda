@@ -280,12 +280,12 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 // ---- the list: title and rule top left, up to LS_VIS rows, the arc right of them (a red piece on it shows which part
 // of a longer list is in view), and the pane right of the arc, centred on PX
 #define LS_X 64
-#define LS_CY 250
+#define LS_CY 255
 #define LS_R 560
-#define LS_TOP 120
-#define LS_RH 54
-#define LS_VIS 6
-#define LS_A 0.3925                    /* asin(215/560): the arc runs from y 35 to 465 */
+#define LS_TOP 98
+#define LS_RH 74
+#define LS_VIS 5
+#define LS_A 0.4037                    /* asin(220/560): the arc runs from y 35 to 475 */
 #define PX 955
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
 typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum; } LsRow;   // vlum: the value's luma (0: grey, white when selected)
@@ -311,12 +311,13 @@ static void ls_row(int v,const LsRow*r,int sel,int edit){ int y=LS_TOP+v*LS_RH, 
   rect(LS_X-14,y,xr+3-(LS_X-14),LS_RH,BLK);
   if(!r)return;
   if(sel)ls_band(y,xr,edit);
-  int tx=LS_X; if(r->ic){ line_icon(r->ic,LS_X+14,cy,30,2.2,sel?grey(242):grey(168)); tx=LS_X+46; }
-  text(&FONT_ROW,tx,cy+11,r->label,sel?255:207);
-  int xe=xr-20;
-  if(r->kind==LR_CHECK)checkbox(xe-26,cy-13,26,r->on);
-  else if(r->kind==LR_VALUE)text_r(&FONT_ROW,xe,cy+11,r->val,r->vlum?r->vlum:sel?242:168);
-  else if(r->kind==LR_MORE){ Col c=sel?grey(224):grey(106); aa_line(xe-9,cy-9,xe,cy,2.5,c); aa_line(xe,cy,xe-9,cy+9,2.5,c); } }
+  int tx=LS_X; if(r->ic){ line_icon(r->ic,LS_X+19,cy,sel?46:40,sel?2.8:2.5,sel?grey(242):grey(168)); tx=LS_X+(sel?66:60); }
+  int xe=xr-20, room=xe-tx-16-(r->kind==LR_CHECK?34:r->kind==LR_VALUE?text_w(&FONT_LST,r->val):r->kind==LR_MORE?12:0);
+  if(sel&&text_w(&FONT_SEL,r->label)<=room)text(&FONT_SEL,tx,cy+18,r->label,255);    // the selected row larger, as Mazda's, when it fits
+  else text(&FONT_LST,tx,cy+14,r->label,sel?255:207);
+  if(r->kind==LR_CHECK)checkbox(xe-34,cy-17,34,r->on);
+  else if(r->kind==LR_VALUE)text_r(&FONT_LST,xe,cy+14,r->val,r->vlum?r->vlum:sel?242:168);
+  else if(r->kind==LR_MORE){ Col c=sel?grey(224):grey(106); aa_line(xe-12,cy-12,xe,cy,3,c); aa_line(xe,cy,xe-12,cy+12,3,c); } }
 // one or two lines centred on the pane from baseline y. A third line is a mistake: it is not drawn, and a red bar
 // under the second says so (look for it in the simulator).
 static void pane_say(const char*s,int y,int luma){ char ln[2][128]; int n=0, over=0; const char*p=s;
@@ -1895,7 +1896,7 @@ static const Setting SET[]={
   { "airplay",         "AirPlay receiver",          "Shows up as Mazda Mirror on the phone, for the Mirror app.",            "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "Fuel while CarPlay shows",  "Keeps counting trip and tank fuel while CarPlay is on screen.",         "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
   { "radar",           "Radar detector",            "Connects to the DS1 over Bluetooth. Its key is in ds1key.txt.",         "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 4, 1 },
-  { "radar_show",      "Show radar for Ka and laser", "Switches from CarPlay to Radar for a loud Ka or laser alert, and back.", "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
+  { "radar_show",      "Pop up for Ka and laser", "Switches from CarPlay to Radar for a loud Ka or laser alert, and back.", "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
   { "ssh",             "SSH server",                "Lets a computer on the dongle's Wi-Fi log in on port 22.",            "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
   { "developer",       "Developer mode",            "Shows Radar, the Tests apps and OBD readings per second.",                "Developer mode: RADAR, the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
