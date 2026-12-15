@@ -627,6 +627,8 @@ static double en_eff, en_rpm, en_nm, en_dt; static int en_ok, en_gear;   // en_g
 #define EM_R 8
 #define EM_RPM 500.0
 #define EM_NM 54.23
+#define EM_WARM_C 70            /* only a warm engine is mapped: warming up it runs rich, with more friction */
+#define EM_CAP 30000.0         /* kJ of fuel a cell keeps (~7 min cruising): past it old data is scaled down, so the map follows the season or a new tune */
 static double em_w[EM_R][EM_C], em_f[EM_R][EM_C];
 static void engine_update(const Car*c);
 static int tb_of(double mph){ return mph<40?-1:mph<50?TB_40:mph<60?TB_50:mph<70?TB_60:mph<80?TB_70:TB_UP; }
@@ -644,7 +646,7 @@ static void went_update(const Car*c){ const Pid*p;
 // boost_scr: the boost screen shows (it reads the manifold itself); now: the engine map shows
 static void went_wants(uint8_t*want,uint8_t*xw,int boost_scr,int now){ tp_boost_scr=boost_scr; int r=now?R_MED:R_SLOW;
   if(!boost_scr&&want[0x0B]<R_MED)want[0x0B]=R_MED;
-  static const uint8_t S[]={0x33,0x63}; for(unsigned i=0;i<sizeof S;i++)if(!want[S[i]])want[S[i]]=R_SLOW;
+  static const uint8_t S[]={0x05,0x33,0x63}; for(unsigned i=0;i<sizeof S;i++)if(!want[S[i]])want[S[i]]=R_SLOW;
   static const uint8_t F[]={0x0C,0x0D,0x62,0x8E}; for(unsigned i=0;i<sizeof F;i++)if(want[F[i]]<r)want[F[i]]=r;
   static const int X[]={X_TURBINE,X_TCC,X_COUPLING,X_GEAR}; for(unsigned i=0;i<sizeof X/sizeof*X;i++)if(xw[X[i]]<r)xw[X[i]]=r; }
 static void fuel_update(const Car*c){ int s=fuel_src();
@@ -1172,7 +1174,8 @@ static void engine_update(const Car*c){ static double st=-1, lt=-1;
   double a=en_ok<=0?1:1-exp(-dt/EN_TAU);
   en_eff+=(e-en_eff)*a; en_dt+=(dts-en_dt)*a; en_ok=1; en_gear=roll&&d.gear>=1&&d.gear<=6?d.gear:0;
   if(dt>0&&d.nm>0){ int i=(int)(d.nm/EM_NM), j=(int)(d.rpm/EM_RPM); if(i>=EM_R)i=EM_R-1; if(j>=EM_C)j=EM_C-1;
-    em_w[i][j]+=pb*dt; em_f[i][j]+=fk*dt; }
+    if(pok(c,0x05,1)&&c->pid[0x05].b[0]-40>=EM_WARM_C){ em_w[i][j]+=pb*dt; em_f[i][j]+=fk*dt;
+      if(em_f[i][j]>EM_CAP){ double k=EM_CAP/em_f[i][j]; em_w[i][j]*=k; em_f[i][j]*=k; } } }
   if((lt<0||c->t-lt>=60)&&!*f_event){ lt=c->t;
     snprintf(f_event,sizeof f_event,"engine: rpm %.0f mph %.0f 62 %d 63 %.0f 8e %d fuel %.2fg/s eff %.0f%% tcc %d slip %.0f cpl %.0f gear %d",
       d.rpm,isnan(d.mph)?-1:d.mph,pok(c,0x62,1)?c->pid[0x62].b[0]-125:-999,isnan(ref)?-1:ref,pok(c,0x8E,1)?c->pid[0x8E].b[0]-125:-999,gps,e*100,d.tcc,isnan(d.slip)?-1:d.slip,isnan(d.cpl)?-1:d.cpl,d.gear); } }

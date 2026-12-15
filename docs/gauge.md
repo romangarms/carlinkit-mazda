@@ -144,7 +144,11 @@ x 43.4 kJ/g), smoothed over 1 s, on a badge. Colours run in whole points from re
 light green (28%) to green from 34% (this engine's best is about 38%); until 2026-12-14 they were five 6-point bands,
 which painted most cruising cells the same. Under it a map of rpm (500 a column, to 6500) and torque (40 lb-ft a row, to 320): each
 cell is coloured by the efficiency measured there, dark until it has 60 kJ of fuel (a few seconds), and a dot shows
-where the engine is. The map is kept on the stick (`em` lines in `trips.txt`), so it fills in over drives. Idling
+where the engine is. The map is kept on the stick (`em` lines in `trips.txt`), so it fills in over drives.
+Only a warm engine is mapped (coolant `01 05` at 70 C / 158 F or more): warming up it runs rich and with more
+friction, and short trips would drag the town cells down. A cell keeps at most 30,000 kJ of fuel (about 7 minutes
+cruising, `EM_CAP`); past that both totals are scaled down, so new readings keep moving it and the map follows the
+season, the fuel or a new tune within a drive or two. Idling
 reads 0% (no work at the crank); light throttle in town reads low; a steady 2000 rpm with some load reads best.
 Gears: while driving in a known gear (7E1 `22 1E12`), each gear is a numbered disc on the map where it would put
 the engine at this speed and power: rpm by the ratios (3.552, 2.022, 1.452, 1.000, 0.708, 0.599), torque by the same
@@ -163,7 +167,7 @@ Not checked yet: that `01 62` is net of friction. The gauge logs an `engine:` li
 standing in P, `01 62` close to `01 8E` means it is the cylinders' figure, and the efficiency reads high.
 
 Extra reads, also while CarPlay shows: manifold pressure (`01 0B`) 5 times a second (not while BOOST shows, which
-reads its own); about once a second the barometer, torque, friction, rpm, turbine speed, lock-up, coupling and gear;
+reads its own); about once a second coolant, the barometer, torque, friction, rpm, turbine speed, lock-up, coupling and gear;
 5 a second for torque, friction, rpm and the transmission's values while the page shows.
 
 Recommended gear: this car does not offer `01 65` (its answer to `01 60` is `67 18 00 01`), so there is none to show.
