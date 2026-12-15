@@ -159,8 +159,9 @@ Kept because the dead ends save time.
     is drawn again, whatever the old box had beyond the new one is put back from BGY. Screens need no change.
 44. **SHIFT POINTS (2026-12-14)**: the owner asked for a 3D graph of rpm, hp and boost on POWER. Those three are tied
     (hp = torque x rpm), and what they wanted was where to shift: power falls off at the top and 1st and 2nd seem to have
-    a boost cut. POWER's third page learns full-throttle hp per gear and rpm, plots it against mph, and gives the shift
-    rpm where the next gear makes as much power, with each gear's peak boost.
+    a boost cut. BOOST's third page (first put on POWER, moved there the same day) learns full-throttle hp per gear
+    and rpm, plots it against mph, and gives the shift rpm where the next gear makes as much power, with each gear's
+    peak boost.
 
 ## Open questions
 

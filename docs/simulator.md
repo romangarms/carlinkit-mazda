@@ -90,7 +90,7 @@ follows speed and gear (75 mph in 6th is 2130 rpm), shift points rise with the p
 coolant reaches the thermostat after about 3 minutes with oil and transmission behind it, and IAT2 climbs to
 about 110 F after the pulls. It borrows ideas, not data, from Havne's mock drive cycle
 (`core/src/mock_drive_cycle.h` in github.com/erickramer42/havne). That one is a 4.5 L manual drag car and is
-synthetic too. Neither has a real logged drive. The loop passes its gear to the sim (field 20), so POWER and SHIFT POINTS
+synthetic too. Neither has a real logged drive. The loop passes its gear to the sim (field 20), so POWER and BOOST's SHIFT POINTS
 agree with it; with the sliders the gear comes from speed alone. The loop cuts boost to 14 psi in 1st and 2nd (a guess,
 so SHIFT POINTS has a low-gear cut to show). The A/C box answers 7E0 `22 099B`, which nothing shows since FUEL's tips went. Fuel rate (`01 9D`) comes from a made-up efficiency, best near 2200 rpm and lower under
 heavy boost, with friction on top, so FUEL's engine map shows a spread of colours.
