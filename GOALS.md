@@ -80,7 +80,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [ ] Head unit map: run SCAN parked once (sessions, services incl. 23/35 memory read and 34/36/37, seed levels), let the driving sweep reach DONE on SCAN, then read the `head unit:` lines: which routines answer 24 to `31 03`, which values answer or say 33 (locked) in session 03. The aim is the backup/restore that MDARS unlocks, and a memory dump if 23 or 35 opens
 - [ ] Identifier sweeps of the modules SCAN finds, starting with the head unit: the commander knob's touch sensor (shown in Mazda's developer menu, unused by CarPlay) may be a readable value. Sweep with and without a finger on the knob and compare
 - [x] Song banner: title and artist at the top right of our screens for 3 s when the phone's song changes; SETTINGS > BETA > SONG POP-UP, off by default (2026-12-14, simulator)
-- [x] Song banner: car test; out of BETA into DISPLAY (FRAME RATE moved to SYSTEM), on by default, shown 4 s (2026-12-15)
+- [x] Song banner: car test; out of BETA into DISPLAY, whose rows now scroll, on by default, shown 4 s (2026-12-15)
 
 ## Later
 

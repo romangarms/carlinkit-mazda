@@ -1703,6 +1703,7 @@ static const Setting SET[]={
   //  name             on the screen                description under it                                                   note written above it in the file                         default tab live
   { "temps",           "TEMPERATURES AT THE TOP",   "COOLANT, OIL, TRANS AND IAT2 ON EVERY SCREEN BUT BOOST",              "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "CLOCK",                     "THE TIME AT THE TOP OF EVERY SCREEN",                                  "The time at the top of every screen",                                     1, 1, 1 },
+  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS",                  "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 1, 1, FPS_CH },
   { "song_banner",     "SONG POP-UP",               "THE NEW SONG'S TITLE AND ARTIST, TOP RIGHT, FOR 4 S",                "The phone's song title and artist for 4 s when it changes",              1, 1, 1 },
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
@@ -1711,7 +1712,6 @@ static const Setting SET[]={
   { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
   { "developer",       "DEVELOPER MODE",            "RADAR, THE TESTS APPS AND OBD READINGS PER SECOND",                          "Developer mode: RADAR, the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
-  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS",                  "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 3, 1, FPS_CH },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1746,16 +1746,19 @@ static int set_dev(void){ for(int i=0;i<NSET;i++)if(!strcmp(SET[i].key,"develope
 // radar and radar_show count only in developer mode: off there, they read as off (the file keeps their values)
 int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!strcmp(key,SET[i].key))
     return !strncmp(key,"radar",5)&&!set_dev()?0:set_val[i]; return -1; }
-// The screen: tabs along the top (tilt left/right; turning stays within the tab), one row a setting.
+// The screen: tabs along the top (tilt left/right; turning stays within the tab), one row a setting. Three rows show
+// at a time; a tab with more scrolls to keep the selected row in view, with a scroll bar at the right.
 // A press switches an on/off setting. A setting with values (FRAME RATE) is selected by a press: then turning raises
 // or lowers it, in effect at once (the platform reads screen_setting), and a press or Back stores it. A change that
 // only counts from the next start says so.
 static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","RADAR"};
 #define ST_NT (set_dev()?4:3)                                  // the RADAR tab only in developer mode
 #define ST_TW 230                                              // tab width
-static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_ndrawn=-1, st_fdrawn=-1;
+#define ST_VIS 3                                               // rows on the screen at once
+static int st_tab, st_sel, st_top, st_edit, st_drawn[NSET], st_tdrawn=-1, st_ndrawn=-1, st_fdrawn=-1, st_topdrawn=-1;
+static void st_follow(void){ if(st_sel<st_top)st_top=st_sel; if(st_sel>=st_top+ST_VIS)st_top=st_sel-ST_VIS+1; }
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
-static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=0; } for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
+static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=st_top=0; } for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
 static int st_step(int i,int d){ const int*c=SET[i].ch; int k=0; while(c[k]&&c[k]!=set_val[i])k++; if(!c[k])k=0;   // the next value up or down, stopping at the ends
   k+=d; if(k<0)k=0; if(!c[k])k--; return c[k]; }
 static int settings_input(int code){ int o[NSET], n=st_rows(st_tab,o);
@@ -1765,17 +1768,20 @@ static int settings_input(int code){ int o[NSET], n=st_rows(st_tab,o);
     if(code==IN_PRESS||code==IN_BACK){ st_edit=0; pending_action=ACT_SETTINGS; return 1; }
     if(code==IN_HOME){ st_edit=0; pending_action=ACT_SETTINGS; return 0; }                 // stored, and Home still goes home
     return code==IN_RELEASE||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
-  if(code==IN_LEFT||code==IN_TILT_UP){ if(st_sel>0)st_sel--; return 1; }
-  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<n-1)st_sel++; return 1; }
-  if(code==IN_TILT_LEFT){ if(st_tab>0){ st_tab--; st_sel=0; } return 1; }
-  if(code==IN_TILT_RIGHT){ if(st_tab<ST_NT-1){ st_tab++; st_sel=0; } return 1; }
+  if(code==IN_LEFT||code==IN_TILT_UP){ if(st_sel>0)st_sel--; st_follow(); return 1; }
+  if(code==IN_RIGHT||code==IN_TILT_DOWN){ if(st_sel<n-1)st_sel++; st_follow(); return 1; }
+  if(code==IN_TILT_LEFT){ if(st_tab>0){ st_tab--; st_sel=st_top=0; } return 1; }
+  if(code==IN_TILT_RIGHT){ if(st_tab<ST_NT-1){ st_tab++; st_sel=st_top=0; } return 1; }
   if(code==IN_PRESS&&n){ int i=o[st_sel]; if(SET[i].ch)st_edit=1; else { set_val[i]^=1; pending_action=ACT_SETTINGS; } return 1; }
   return code==IN_RELEASE; }
 static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o);
-  if(st_tab!=st_tdrawn||ST_NT!=st_ndrawn){ st_tdrawn=st_tab; st_ndrawn=ST_NT; rect(0,62,W,H-62-40,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
+  if(st_tab!=st_tdrawn||ST_NT!=st_ndrawn){ st_tdrawn=st_tab; st_ndrawn=ST_NT; rect(0,62,W,H-62-40,BG); st_topdrawn=-1;
     for(int t=0;t<ST_NT;t++){ int x=60+t*(ST_TW+20); rrect(x,66,ST_TW,48,10,t==st_tab?VAC:PANEL); text_c(&FONT_SML,x+ST_TW/2,98,ST_TABS[t],t==st_tab?235:150); } }
-  for(int r=0;r<n;r++){ int i=o[r], sel=r==st_sel, ed=sel&&st_edit, nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<4|sel<<1|nx<<2|ed<<3, y=132+r*100;
-    if(k==st_drawn[r])continue; st_drawn[r]=k;
+  if(st_top!=st_topdrawn){ st_topdrawn=st_top; for(int r=0;r<NSET;r++)st_drawn[r]=-1;
+    if(n>ST_VIS){ int ty=126, th=ST_VIS*100-8, bh=th*ST_VIS/n, by=ty+(th-bh)*st_top/(n-ST_VIS);   // the scroll bar
+      rect(W-48,ty,12,th,BG); rrect(W-46,ty,8,th,4,PANEL); rrect(W-46,by,8,bh,4,VAC); } }
+  for(int v=0;v<ST_VIS&&st_top+v<n;v++){ int r=st_top+v, i=o[r], sel=r==st_sel, ed=sel&&st_edit, nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<4|sel<<1|nx<<2|ed<<3, y=132+v*100;
+    if(k==st_drawn[v])continue; st_drawn[v]=k;
     rect(54,y-6,W-108,92,BG); if(sel)rrect(54,y-6,W-108,92,14,ed?AMB:VAC); rrect(60,y,W-120,80,10,PANEL);
     text(&FONT_MED,90,y+40,SET[i].label,sel?235:190); text(&FONT_SML,90,y+70,SET[i].desc,140);
     if(SET[i].ch){ char b[12]; snprintf(b,sizeof b,"%d",set_val[i]); rrect(1060,y+16,130,48,10,ed?AMB:VAC); text_c(&FONT_MED,1125,y+57,b,ed?16:235);

@@ -37,7 +37,7 @@ The dongle mounts the stick at `/mnt/UPAN`.
 `settings.txt` on the stick holds one `name = on` or `name = off` a line (`fps` takes a number). Lines starting with `#` are notes.
 A setting that is missing, or the whole file missing, counts as on, except `developer`, `radar`, and `radar_show`, which count as off. `make_stick.sh` puts the default file there
 and never overwrites it. In the car, the SETTINGS app (tabs DISPLAY, CARPLAY, SYSTEM, and RADAR in developer mode; tilt left/right between them, turn to
-pick a row, press to switch) changes all but `gauge` and rewrites the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
+pick a row, three showing at a time with a scroll bar when a tab has more; press to switch) changes all but `gauge` and rewrites the file; it keeps notes and lines it does not know. If a setting breaks something, edit the file on a computer.
 New features can get a BETA tab while they are tried in the car: off until switched on there, and moved to their
 proper tab, on by default, once proved. None is in beta now (the song pop-up left it on 2026-12-15).
 
