@@ -349,8 +349,8 @@ BOOST resets the peak, and NAV / MEDIA are there for screens to use. The CARPLAY
 to the phone, the same as the call-decline toggle. Call answer/decline, track skip and the talk button
 always go to the phone; holding call-decline is the way back to CarPlay.
 
-With SETTINGS > BETA > SONG POP-UP on (off by default), when the phone's song changes while one of our screens
-shows, a small box with the title and artist sits at the top right, over the header, for 3 s. `mitm` reads them from the phone's now-playing messages
+With SETTINGS > SYSTEM > SONG POP-UP on (the default), when the phone's song changes while one of our screens
+shows, a small box with the title and artist sits at the top right, over the header, for 4 s. `mitm` reads them from the phone's now-playing messages
 (`docs/protocol.md`) and passes them to `gauge`. A song that changes while CarPlay shows brings no banner later.
 
 ## How the pieces fit

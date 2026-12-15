@@ -1707,12 +1707,11 @@ static const Setting SET[]={
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
-  { "radar",           "RADAR DETECTOR",            "CONNECT TO THE RADENSO DS1 (KEY IN ds1key.txt ON THE STICK)",           "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 5, 1 },
-  { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 5, 1 },
+  { "radar",           "RADAR DETECTOR",            "CONNECT TO THE RADENSO DS1 (KEY IN ds1key.txt ON THE STICK)",           "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 4, 1 },
+  { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
   { "developer",       "DEVELOPER MODE",            "RADAR, THE TESTS APPS AND OBD READINGS PER SECOND",                          "Developer mode: RADAR, the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
-  // BETA: new features still being tried in the car, off until switched on, so a broken one is one press from gone
-  { "song_banner",     "SONG POP-UP",               "THE NEW SONG'S TITLE AND ARTIST, TOP RIGHT, FOR 3 S",                "Beta: the phone's song title and artist for 3 s when it changes",        0, 4, 1 },
+  { "song_banner",     "SONG POP-UP",               "THE NEW SONG'S TITLE AND ARTIST, TOP RIGHT, FOR 4 S",                "The phone's song title and artist for 4 s when it changes",              1, 3, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1751,9 +1750,9 @@ int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!s
 // A press switches an on/off setting. A setting with values (FRAME RATE) is selected by a press: then turning raises
 // or lowers it, in effect at once (the platform reads screen_setting), and a press or Back stores it. A change that
 // only counts from the next start says so.
-static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","BETA","RADAR"};
-#define ST_NT (set_dev()?5:4)                                  // the RADAR tab only in developer mode
-#define ST_TW (ST_NT>4?216:230)                                // tab width: five fit across only a little narrower
+static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","RADAR"};
+#define ST_NT (set_dev()?4:3)                                  // the RADAR tab only in developer mode
+#define ST_TW 230                                              // tab width
 static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_ndrawn=-1, st_fdrawn=-1;
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
 static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=0; } for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
@@ -2318,15 +2317,15 @@ void screen_update(const Car*c){ T=c->t; controls_update(c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
   went_update(c); sh_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); radar_lock_places(c); }
 // ---------------------------------------------------------------- song banner
-// SETTINGS > BETA > SONG POP-UP (song_banner). When the phone's song changes while one of our screens shows, its title and artist sit in a small box at the top
-// right, over the header, for 3 s. The screen keeps drawing underneath: before each draw the box's area gets back what
+// SETTINGS > SYSTEM > SONG POP-UP (song_banner). When the phone's song changes while one of our screens shows, its title and artist sit in a small box at the top
+// right, over the header, for 4 s. The screen keeps drawing underneath: before each draw the box's area gets back what
 // the screen last drew there (sb_under), after it that is kept again and the box put back (sb_over), so its blocks
 // change only when it comes and goes. Both lines are FONT_SML, which has every ASCII character ('~' aside: a degree sign).
 #define SB_X 768
 #define SB_Y 0
 #define SB_W 496
 #define SB_H 64
-#define SB_SECS 3
+#define SB_SECS 4
 static uint8_t sb_under[SB_W*SB_H*3/2], sb_over[SB_W*SB_H*3/2]; static int sb_on, sb_seq=-1; static double sb_t, sb_last=-9;
 static void sb_copy(uint8_t*b,int to_screen){ uint8_t*pl[3]={Y,U,V}; int o=0;     // the box's area, Y then U then V
   for(int k=0;k<3;k++){ int s=k?2:1, w=SB_W/s, st=W/s; uint8_t*p=pl[k]+(SB_Y/s)*st+SB_X/s;

@@ -32,8 +32,8 @@ radar = off
 # Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after
 radar_show = off
 
-# Beta: the phone's song title and artist for 3 s when it changes
-song_banner = off
+# The phone's song title and artist for 4 s when it changes
+song_banner = on
 
 # Our screens and the gauges (off: call decline shows a test clip instead)
 gauge = on
