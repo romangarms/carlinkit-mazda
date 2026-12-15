@@ -53,13 +53,14 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] FUEL: compare trip mpg with the car's own figure: 25.1 against 22.8, gallons now times 1.10 (`FUEL_CAL`, 2026-12-08)
 - [ ] FUEL: check the corrected trip mpg against the car over a few more drives
 - [x] FUEL: fewer numbers: LAST column, engine time, average mph and idle gallons dropped (2026-12-08)
-- [x] FUEL: TIPS page (turn the knob): where the fuel went, mpg by speed, and tips: cold engine, low tire, A/C in cool weather and its cost, boost share, mpg by speed, idling (2026-12-08, simulator; car test pending)
+- [x] FUEL: WHERE IT GOES page (turn the knob): this drive's fuel by cruising, boost, idling and drivetrain losses, mpg by speed, and a live pie of where the fuel goes (2026-12-14; replaced the tips)
+- [ ] FUEL: check the pie's `split:` log lines: is `01 62` net of friction (standing in P, is it near `01 8E`?)
 - [ ] FUEL: check on the car that 7E0 `22 099B` reads the A/C (gauge log: first answer), and the 36 psi door sticker
 - [x] POWER: DRIVETRAIN (torque, gear, converter lock-up and slip, rear coupling, four wheel speeds, front/rear split) and POWERTRAIN (air path temperatures and pressures, radiator fan) pages (2026-12-08, simulator; car test pending, requests from OBDb)
 - [x] POWER: wheel speeds at 760 `22 2B06`-`2B09` work (logs/car54-55); shown as rolling tread, not numbers (2026-12-09)
 - [x] POWER: lock-up flag 7E1 `22 1E24` (1 locked) drives LOCKED (logs/car57, right in the car)
 - [x] POWER: rear coupling 7E0 `22 070C`, compressor outlet `0520`, pre-throttle pressure `0496` (logs/car57)
-- [ ] POWER: check the three new readings on a drive: coupling % on launches, FROM THE TURBO after boost, PRE-THROTTLE above BOOST
+- [ ] POWER: check the new readings on a drive: coupling % on launches, FROM THE TURBO after boost
 - [x] POWER: rear diff temperature: nothing answered (761 silent, 7E0 `070D` refused); CAR shows trans fluid instead (2026-12-09)
 - [ ] Outside air: which of 726 / 7E0 / 733 `22 DD05` answers (gauge log `first answer, outside air temp`), and does it match the cluster
 - [x] POWER: the transmission lets go at a standstill in D: turbine rises to ~710 of 750 rpm within 2-4 s, torque and fuel drop (logs/car55, 2026-12-09)
@@ -67,7 +68,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] TIMER: 0-30, 0-60, 60 ft, 1/8 and 1/4 mile from `01 0D` at up to 20/s, every reading kept (2026-12-09, simulator and desk test; car test pending)
 - [ ] TIMER: check the reading rate in the car (developer mode shows OBD/s), and whether the car's `PASCD` speed samples beat OBD
 - [ ] LAPS: GPS lap timer. `mitm` passes the car's NMEA (1/s) to `gauge`; interpolate line crossings. Tracks from TrackAddict QR codes: the text is `TRACKADDICT:` + base32 (`+` as padding) of `TTE1`, a byte (1 = segment, probably), name length, name, then 21-byte points (lat f64, lon f64, heading f32 with -1 = none, a byte, 1 so far). A circuit's QR would confirm the rest
-- [x] CAR: tires (726 `22 D922`-`D929`), oil life, oil temp, coolant, battery volts and charge, fuel and range, mileage, outside, check engine light; CODES opens from it (2026-12-08, simulator; car test pending, requests from OBDb)
+- [x] CAR: tires (726 `22 D922`-`D929`), fuel trim (oil life refused, replaced 2026-12-14), oil temp, coolant, battery volts and charge, fuel and range, mileage, outside, check engine light; CODES opens from it (2026-12-08, simulator; car test pending, requests from OBDb)
 - [ ] CAR: find the oil level request (ENG_OIL_LVL, mm, dipstick 55-78; shop manual SM2565849 reads it engine off with M-MDS, no bytes given). Not in OBDb. A full scan of 7E0 takes 10-15 minutes; shelved. PROBE (the 137 unnamed identifiers a CX-5 answered) ran one pass in car55 (83 answers) and was removed 2026-12-10 without a before-and-after oil change
 - [ ] Oil pressure likely `22 0415` on 7E0 (s16 kPa). Not tried on this car yet
 - [x] TESTS > SCAN: which modules answer on this car. Tester Present to every 11-bit address 700-7FF over raw CAN, ~20 s (2026-12-10, simulator; car test pending)

@@ -91,8 +91,7 @@ coolant reaches the thermostat after about 3 minutes with oil and transmission b
 about 110 F after the pulls. It borrows ideas, not data, from Havne's mock drive cycle
 (`core/src/mock_drive_cycle.h` in github.com/erickramer42/havne). That one is a 4.5 L manual drag car and is
 synthetic too. Neither has a real logged drive. The sim still picks POWER's gear from speed alone, so it can
-disagree with the loop's gear by one. The A/C box and the Outside slider are for FUEL's tips
-(A/C on below 65 F shows one; Coolant under 158 F and Tires under 33 psi do too).
+disagree with the loop's gear by one. The A/C box feeds FUEL's pie (A/C slice).
 
 ## What differs from the car
 

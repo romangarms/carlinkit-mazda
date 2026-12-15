@@ -108,7 +108,7 @@ computer's own figure; this car offers it). Where `9D` is missing it falls back 
 (`01 10`, `01 44`). Gallons are grams / 2820 (gasoline at 0.745 kg/L), times 1.10 (`FUEL_CAL`): on the first
 drive (2026-12-08) the trip read 25.1 mpg against the car's 22.8, and outside mpg tools run high on these cars. Each
 new sample is integrated against the one before, so the totals do not depend on the frame rate. The screen shows
-two columns, TRIP and TANK, with mpg, miles, gallons and coasting miles. Three sets are kept:
+two columns, TRIP and TANK, with mpg, miles and gallons. Three sets are kept:
 
 - TRIP: since the car started. The dongle starts with the car, so this restarts by itself.
 - LAST: the trip before (once it had half a mile, so switching on to sit in the car does not replace it). Not
@@ -128,23 +128,37 @@ the range read 168 miles at half a tank against about 120 at the 19 mpg being dr
 and fuel level once a second **also while CarPlay shows**, so the totals cover the whole drive. That is the
 first time the gauge asks the car anything while hidden; `fuel_background = off` (SETTINGS, or `settings.txt`) stops it.
 
-FUEL has two pages; turning right shows the second, left the first. The second, TIPS, shows where this drive's fuel went
-(cruising, under boost, idling: they add up to the trip's gallons) and mpg in five speed bands (40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted) on the left, and one
-tip on the right: a headline and a line or two. Tips change every 10 s; tilting down or up shows the next or previous one, stopping at the last and the first. While there are
-tips, the first page's bottom line says how many. Simulator only so far (2026-12-08). The tips:
+FUEL's first page also has the mpg of each minute of the trip, newest at the right, on a 0-60 mpg scale; green at
+or above the trip's average, amber below. Coasting miles were dropped on 2026-12-14 (older `trips.txt` lines with
+the sixth figure still load).
 
-- Engine still warming up (coolant under 70 C / 158 F). While standing over 30 s: driving warms it faster than idling.
-- A low tire: 3 psi or more under the door sticker's 36 (`TIRE_PSI`).
-- A/C on below 65 F outside. The A/C is 7E0 `22 099B` (0 off, 1 on), listed by OBDb for the 2023 Mazda 3 but not
-  yet seen on this car; the gauge log shows its first answer, or that it was refused.
-- Share of the drive's fuel burnt under boost, from 25% on (manifold pressure above the barometer).
-- MPG by speed band on this drive, when a band of 60 mph and up is 2 mpg or more worse than a slower one (2 miles in each).
-- Share of the drive's fuel spent idling, from 15% on.
-- What the A/C costs, in gallons an hour: fuel rate standing still with a warm engine, A/C on against off, 30 s of each.
+FUEL has two pages; turning right shows the second, left the first. The second, WHERE IT GOES, replaced the tips on
+2026-12-14 (the owner did not find them useful). Left: where this drive's fuel went, as a bar and percents. Standing
+still is IDLING; on the move, the share the drivetrain lost (see below) is DRIVETRAIN, and the rest is BOOST (manifold
+above the barometer by 0.5 psi) or CRUISING. They add up to the trip's gallons. Under it, mpg in five speed bands
+(40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). Right: a pie of where the fuel goes now, smoothed
+over 2 s and redrawn at most once a second. NO FUEL while the engine computer cuts fuel coasting in gear.
 
-For the tips the gauge also reads, while CarPlay shows: manifold pressure (`01 0B`) 5 times a second (not while BOOST
-shows, which reads its own), the A/C every 3 s or so, coolant every 10 s, outside air and barometer every minute and the
-tires every 2 minutes. About 6 more readings a second.
+How the pie shares out the fuel rate (`split_update` in `tools/screens.c`):
+
+- ENRICHMENT: fuel a rich mixture does not burn, 1 - commanded lambda (`01 44`), mostly under boost where it cools
+  the engine. The rest is shared by the power it makes.
+- ENGINE: friction, `01 8E` (% of the reference torque `01 63`; 30 Nm if missing). What keeping the engine turning costs.
+- ALTERNATOR and A/C: estimates, 0.6 kW always and 2 kW while 7E0 `22 099B` says the compressor is on. Nothing on
+  this car measures them: the body module refuses the battery current (`22 402B`, logs/car83 and car90).
+- CONVERTER: crank power after the belt times slip / rpm (rpm minus turbine speed 7E1 `22 1E13`), nothing while
+  7E1 `22 1E24` says locked. Standing in gear it is everything after the belt; standing in P or N that goes to ENGINE.
+- AWD: 10% of what the rear coupling sends back (the DRIVETRAIN page's share estimate): the transfer gear and rear
+  diff are two hypoid sets, plus the coupling's slip.
+- WHEELS: the rest, the gearbox's own losses included.
+
+Crank power is the engine computer's torque `01 62` x `01 63` x rpm. Not checked yet: that `01 62` is net of
+friction. If it is the cylinders' figure, ENGINE is counted twice. The gauge logs a `split:` line every 60 s with the
+raw values; standing in P, `01 62` close to `01 8E` means it is the cylinders'.
+
+Extra reads, also while CarPlay shows: manifold pressure (`01 0B`) 5 times a second (not while BOOST shows, which
+reads its own); about once a second the barometer, lambda, torque, friction, rpm, the A/C, turbine speed, lock-up,
+coupling and gear; 5 a second for torque, friction, rpm and the transmission's values while the page shows.
 
 Recommended gear: this car does not offer `01 65` (its answer to `01 60` is `67 18 00 01`), so there is none to show.
 It does offer `01 A4`, the gear actually engaged.
@@ -160,7 +174,7 @@ car. The first answer to each is logged
 | Tire pressure FL, FR, RL, RR | `22 D922`-`D925` at the body module 726 (answers 72E) = A/5 psi; 254, 255 = no reading | not tried. The CX-5's body module does not answer them, so expect `--`. The gauge adds an adapter filter for 726 the first time |
 | Tire temperature | `22 D926`-`D929` at 726 = A - 50 C | not tried |
 | Oil level | ENG_OIL_LVL in mm, the same scale as the dipstick (2.5: ~55 min, ~78 max; 2.0: ~49, ~67). Shop manual SM2565849 reads it with ignition on, engine off, through Mazda's M-MDS. The sensor is wired to the engine computer, so 7E0 | **identifier unknown**; not in OBDb, and the manual gives no bytes. PROBE (removed 2026-12-10, see history) did not find it. CAR leaves the tile out until it is found; then it says ENGINE ON while rpm > 0, and OUTSIDE drops off (8 slots) |
-| Oil life | `22 054B` at 7E0 = A % | not tried; the CX-5 does not answer it |
+| Fuel trim | `01 07` long term, `01 06` now, (A-128)/1.28 % | the engine computer's learnt fuel correction; past about +-10% points to a leak, a sensor or an injector. Took OIL LIFE's tile on 2026-12-14: 7E0 `22 054B` is refused (code 31, logs/car83 and car90) and this car has no oil life |
 | Oil temperature | `22 1310` at 7E0 | verified |
 | Oil pressure | `22 0415` at 7E0 = (A*256+B)/100 bar, shown in psi under the oil temperature | not tried; answers on the CX-5 |
 | Battery | volts `22 402A` at 726 = (A*256+B)/1000, else `01 42`; charge `22 4028` at 726 = A %; current `22 402B` at 726 = (A<<16\|B<<8\|C)/1000 - 2000 A | not tried; 4027-402B answer at the body module on the CX-5 (4028 was asked at 7E0 before). Which sign is charging: see the first log |
@@ -227,7 +241,7 @@ on coloured badges and the pipes take the same colours:
   bumper sensor, searched for at 726 `22 DD05` (body module, which the sensor is wired to), 7E0 `DD05`, 733 `DD05`,
   each A - 40 C (Ford's identifier; the cluster 720 refuses it). Until one answers, `01 46`, which on this car
   stays near the intake temperature and well above the cluster's outside figure (2026-12-09). CAR's OUTSIDE tile and
-  FUEL's tips use the same value.
+  FUEL's tips used the same value.
 - Charge air: green under 105 F (where the engine starts pulling timing), amber, red above 130 F (where the
   air-to-water intercooler's pump runs at its maximum). FROM THE TURBO: compressor outlet, 7E0 `22 0520` = A - 40 C
   (58-64 C cruising in a warm engine bay, 87 C after 13 psi, logs/car57).
@@ -240,10 +254,8 @@ with the water-cooled intercooler built in -> IAT No.2 (`01 68` sensor 2, interc
 keeps a front intercooler ahead of the throttle because that fits the screen; the order of the readings is what matters.
 - The turbo's wheel turns green while there is boost (`01 87` minus `01 33`); in vacuum it stands still. The boost badge is green to 18 psi,
   amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), red above.
-- Throttle: opening `01 11` (the plate turns with it, the % beside it). PRE-THROTTLE is the pressure before the
-  throttle (what the turbo makes): 7E0 `22 0496` = A kPa absolute, minus the barometer. It sits at the barometer in
-  vacuum and tops the manifold under boost (201 kPa with 169 in the manifold, logs/car57). The manifold itself is the
-  BOOST badge at the turbo, so it is not repeated here.
+- Throttle: opening `01 11` (the plate turns with it, the % beside it). PRE-THROTTLE (7E0 `22 0496`, the pressure
+  before the throttle) was removed on 2026-12-14: it read like boost plus a little and told the owner nothing.
 - Engine torque and hp, catalyst `01 3C`, coolant `01 05`, fan duty `22 03B9` (answers on the CX-5).
 
 Dropped on 2026-12-08: airflow, boost target, wastegate duty.

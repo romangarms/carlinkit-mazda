@@ -143,6 +143,10 @@ Kept because the dead ends save time.
     HUD and head unit held only part numbers, serials and versions, and none knows service 24. The 720 and 7B2
     probes were removed. SCAN now maps the head unit's sessions, services and seed levels parked (~10 s); its routines
     and values are swept in the background while driving, resumed from trips.txt, since 50 minutes parked was too long.
+41. **FUEL tips out, a fuel pie in (2026-12-14)**: the owner did not find the tips useful. FUEL's second page now
+    shows a live pie of where the fuel goes (wheels, engine friction, enrichment, alternator, A/C, converter slip,
+    AWD), and the drive's bar gained a DRIVETRAIN share. Coasting miles, POWER's PRE-THROTTLE and CAR's OIL LIFE
+    (refused by this car) went; CAR shows the fuel trim in its place.
 
 ## Open questions
 

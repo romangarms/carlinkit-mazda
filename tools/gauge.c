@@ -535,7 +535,7 @@ static int demo_pid(int p,double t,uint8_t*b){ double rpm=1800+1400*sin(t*0.4)+3
 static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
   for(int i=0;i<X_COUNT;i++){ if(!XREQ[i].did)continue; Pid*d=&E.x[i]; d->t=t; d->n=1;
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=(uint8_t)(178+i-X_TIRE_FL); else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=(uint8_t)(72+mph/10);
-    else if(i==X_OIL_LIFE)d->b[0]=62; else if(i==X_BATT_SOC)d->b[0]=84; else if(i==X_OIL_LEVEL)d->b[0]=71;
+    else if(i==X_BATT_SOC)d->b[0]=84; else if(i==X_OIL_LEVEL)d->b[0]=71;
     else if(i==X_OIL_P){ w16(d->b,290+(int)(60*sin(t*0.3))); d->n=2; }                          // about 45 psi
     else if(i==X_BATT_V){ w16(d->b,14200); d->n=2; }
     else if(i==X_BATT_I){ int a=2000000+(int)(6000*sin(t*0.1)); d->b[0]=a>>16; d->b[1]=a>>8; d->b[2]=a; d->n=3; }

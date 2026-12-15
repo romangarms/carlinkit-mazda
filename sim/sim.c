@@ -73,7 +73,6 @@ static void power_x(int i,Pid*d,double kpa,double load,double iat,double cool){
   case X_WH_FR: case X_WH_RR: case X_WH_RL: d->b[0]=(uint8_t)clampi(kmh,0,255); d->n=1; break;
   case X_BOOST_AIR_T: d->b[0]=(uint8_t)clampi(comp+40,0,255); d->n=1; break;              // 0520
   case X_CAC_T: w16(d->b,(int)((iat+40)*64)); break;
-  case X_TIP: d->b[0]=(uint8_t)clampi(fmax(kpa+3,100),0,255); d->n=1; break;             // 0496; near the barometer in vacuum
   case X_MCT: d->b[0]=(uint8_t)clampi(iat+5,0,255); d->n=1; break;
   case X_OUT_T: d->b[0]=(uint8_t)clampi((out_f-32)*5/9+40,0,255); d->n=1; break;
   case X_FAN: w16(d->b,(int)((cool>100?60:0)*13107/40)); break;
@@ -139,7 +138,7 @@ static void fill(double t){
     case 0x6C: SETB(p,0x03,clampi(thr*2.5,0,255),clampi(thr*2.45,0,255),0,0); break;
     case 0x6D: SETB(p,0x03,W16(rail),W16(rail-8*w),0,0,0,0,0,0); break;
     case 0x87: SETB(p,0x01,W16(kpa*32),0,0); break;
-    case 0x8E: SETB(p,clampi(125-12-4*w2,0,255)); break;
+    case 0x8E: SETB(p,clampi(125+12+4*w2,0,255)); break;
     case 0x9D: SETB(p,W16(maf/14.7/0.02*(car.boost_psi>12?1.2:1)),W16(maf/14.7/0.02)); break;
     case 0x9E: SETB(p,W16(maf*1.07*3.6*5)); break;
     default: SETB(p,0); break;
@@ -159,7 +158,6 @@ static void fill(double t){
     if(i>=X_TIRE_FL&&i<=X_TIRE_RR)d->b[0]=clampi((tire_psi+tire_off[i-X_TIRE_FL]+0.05*w2)*5,0,253);
     else if(i>=X_TTEMP_FL&&i<=X_TTEMP_RR)d->b[0]=clampi(21+mph/10+i-X_TTEMP_FL+50,0,253);
     else if(i==X_OIL_LEVEL)d->b[0]=71;
-    else if(i==X_OIL_LIFE)d->b[0]=62;
     else if(i==X_BATT_SOC)d->b[0]=clampi(rpm>0?86:78,0,100);
     else if(i==X_BATT_V){ int v=rpm>0?14300:12400; d->b[0]=v>>8; d->b[1]=v&255; d->n=2; }
     else if(i==X_BATT_I){ int a=2000000+(rpm>0?4200:-1800); d->b[0]=a>>16; d->b[1]=a>>8; d->b[2]=a; d->n=3; }
