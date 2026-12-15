@@ -420,6 +420,12 @@ shows, a small box with the title and artist sits at the top right, over the hea
   filter for 784 next to its own requests (1 a pass while our screen shows, 3 while hidden). Where it is goes into
   trips.txt as a `husweep` line every 30 s, so each drive goes on from the last; SCAN shows the percentage, bottom
   right. At ~22 ms a request, expect a few hours of driving. Logged as `head unit: ...`.
+  car90 (2026-12-14, parked): session 03 opens (`50 03 00 32 01 f4`), 04-7E do not. Services in both sessions: only
+  `10 19 22 27 31 3E`; `23 35` (memory read), `2E` (write), `34 36 37` (flashing) and `2F` are all "not supported".
+  Security level 23 gives a seed in session 03 (in the default session 27 says 7F); 27/2B/2F say 24, the rest 7E.
+  The sweep so far (car84): no routine answers `31 03` (all 31, a few 12/24); values `0202`, `032B`, `D100`, `D111`
+  answer one byte each. From car84 to car92 it sat at `22 D901`: no answer and no Tester Present after it, retried
+  every 20 s for ever. Since 2026-12-15 the retry waits 2 s (a long answer) and an id silent 3 times is skipped.
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`

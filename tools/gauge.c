@@ -420,7 +420,7 @@ static int scan_probe(void){ uint8_t a[64]; char hx[200]; int i=0; while(i<E.sca
 // because every request restarts its 5 s timer; after a gap it is asked again. If the head unit will not open 03
 // (it may refuse while moving) the sweep uses the default session after 20 tries. An id that gets no answer twice is
 // skipped only if Tester Present still answers (else the head unit is asleep and the same id is asked later).
-static int hb_stage, hb_next, hb_sess=3, hb_hits[2], hb_dirty, hb_try, hb_refuse03, hb_first=-1, hb_same=1, hb_logged; static double hb_wait, hb_last;
+static int hb_stage, hb_next, hb_sess=3, hb_hits[2], hb_dirty, hb_try, hb_refuse03, hb_first=-1, hb_same=1, hb_logged, hb_mute; static double hb_wait, hb_last;
 static void hb_pub(void){ E.hu_sweep=hb_stage>=2?1000:(int)(((long)hb_stage*65536+hb_next)*1000/131072); }
 static void hb_load(const char*s){ const char*p=strstr(s,"\nhusweep "); if(!p&&!strncmp(s,"husweep ",8))p=s-1;
   if(p&&sscanf(p+9,"%d %x %d %d %d",&hb_stage,&hb_next,&hb_sess,&hb_hits[0],&hb_hits[1])==5){ if(hb_stage<0||hb_stage>2||hb_next<0||hb_next>0xFFFF)hb_stage=hb_next=0;
@@ -428,7 +428,7 @@ static void hb_load(const char*s){ const char*p=strstr(s,"\nhusweep "); if(!p&&!
   hb_pub(); }
 static int hb_save(char*b,int max){ return snprintf(b,max,"# head unit sweep (gauge.c hu_bg): stage next-id session routines-found values-found\nhusweep %d %04X %d %d %d\n",hb_stage,hb_next,hb_sess,hb_hits[0],hb_hits[1]); }
 static int hb_req(const uint8_t*q,int qn,uint8_t*a,int ms){ int n=obd_to(0x784,0x78C,q,qn,a,ms); if(n==-9)lost(); else hb_last=now(); return n; }
-static void hb_advance(void){ hb_next++; hb_try=0; hb_dirty=1;
+static void hb_advance(void){ hb_next++; hb_try=0; hb_mute=0; hb_dirty=1;
   if(hb_next<=0xFFFF){ hb_pub(); return; }
   LOG("head unit sweep: %s done, %d answered",hb_stage==0?"routines":"values",hb_hits[hb_stage]);
   hb_stage++; hb_next=0; hb_first=-1; hb_same=1; hb_pub();
@@ -442,10 +442,12 @@ static void hu_bg(int k){ uint8_t a[64];
       if(++hb_refuse03>=20||a[0]==0x12||a[0]==0x11){ hb_sess=1; hb_dirty=1; LOG("head unit sweep: going on in the default session"); } else { hb_wait=now()+15; return; } } }
   for(int j=0;j<k&&hb_stage<2;j++){ uint8_t q[4]; int qn=0, svc=hb_stage==0?0x31:0x22;
     q[qn++]=(uint8_t)svc; if(svc==0x31)q[qn++]=3; q[qn++]=(uint8_t)(hb_next>>8); q[qn++]=(uint8_t)hb_next;
-    int n=hb_req(q,qn,a,100); if(n==-9)return;
+    int n=hb_req(q,qn,a,hb_try?2000:100); if(n==-9)return;                                       // the retry waits for a long multi-frame answer
     if(n==-1){ if(++hb_try<2){ hb_last=0; hb_wait=now()+1; return; }
       const uint8_t tp[2]={0x3E,0x00}; int t=hb_req(tp,2,a,150); if(t==-9)return;
-      if(t==-1){ hb_try=0; hb_last=0; hb_wait=now()+20; return; }                               // asleep: the same id later
+      if(t==-1&&++hb_mute<3){ LOG("head unit: %02X %04X -> no answer, and none to Tester Present after it; again in 20 s",svc,hb_next);
+        hb_try=0; hb_last=0; hb_wait=now()+20; return; }                                          // asleep: the same id later
+      if(t==-1){ LOG("head unit: %02X %04X -> silent 3 times, Tester Present too; skipped",svc,hb_next); hb_advance(); continue; }  // car84-92 stuck at 22 D901 this way
       LOG("head unit: %02X %04X -> no answer",svc,hb_next); hb_advance(); continue; }
     if(n==-3){ int c=a[0];
       if(c==0x7F||c==0x7E){ hb_last=0; if(hb_sess==1){ hb_advance(); continue; } return; }    // not in this session: 03 lapsed, asked again next pass
