@@ -9,6 +9,7 @@
 //         [-screen name  start on that screen]  [-parked  demo: the car stands still]  [-nomb  no unchanged-block hints to x264]
 //         [-pace  with -o: keep to -f frames a second, as when shown (to load the CPU like the car at the desk)]
 //         [-nofast  x264's own path for unchanged blocks]  [-fastcheck  with -o: encode each frame both ways and compare]
+//         [-turn n  with -o: turn the knob every n frames, 4 right then 4 left (what a menu costs while it moves)]
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
 // Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
@@ -621,7 +622,7 @@ static x264_t*enc; static x264_picture_t pic; static int have_pic, fn_bits=12, p
 // frame walking 2400 blocks it will skip; with the fast path a still screen encodes in 13 ms, BOOST in 16 instead of
 // 36 (dongle, 2026-12-15). The stream is byte for byte the same. -nofast turns it off; -fastcheck (with -o) opens a
 // second encoder without it, compares every frame and writes that encoder's stream next to the first (.nofast).
-static x264_t*enc2; static int fast_on=1, fastcheck; static long fc_n, fc_bad; static FILE*fc_f;
+static x264_t*enc2; static int fast_on=1, fastcheck, turn; static long fc_n, fc_bad; static FILE*fc_f;
 // Unchanged blocks. Most frames change a few numbers and a bar, yet x264 would analyse all 2400 macroblocks. The
 // screen code marks every 16x16 block it draws into (screen_dirty); the others are flagged X264_MBINFO_CONSTANT
 // (x264's analyse.b_mb_info) and x264 codes them as skipped without looking at them, provided the predicted motion
@@ -953,7 +954,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc){ fps=atof(argv[++i]); fps_arg=1; } else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-tw")&&i+1<argc)trips_w=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
-    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1; else if(!strcmp(argv[i],"-pace"))pace=1; else if(!strcmp(argv[i],"-nofast"))fast_on=0; else if(!strcmp(argv[i],"-fastcheck"))fastcheck=1;
+    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1; else if(!strcmp(argv[i],"-pace"))pace=1; else if(!strcmp(argv[i],"-nofast"))fast_on=0; else if(!strcmp(argv[i],"-fastcheck"))fastcheck=1; else if(!strcmp(argv[i],"-turn")&&i+1<argc)turn=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-doom")&&i+1<argc)doom_prog=argv[++i]; else if(!strcmp(argv[i],"-wad")&&i+1<argc)doom_wad=argv[++i]; }
   { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge
     if(sl){ snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); snprintf(ds,sizeof ds,"%.*s/desk.sh",(int)(sl-argv[0]),argv[0]); } else { strcpy(dp,"/tmp/doom"); strcpy(ds,"/tmp/desk.sh"); }
@@ -980,7 +981,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
           if(!enc||b[0]!=fn_bits||b[1]!=poc_bits){ if(enc_open(b[0],b[1])){ sleep(1); continue; } }
           // shown again means mirroring is over (or never started): MIRROR must not still say "stopping CarPlay"
           if(!strcmp(screen_name(),"mirroring"))screen_select("mirroring");
-          running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; LOG("shown"); }
+          running=1; need_key=1; st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; st_draw=0; st_marked=0; LOG("shown"); }
         else if(c=='P'){ if(running)LOG("hidden"); running=0; }
         else if(c=='K')need_key=1;
         else if(c=='N'){ LOG("injector: no AirPlay receiver is running, so CarPlay was not stopped"); screen_mirror_refused(); }
@@ -998,6 +999,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
         continue; }
     }
     double fs=now();
+    if(fo&&turn>0&&frame&&frame%turn==0){ int k=frame/turn; screen_input(k%8<4?IN_RIGHT:IN_LEFT); act(screen_action()); }
     tick(1);
     doom_frame(1);
     { double d0=now(); screen_draw(&view); st_draw+=now()-d0; }
@@ -1015,7 +1017,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
     frame++;
     if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s in %.1f s (%.1f frames/s), %.1f ms per frame to draw, %.1f to mark, %.1f to encode; %.0f%% of blocks marked, %.0f%% unchanged%s; %ld blocks changed unmarked%s%s",frame,out,now()-run_t0,frame/(now()-run_t0),st_draw/st_n*1000,st_cmp/st_n*1000,st_enc/st_n*1000,100.0*st_marked/st_n/(MBW*MBH),100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)",fastcheck?(fc_bad?"; FASTCHECK: frames differ":"; fastcheck: all frames identical"):fast_on?"":" (-nofast)"); if(fastcheck){ LOG("fastcheck: %ld of %ld frames differ",fc_bad,fc_n); if(fc_f)fclose(fc_f); } return 0; }
     // the OBD thread's counters are read without the lock: only for this log line
-    if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each (%.0f%% of blocks unchanged); boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,100.0*st_static/st_n/(MBW*MBH),view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; }
+    if(!fo&&now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each (%.0f%% of blocks unchanged); boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,100.0*st_static/st_n/(MBW*MBH),view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; st_draw=0; st_marked=0; }
     double left=fs+1.0/fps-now(); if(left>0&&(!fo||pace))usleep((useconds_t)(left*1e6));
   }
 }

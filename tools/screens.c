@@ -1895,7 +1895,7 @@ static const Setting SET[]={
   //  name             on the screen                description under it                                                   note written above it in the file                         default tab live
   { "temps",           "Temperatures at the top",   "Coolant, oil, transmission and intake air, top right on every screen.", "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "Clock",                     "The time at the top of every screen.",                                  "The time at the top of every screen",                                     1, 1, 1 },
-  { "fps",             "Frame rate",                "Frames a second on our screens. Lower it if CarPlay audio stutters.",   "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 1, 1, FPS_CH },
+  { "fps",             "Frame rate",                "Frames a second on our screens. Lower it if CarPlay audio stutters.",   "Frames a second on our screens: 10, 15, 20, 25 or 30", 20, 1, 1, FPS_CH },
   { "song_banner",     "Song pop-up",               "The new song's title and artist, top right, for 4 seconds.",           "The phone's song title and artist for 4 s when it changes",              1, 1, 1 },
   { "nav_fix",         "Navigation fix",            "Keeps CarPlay directions running when the car tries to take over.",     "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AirPlay receiver",          "Shows up as Mazda Mirror on the phone, for the Mirror app.",            "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
