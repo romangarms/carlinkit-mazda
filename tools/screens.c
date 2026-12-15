@@ -1326,17 +1326,16 @@ static int badge(const Font*f,int x,int yb,const char*s,Col c,int right){ int me
 static void shaft(int x,int y,int w,int h,int dir,int on,Col c){ int len=w>h?w:h, ph=(int)fmod(T*80,24); if(dir<0)ph=23-ph;
   rect(x,y,w,h,on?PANEL:OFF); if(!on)return;
   for(int k=ph-24;k<len;k+=24){ int a=k<0?0:k, b=k+12>len?len:k+12; if(b<=a)continue; if(w>h)rect(x+a,y,b-a,h,c); else rect(x,y+a,w,b-a,c); } }
-// icons, about 64 px across, centred on cx,cy
-static void ic_engine(int cx,int cy,Col c){ rect(cx-30,cy-26,52,9,c); for(int k=0;k<4;k++)rect(cx-27+k*12,cy-15,8,6,c);   // valve cover, coils
-  rect(cx-28,cy-9,48,28,c); rect(cx-22,cy+19,36,9,c); disc(cx+27,cy+6,10,c); disc(cx+27,cy+6,4,PANEL); }       // block, oil pan, pulley
-static void ic_gear(int cx,int cy,Col c){ for(int k=0;k<10;k++){ double a=k*M_PI/5; rect(cx+(int)(25*cos(a))-5,cy+(int)(25*sin(a))-5,10,10,c); }
-  disc(cx,cy,23,c); disc(cx,cy,8,PANEL); }
-static void ic_converter(int cx,int cy,Col c,int locked){ disc(cx,cy,28,c); disc(cx,cy,19,PANEL); disc(cx,cy,9,c);
-  if(locked){ rect(cx-30,cy-4,60,8,c); rect(cx-4,cy-30,8,60,c); } }                        // locked: the lock-up clutch joins the two halves
-static void ic_clutch(int cx,int cy,Col c,int engaged){ int gap=engaged?1:6, w=6*6+5*gap; rect(cx-36,cy-3,72,6,METAL);   // plates on a shaft
-  for(int k=0;k<6;k++)rect(cx-w/2+k*(6+gap),cy-(k&1?20:26),6,k&1?40:52,k&1?METAL:c); }
-static void ic_diff(int cx,int cy){ disc(cx,cy,27,METAL); disc(cx,cy,19,DARK); disc(cx,cy,12,METAL); disc(cx,cy,5,DARK);
-  for(int k=0;k<8;k++){ double a=k*M_PI/4; rect(cx+(int)(23*cos(a))-2,cy+(int)(23*sin(a))-2,4,4,DARK); } }
+// icons, about 64 px across, centred on cx,cy: outlines, as the menus' icons
+static void ic_engine(int cx,int cy,Col c){ aa_rbox(cx-30,cy-26,52,9,2,3,c); for(int k=0;k<4;k++)aa_line(cx-23+k*12,cy-15,cx-23+k*12,cy-10,3,c);   // valve cover, coils
+  aa_rbox(cx-28,cy-9,48,28,3,3,c); aa_rbox(cx-22,cy+19,36,8,2,3,c); aa_ring(cx+27,cy+6,8,3,c); }                     // block, oil pan, pulley
+static void ic_gear(int cx,int cy,Col c){ double p[66]; gear_pts(cx,cy,18,26,p); aa_poly(p,33,3,c); aa_ring(cx,cy,8,3,c); }
+static void ic_converter(int cx,int cy,Col c,int locked){ aa_ring(cx,cy,26,3,c); aa_ring(cx,cy,10,3,c);
+  if(locked){ aa_line(cx-28,cy,cx+28,cy,4,c); aa_line(cx,cy-28,cx,cy+28,4,c); } }                           // locked: the lock-up clutch joins the two halves
+static void ic_clutch(int cx,int cy,Col c,int engaged){ int gap=engaged?1:6, w=6*6+5*gap; aa_line(cx-36,cy,cx+36,cy,3,METAL);   // plates on a shaft
+  for(int k=0;k<6;k++){ int x=cx-w/2+k*(6+gap)+3, hh=k&1?20:26; aa_line(x,cy-hh,x,cy+hh,k&1?2:4,k&1?METAL:c); } }
+static void ic_diff(int cx,int cy){ aa_ring(cx,cy,25,3,METAL); aa_ring(cx,cy,11,3,METAL);
+  for(int k=0;k<8;k++){ double a=k*M_PI/4; aa_dot(cx+18*cos(a),cy+18*sin(a),2,METAL); } }
 // an icon box: title across the top, the icon at the left, a medium value (and a small unit after it) and a small line
 // to the right of the icon. Redrawn only when something in it changed.
 enum { IC_NONE, IC_ENGINE, IC_GEAR, IC_CONV, IC_CONV_LOCKED, IC_CLUTCH, IC_CLUTCH_ON };
@@ -1495,8 +1494,8 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
       text(&FONT_SML,x+22,y+30,"SPLIT",150); text_r(&FONT_SML,x+w-14,y+30,r,isnan(d.mph)?110:220);
       if(rs<0)rect(bx,y+44,bw,34,OFF);
       else { int fw=(int)(bw*(1-rs)); char p[16]; rect(bx,y+44,fw,34,fc); rect(bx+fw,y+44,bw-fw,34,rs>0.005?AMB:OFF);
-        snprintf(p,sizeof p,"FRONT %.0f%%",(1-rs)*100); text(&FONT_SML,bx+10,y+69,p,16);
-        snprintf(p,sizeof p,bw-fw>130?"REAR %.0f%%":"%.0f%%",rs*100); text_r(&FONT_SML,bx+bw-10,y+69,p,rs>0.005?16:200); }
+        snprintf(p,sizeof p,"FRONT %.0f%%",(1-rs)*100); text(&FONT_SML,bx+10,y+69,p,245);   // white on the red (or blue) front
+        snprintf(p,sizeof p,bw-fw>130?"REAR %.0f%%":"%.0f%%",rs*100); text_r(&FONT_SML,bx+bw-10,y+69,p,rs<=0.005?200:bw-fw>130?16:245); }   // dark on a wide amber rear
       text(&FONT_SML,bx,y+106,sl,170); text_r(&FONT_SML,bx+bw,y+106,sr,170); } }
   // the coupling
   if(!isnan(d.cpl))snprintf(b,sizeof b,"%.0f",d.cpl); else strcpy(b,"--");
