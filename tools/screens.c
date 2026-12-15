@@ -288,7 +288,7 @@ static void line_icon(int ic,double cx,double cy,double s,double sw,Col c){
   } }
 
 // ---- the header: the four temperatures and the clock, top right (a list has its own title, an app header_static's),
-// grey on black: the icon red from the warm limit, dim while too cold for a full-boost pull. Every screen has it;
+// the icons coloured as TLIM says: blue too cold for a full-boost pull, grey ready, amber warm, red stop. Every screen has it;
 // BOOST's first page shows its own temperatures, so there it gives the reading rate or why there is no data.
 static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]={0};
   int clk=c->clock_ok&&screen_setting("clock")!=0, tmp=c->have&&hdr_temps&&screen_setting("temps")!=0;
@@ -304,7 +304,7 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
     if(*st)text_r(&FONT_TXT,x,46,st,154); return; }
   for(int i=T_COUNT-1;i>=0;i--){ if(c->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d~",c->tile[i]);
     text_r(&FONT_TXT,x,46,b,c->tile[i]==NOVAL?106:lv[i]>=2?255:216); x-=text_w(&FONT_TXT,b)+22;
-    hdr_icons(i,x,37,lv[i]<=0?grey(106):lv[i]>=2?MREDH:grey(190),BLK); x-=30; } }
+    hdr_icons(i,x,37,lv[i]<0?grey(106):lv[i]==0?VAC:lv[i]==1?grey(190):lv[i]==2?AMB:RED,BLK); x-=30; } }
 
 // ---- the list: title and rule top left, up to LS_VIS rows, the arc right of them (a red piece on it shows which part
 // of a longer list is in view), and the pane right of the arc, centred on PX

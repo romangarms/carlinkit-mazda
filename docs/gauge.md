@@ -30,7 +30,7 @@ the top right for OBD readings per second, shown only in developer mode; why the
 about every 2 s while a screen other than BOOST shows (`W_TEMPS`). Colours, F, with 3 F of give so a value on a
 limit does not flicker (`TLIM` in `tools/screens.c`):
 
-| | Blue on BOOST, dim in the header (too cold for a full-boost pull) | Grey (ready; all grey = go) | Amber (getting warm; red in the header) | Red (stop) |
+| | Blue (too cold for a full-boost pull) | Grey (ready; all grey = go) | Amber (getting warm) | Red (stop) |
 |---|---|---|---|---|
 | Coolant | under 160 (the thermostat opens about 180-195) | | from 220 (the cluster's needle starts to move) | from 235 |
 | Oil | under 170 | | from 250 | from 270 |
