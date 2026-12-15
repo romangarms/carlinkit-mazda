@@ -180,6 +180,11 @@ Kept because the dead ends save time.
 47. **No fades (2026-12-15)**: screen changes dipped through black and the list's selection cross-faded, a few frames
     each, done once in `screen_draw` with two frame copies (1.8 MB). At 20 fps on the dongle they looked slow and
     stuttery in the car, so they were taken out; everything changes at once.
+48. **x264 fast path for unchanged blocks (2026-12-15)**: car logs showed 20 frames/s was never reached (16-18.5);
+    a profile on the dongle put the cause in x264, which spent ~31 ms walking 2400 blocks it then skipped, not in
+    our drawing (1-5 ms). `tools/x264-fastskip.patch.py` skips them past the encoder; the stream is unchanged byte
+    for byte (`-fastcheck`). A first version also skipped each row's first block and changed later blocks' motion
+    search, which `-fastcheck` caught at once. Still screens 33 -> 13 ms a frame, BOOST 36 -> 16.
 
 ## Open questions
 

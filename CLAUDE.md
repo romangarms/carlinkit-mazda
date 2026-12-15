@@ -19,7 +19,7 @@ needs `make` (WSL, or `winget install ezwinports.make`), relinking `gauge` after
 
     tools/build_all.sh          # everything into build/ (first run fetches/builds x264 + OpenSSL, ~10 min)
     tools/build.sh              # hu, mitm, optest only (fast); also native *_host copies if `cc` exists
-    tools/build_x264_tools.sh   # gauge + encbench (links x264, patched by tools/x264-phone-headers.patch.py)
+    tools/build_x264_tools.sh   # gauge + encbench (links x264, patched by tools/x264-*.patch.py)
     tools/build_airmirror.sh    # airmirror (UxPlay lib, libplist, OpenSSL fetched at pinned versions)
     tools/build_doom.sh         # doom (doomgeneric at a pinned commit) + doom_host for WSL/Linux desk tests
     sim/build.sh                # simulator wasm, one shot

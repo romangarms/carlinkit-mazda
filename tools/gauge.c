@@ -8,6 +8,7 @@
 //         [-c file  settings, default /mnt/UPAN/settings.txt]
 //         [-screen name  start on that screen]  [-parked  demo: the car stands still]  [-nomb  no unchanged-block hints to x264]
 //         [-pace  with -o: keep to -f frames a second, as when shown (to load the CPU like the car at the desk)]
+//         [-nofast  x264's own path for unchanged blocks]  [-fastcheck  with -o: encode each frame both ways and compare]
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
 // Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
@@ -616,6 +617,11 @@ static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
 
 // ---------------------------------------------------------------- encoder
 static x264_t*enc; static x264_picture_t pic; static int have_pic, fn_bits=12, poc_bits=13;
+// Flagged blocks then go past most of x264 too (tools/x264-fastskip.patch.py): stock x264 still spends ~31 ms a
+// frame walking 2400 blocks it will skip; with the fast path a still screen encodes in 13 ms, BOOST in 16 instead of
+// 36 (dongle, 2026-12-15). The stream is byte for byte the same. -nofast turns it off; -fastcheck (with -o) opens a
+// second encoder without it, compares every frame and writes that encoder's stream next to the first (.nofast).
+static x264_t*enc2; static int fast_on=1, fastcheck; static long fc_n, fc_bad; static FILE*fc_f;
 // Unchanged blocks. Most frames change a few numbers and a bar, yet x264 would analyse all 2400 macroblocks. The
 // screen code marks every 16x16 block it draws into (screen_dirty); the others are flagged X264_MBINFO_CONSTANT
 // (x264's analyse.b_mb_info) and x264 codes them as skipped without looking at them, provided the predicted motion
@@ -668,7 +674,8 @@ static int enc_open(int fnb,int pocb){ char b[8];
   P.rc.i_rc_method=X264_RC_CQP;P.rc.i_qp_constant=22;P.i_level_idc=31;P.i_log_level=X264_LOG_ERROR;
   P.analyse.b_mb_info=mb_on;                          // unchanged blocks are skipped unanalysed (mark_static)
   x264_param_apply_profile(&P,"high");
-  have_prev=0; enc=x264_encoder_open(&P); if(!enc){ LOG("x264 would not open"); return -1; }
+  have_prev=0; setenv("X264_FASTSKIP",fast_on?"1":"0",1); enc=x264_encoder_open(&P); if(!enc){ LOG("x264 would not open"); return -1; }
+  if(fastcheck){ if(enc2)x264_encoder_close(enc2); setenv("X264_FASTSKIP","0",1); enc2=x264_encoder_open(&P); if(!enc2)fastcheck=0; }
   if(!have_pic){ x264_picture_alloc(&pic,X264_CSP_I420,W,H); have_pic=1; Y=pic.img.plane[0];U=pic.img.plane[1];V=pic.img.plane[2]; screen_init(Y,U,V); }
   fn_bits=fnb; poc_bits=pocb; LOG("encoder open: frame_num %d bits, picture order count %d bits",fnb,pocb); return 0;
 }
@@ -946,7 +953,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   for(int i=1;i<argc;i++){ if(!strcmp(argv[i],"-s")&&i+1<argc)sp=argv[++i]; else if(!strcmp(argv[i],"-f")&&i+1<argc){ fps=atof(argv[++i]); fps_arg=1; } else if(!strcmp(argv[i],"-demo"))demo=1;
     else if(!strcmp(argv[i],"-o")&&i+1<argc)out=argv[++i]; else if(!strcmp(argv[i],"-n")&&i+1<argc)nframes=atoi(argv[++i]);
     else if(!strcmp(argv[i],"-t")&&i+1<argc)trips=argv[++i]; else if(!strcmp(argv[i],"-tw")&&i+1<argc)trips_w=argv[++i]; else if(!strcmp(argv[i],"-nobg"))nobg=nobg_arg=1; else if(!strcmp(argv[i],"-c")&&i+1<argc)settings=argv[++i];
-    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1; else if(!strcmp(argv[i],"-pace"))pace=1;
+    else if(!strcmp(argv[i],"-screen")&&i+1<argc)start_screen=argv[++i]; else if(!strcmp(argv[i],"-parked"))demo_parked=1; else if(!strcmp(argv[i],"-nomb"))mb_on=0; else if(!strcmp(argv[i],"-mbcheck"))mb_check=1; else if(!strcmp(argv[i],"-pace"))pace=1; else if(!strcmp(argv[i],"-nofast"))fast_on=0; else if(!strcmp(argv[i],"-fastcheck"))fastcheck=1;
     else if(!strcmp(argv[i],"-doom")&&i+1<argc)doom_prog=argv[++i]; else if(!strcmp(argv[i],"-wad")&&i+1<argc)doom_wad=argv[++i]; }
   { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge
     if(sl){ snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); snprintf(ds,sizeof ds,"%.*s/desk.sh",(int)(sl-argv[0]),argv[0]); } else { strcpy(dp,"/tmp/doom"); strcpy(ds,"/tmp/desk.sh"); }
@@ -958,7 +965,8 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   { pthread_t th; if(pthread_create(&th,0,obd_thread,0)){ LOG("could not start the OBD thread"); return 1; } pthread_detach(th); }
   risk_on=!demo&&!out;                                                                 // the risk map: tiles read as the car moves (risk_step)
   int sock=-1, running=0, need_key=1, frame=0; FILE*fo=0; double wants_at=0;
-  if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1; }
+  if(out){ fo=fopen(out,"wb"); if(!fo||enc_open(fn_bits,poc_bits))return 1; running=1;
+    if(fastcheck){ char fn[512]; snprintf(fn,sizeof fn,"%s.nofast",out); fc_f=fopen(fn,"wb"); } }
   if(start_screen&&!screen_select(start_screen))LOG("no screen called %s",start_screen);
   double st_t=now(), st_enc=0; int st_n=0; run_t0=now();
   for(;;){
@@ -997,12 +1005,15 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
     int t=act(screen_action()); if(!t)t=radar_auto(1); if(t&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
     pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO; mark_static();
     x264_nal_t*nal; int nn; x264_picture_t po; double e0=now(); int sz=x264_encoder_encode(enc,&nal,&nn,&pic,&po); st_enc+=now()-e0; st_n++;
+    if(fastcheck&&enc2&&fo){ x264_nal_t*n2; int nn2; x264_picture_t po2; int sz2=x264_encoder_encode(enc2,&n2,&nn2,&pic,&po2); fc_n++;
+      if(fc_f&&sz2>0)fwrite(n2[0].p_payload,1,sz2,fc_f);
+      if(sz2!=sz||(sz>0&&memcmp(nal[0].p_payload,n2[0].p_payload,sz))){ if(fc_bad++<10)LOG("fastcheck: frame %d differs (%d bytes, %d without the fast path)",frame,sz,sz2); } }
     if(sz<0){ LOG("encode error"); sleep(1); continue; }
     if(sz>0){ int key=po.b_keyframe; if(key)need_key=0;
       if(fo)fwrite(nal[0].p_payload,1,sz,fo);
       else { uint8_t h[5]; uint32_t l=sz; memcpy(h,&l,4); h[4]=key; if(wr(sock,h,5)||wr(sock,nal[0].p_payload,sz)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } }
     frame++;
-    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s in %.1f s (%.1f frames/s), %.1f ms per frame to encode, %.1f ms to mark; %.0f%% of blocks unchanged%s; %ld blocks changed unmarked%s",frame,out,now()-run_t0,frame/(now()-run_t0),st_enc/st_n*1000,st_cmp/st_n*1000,100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)"); return 0; }
+    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s in %.1f s (%.1f frames/s), %.1f ms per frame to encode, %.1f ms to mark; %.0f%% of blocks unchanged%s; %ld blocks changed unmarked%s%s",frame,out,now()-run_t0,frame/(now()-run_t0),st_enc/st_n*1000,st_cmp/st_n*1000,100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)",fastcheck?(fc_bad?"; FASTCHECK: frames differ":"; fastcheck: all frames identical"):fast_on?"":" (-nofast)"); if(fastcheck){ LOG("fastcheck: %ld of %ld frames differ",fc_bad,fc_n); if(fc_f)fclose(fc_f); } return 0; }
     // the OBD thread's counters are read without the lock: only for this log line
     if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each (%.0f%% of blocks unchanged); boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,100.0*st_static/st_n/(MBW*MBH),view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; }
     double left=fs+1.0/fps-now(); if(left>0&&(!fo||pace))usleep((useconds_t)(left*1e6));

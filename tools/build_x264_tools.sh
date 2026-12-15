@@ -15,9 +15,12 @@ SH
 fi
 [ -d $B/x264 ] || git clone --depth 1 https://github.com/mirror/x264.git $B/x264
 $PYTHON tools/x264-phone-headers.patch.py $B/x264     # lets gauge.c match the phone's slice-header layout
-# libx264 is built once (about 10 min) and again only when the patch changes; after that gauge relinks in seconds.
+$PYTHON tools/x264-fastskip.patch.py $B/x264          # unchanged blocks skip most of the encoder
+# libx264 is built once (about 10 min) and again only when a patch changes; after that gauge relinks in seconds.
+# A patch applies to clean x264 sources: after changing one, `git -C build/x264 checkout .` first.
 # -mcpu must be given explicitly: x264's configure otherwise adds "-mcpu=cortex-a8", a spelling zig rejects
-if [ ! -f $B/x264-arm/lib/libx264.a ] || [ tools/x264-phone-headers.patch.py -nt $B/x264-arm/lib/libx264.a ]; then
+if [ ! -f $B/x264-arm/lib/libx264.a ] || [ tools/x264-phone-headers.patch.py -nt $B/x264-arm/lib/libx264.a ] \
+   || [ tools/x264-fastskip.patch.py -nt $B/x264-arm/lib/libx264.a ]; then
 command -v make >/dev/null || { echo "Building libx264 needs make, which Git Bash lacks. Run this once from WSL," \
   "or install make (winget install ezwinports.make). Later runs only relink gauge and need no make." >&2; exit 1; }
 (cd $B/x264 &&CC=$B/zcc AR=$B/zar RANLIB=$B/zranlib AS=$B/zcc STRIP=true ./configure --host=arm-linux --enable-static \

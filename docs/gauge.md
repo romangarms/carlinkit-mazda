@@ -452,13 +452,26 @@ shows, a small box with the title and artist sits at the top right, over the hea
   Comparing whole frames instead of marking cost 9-17 ms (musl's `memcmp` goes a byte at a time). `-nomb` turns
   the flags off, `-mbcheck` compares every block and logs any that changed without being marked (none on any
   screen, 2026-12-10); such a block would stay stale on the car's screen.
+- **Unchanged blocks skip most of x264** (since 2026-12-15). Profiling on the dongle showed stock x264 still spends
+  ~31 ms a frame on a screen where nothing changed: it walks all 2400 blocks through the neighbour caches, copies
+  the source in, starts an analysis and motion-compensates, only to decide "skip". `tools/x264-fastskip.patch.py`
+  takes a flagged block straight to that decision when it is certain (skip vector 0: the left or top neighbour is
+  missing or still) and writes what x264 would have left behind; one copy of the reference per run of such blocks
+  in a row. The first block of each row still goes the normal way (x264 sets the row's motion limits there). The
+  stream is byte for byte what stock x264 makes: `gauge -demo -o f.h264 -screen X -fastcheck` encodes every frame
+  both ways and compares (0 differences on all 13 screens, and 1200 frames of BOOST, POWER, DATA and FUEL).
+  Encode per frame, stock -> patched: HOME 33 -> 13 ms, BOOST 36 -> 16, POWER 41 -> 23, DATA 36 -> 14; flat out
+  BOOST goes from 22 to 39 frames/s, HOME from 29 to 71. `-nofast` turns it off. What is left on a still frame:
+  copying our picture into x264 (~3.5 ms), the run copies (~3 ms), the per-block bookkeeping.
 - **Frame rate.** 20 frames/s by default since 2026-12-10 (was 10), set by `fps` in `settings.txt` (SETTINGS > FRAME
   RATE: 10, 15, 20, 25, 30, applied at once; `-f` or `GAUGE_FPS` override it), run at
   `nice 10` so CarPlay's audio keeps its CPU. At the desk with music playing through the stand-in head unit
   (docs/testing.md), every screen held 20 (BOOST 18-19, the others 19-20); asked for 25-30, BOOST got 19-21, POWER
   23-27, HOME 23-29. Alone, BOOST and POWER top out near 23, the rest near 30. The audio frames (one every 60 ms)
   never ran late, even with the gauge flat out: the low priority does its job. 20 also matches BOOST's 20 pressure
-  readings a second. Not yet tried in the car, where `mitm` and `fakeiOSDevice` also carry each frame.
+  readings a second. In the car (logs car81-95, before the fast path) it fell short: set to 20, 16-18.5 frames/s,
+  most often 17.5. Even a screen with nothing changing took 37-38 ms to encode there (31 at the desk), because
+  `fakeiOSDevice` and the phone link share the one core; that alone capped it at ~18.7.
 
 ## Building
 
