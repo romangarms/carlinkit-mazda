@@ -1703,7 +1703,7 @@ static const Setting SET[]={
   //  name             on the screen                description under it                                                   note written above it in the file                         default tab live
   { "temps",           "TEMPERATURES AT THE TOP",   "COOLANT, OIL, TRANS AND IAT2 ON EVERY SCREEN BUT BOOST",              "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "CLOCK",                     "THE TIME AT THE TOP OF EVERY SCREEN",                                  "The time at the top of every screen",                                     1, 1, 1 },
-  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS",                  "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 1, 1, FPS_CH },
+  { "song_banner",     "SONG POP-UP",               "THE NEW SONG'S TITLE AND ARTIST, TOP RIGHT, FOR 4 S",                "The phone's song title and artist for 4 s when it changes",              1, 1, 1 },
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
@@ -1711,7 +1711,7 @@ static const Setting SET[]={
   { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
   { "developer",       "DEVELOPER MODE",            "RADAR, THE TESTS APPS AND OBD READINGS PER SECOND",                          "Developer mode: RADAR, the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
-  { "song_banner",     "SONG POP-UP",               "THE NEW SONG'S TITLE AND ARTIST, TOP RIGHT, FOR 4 S",                "The phone's song title and artist for 4 s when it changes",              1, 3, 1 },
+  { "fps",             "FRAME RATE",                "FRAMES A SECOND. LOWER IT IF CARPLAY AUDIO STUTTERS",                  "Frames a second on our screens: 10, 15, 20, 25 or 30 (BOOST manages ~20)", 20, 3, 1, FPS_CH },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -2317,7 +2317,7 @@ void screen_update(const Car*c){ T=c->t; controls_update(c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
   went_update(c); sh_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); radar_lock_places(c); }
 // ---------------------------------------------------------------- song banner
-// SETTINGS > SYSTEM > SONG POP-UP (song_banner). When the phone's song changes while one of our screens shows, its title and artist sit in a small box at the top
+// SETTINGS > DISPLAY > SONG POP-UP (song_banner). When the phone's song changes while one of our screens shows, its title and artist sit in a small box at the top
 // right, over the header, for 4 s. The screen keeps drawing underneath: before each draw the box's area gets back what
 // the screen last drew there (sb_under), after it that is kept again and the box put back (sb_over), so its blocks
 // change only when it comes and goes. Both lines are FONT_SML, which has every ASCII character ('~' aside: a degree sign).
