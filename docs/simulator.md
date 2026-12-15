@@ -91,7 +91,8 @@ coolant reaches the thermostat after about 3 minutes with oil and transmission b
 about 110 F after the pulls. It borrows ideas, not data, from Havne's mock drive cycle
 (`core/src/mock_drive_cycle.h` in github.com/erickramer42/havne). That one is a 4.5 L manual drag car and is
 synthetic too. Neither has a real logged drive. The loop passes its gear to the sim (field 20), so POWER and BOOST's SHIFT POINTS
-agree with it; with the sliders the gear comes from speed alone. The loop cuts boost to 14 psi in 1st and 2nd (a guess,
+agree with it; with the sliders the gear comes from speed alone. It also passes the foot (field 21), so the pedal `01 49` reads 15% up and 93% floored; without the loop it is
+made up from load. The loop cuts boost to 14 psi in 1st and 2nd (a guess,
 so SHIFT POINTS has a low-gear cut to show). The A/C box answers 7E0 `22 099B`, which nothing shows since FUEL's tips went. Fuel rate (`01 9D`) comes from a made-up efficiency, best near 2200 rpm and lower under
 heavy boost, with friction on top, so FUEL's engine map shows a spread of colours.
 

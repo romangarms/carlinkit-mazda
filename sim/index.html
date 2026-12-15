@@ -301,7 +301,7 @@
     $("fuel").value = D.fuel; $("tire").value = D.tire0 + D.tw; $("brake").checked = brake; $("ac").checked = D.run && out >= 70 && D.t % 40 < 28;
     $("t0").value = D.cool; $("t1").value = D.oil; $("t2").value = D.trans; $("t3").value = D.iat;
     $("drive_o").textContent = s.say + (D.si === 0 && D.runT < 20 && D.cool < 120 ? ", cold: fast idle" : "") + " · " + (!D.run ? "engine off" : D.v < 0.5 ? (s.park ? "P" : "D, stopped") : "D" + (D.g + 1)) + (D.ped > 0.9 ? " · floored" : "");
-    return { mph: D.v, rpm: D.rpm, boost: boost, wheel: D.wheel, gear: D.run && D.v >= 1 ? D.g + 1 : 0 };
+    return { mph: D.v, rpm: D.rpm, boost: boost, wheel: D.wheel, gear: D.run && D.v >= 1 ? D.g + 1 : 0, ped: Math.max(0, D.ped) };
   }
   $("drive").addEventListener("change", function () {
     var on = $("drive").checked; $("drive_row").hidden = !on;
@@ -333,7 +333,7 @@
       for (i = 0; i < 4; i++) x.sim_set(2 + i, $("n" + i).checked ? -9999 : +$("t" + i).value);
       x.sim_set(9, drv ? drv.mph : +$("mph").value); x.sim_set(10, drv ? drv.rpm : +$("rpm").value); x.sim_set(11, $("codes").checked ? 1 : 0);
       x.sim_set(12, +$("fuel").value); x.sim_set(13, +$("tire").value);
-      x.sim_set(14, drv ? drv.wheel : +$("wheel").value); x.sim_set(16, $("brake").checked ? 1 : 0); x.sim_set(17, $("ac").checked ? 1 : 0); x.sim_set(18, +$("out").value); x.sim_set(19, +$("lever").value); x.sim_set(20, drv ? drv.gear : 0);
+      x.sim_set(14, drv ? drv.wheel : +$("wheel").value); x.sim_set(16, $("brake").checked ? 1 : 0); x.sim_set(17, $("ac").checked ? 1 : 0); x.sim_set(18, +$("out").value); x.sim_set(19, +$("lever").value); x.sim_set(20, drv ? drv.gear : 0); x.sim_set(21, drv ? drv.ped : -1);
       var d = new Date(); x.sim_set(6, 1); x.sim_set(7, d.getHours()); x.sim_set(8, d.getMinutes());
       setStatus($("status").value);
       var p = x.sim_frame(t);
