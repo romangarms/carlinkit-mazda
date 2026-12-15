@@ -714,22 +714,22 @@ static const int FU_COL[2]={TR_TRIP,TR_TANK}, FU_EDGE[2]={1040,1220};   /* the c
 #define FU_ROWY(r) (160+(r)*52)                        /* baselines, all rows in the medium font */
 static const char*FU_ROW[FU_ROWS]={"MPG","MILES","GALLONS"};
 static int fu_x(double mpg){ return 60+(int)(fmin(mpg,60)/60*540); }
-#define HB_Y0 434                                      /* the minutes: the 0 mpg line, */
-#define HB_H 104                                       /* 60 mpg this much higher, */
+#define HB_Y0 428                                      /* the minutes: the 0 mpg line, */
+#define HB_H 88                                        /* 60 mpg this much higher, */
 #define HB_R 1222                                      /* the newest bar's right edge */
 static int hb_y(double m){ return HB_Y0-(int)(fmin(m,60)/60*HB_H); }
 #define TP_BX 60                                       /* WHERE IT GOES: the speed bars, one column per band */
 #define TP_BW 98
-#define TP_BY 404                                      /* their bottom; 70 px is 50 mpg */
+#define TP_BY 396                                      /* their bottom; 70 px is 50 mpg */
 static const char*TB_SHORT[TB_N]={"40-50","50-60","60-70","70-80","80+"};
 static const char*GO_NAME[4]={"CRUISING","BOOST","IDLING","DRIVETRAIN"};
 #define GO_X(i) (60+(i)%2*262)                         /* the drive's legend, two by two; the percents' right edges */
 #define GO_R(i) ((i)%2?600:290)
 #define GO_Y(i) (192+(i)/2*34)
 #define EM_X 704                                       /* the map: left edge, bottom, cell size */
-#define EM_Y 410
+#define EM_Y 404
 #define EM_W 40
-#define EM_H 34
+#define EM_H 32
 static int em_x(double rpm){ return EM_X+(int)(fmin(rpm,EM_C*EM_RPM)/EM_RPM*EM_W); }
 static int em_y(double nm){ return EM_Y-(int)(fmin(fmax(nm,0),EM_R*EM_NM)/EM_NM*EM_H); }
 // efficiency, coloured in whole points from 8% (red) through amber (16%), yellow (22%) and light green (28%) to green
@@ -747,12 +747,12 @@ static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel
   if(fu_page){ header_static("FUEL  WHERE IT GOES");
     text(&FONT_SML,60,100,"THIS DRIVE",150); text(&FONT_SML,60,300,"MPG BY SPEED",150);
     for(int i=0;i<4;i++){ rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); text(&FONT_SML,GO_X(i)+28,GO_Y(i),GO_NAME[i],170); }
-    for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,442,TB_SHORT[b],130);
+    for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,432,TB_SHORT[b],130);
     rect(630,70,610,376,PANEL); text(&FONT_SML,650,104,"ENGINE EFFICIENCY",150);
     for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)em_k[i][j]=-2; em_n=0; em_key[0]=1;
-    text(&FONT_SML,646,EM_Y-EM_R*EM_H-6,"LB-FT",130);
+    text(&FONT_SML,646,EM_Y-EM_R*EM_H-8,"LB-FT",130);
     for(int t=100;t<=300;t+=100){ char v[8]; snprintf(v,sizeof v,"%d",t); text_r(&FONT_SML,EM_X-10,em_y(t/0.737562)+8,v,130); }
-    text(&FONT_SML,646,436,"RPM",130); for(int k=2;k<=6;k+=2){ char t[8]; snprintf(t,sizeof t,"%d000",k); text_c(&FONT_SML,em_x(k*1000),436,t,130); }
+    text(&FONT_SML,646,432,"RPM",130); for(int k=2;k<=6;k+=2){ char t[8]; snprintf(t,sizeof t,"%d000",k); text_c(&FONT_SML,em_x(k*1000),432,t,130); }
     text(&FONT_SML,60,472,"TURN LEFT: TOTALS",110); return; }
   header_static("FUEL");
   text(&FONT_SML,60,100,"INSTANT",150);
@@ -856,7 +856,7 @@ static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
   for(int i=0;i<2;i++){ char v[FU_ROWS][20]; trip_cells(&trip[FU_COL[i]],v); int e=FU_EDGE[i];  // the totals
     for(int rr=0;rr<FU_ROWS;rr++)if(fu_changed(5+i*FU_ROWS+rr,v[rr])){ rect(e-150,FU_ROWY(rr)-42,164,50,PANEL); text_r(&FONT_MED,e,FU_ROWY(rr),v[rr],rr?200:235); } }
   if(hist_seq!=fu_hist){ fu_hist=hist_seq; rect(640,296,594,146,PANEL);           // mpg for every minute, newest at the right, on an mpg scale
-    text(&FONT_SML,646,318,"MPG",150);
+    text(&FONT_SML,646,314,"MPG",150);
     for(int m=0;m<=60;m+=20){ char t[4]; int y=hb_y(m); snprintf(t,sizeof t,"%d",m); text_r(&FONT_SML,712,y+8,t,130); rect(722,y,HB_R-722,1,OFF); }
     for(int i=0;i<hist_n;i++){ int x=HB_R-(i+1)*16; double m=hist[i];
       if(m<0)rect(x,HB_Y0-3,13,4,OFF); else { int h=HB_Y0-hb_y(m); if(h<4)h=4; rect(x,HB_Y0-h+1,13,h,dm<0||m>=dm?GRN:AMB); } } }
