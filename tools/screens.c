@@ -730,10 +730,13 @@ static const char*GO_NAME[4]={"CRUISING","BOOST","IDLING","DRIVETRAIN"};
 #define EM_H 34
 static int em_x(double rpm){ return EM_X+(int)(fmin(rpm,EM_C*EM_RPM)/EM_RPM*EM_W); }
 static int em_y(double nm){ return EM_Y-(int)(fmin(fmax(nm,0),EM_R*EM_NM)/EM_NM*EM_H); }
-// efficiency, coloured: red under 12%, amber, yellow, light green, green from 30% (the best this engine does is ~38%)
-static Col eff_col(double e){ return e<0.12?rgb(200,60,50):e<0.18?rgb(255,150,40):e<0.24?rgb(230,210,60):e<0.30?rgb(140,210,80):rgb(50,215,105); }
-static int eff_lv(double e){ return e<0.12?0:e<0.18?1:e<0.24?2:e<0.30?3:4; }
-static Col lv_col(int l){ static const double E[5]={0.10,0.15,0.21,0.27,0.33}; return eff_col(E[l<0?0:l>4?4:l]); }
+// efficiency, coloured in whole points from 8% (red) through amber (16%), yellow (22%) and light green (28%) to green
+// from 34% (the best this engine does is ~38%), so cells a couple of points apart look different
+static int eff_lv(double e){ int l=(int)(e*100+0.5); return l<8?8:l>34?34:l; }
+static Col lv_col(int l){ static const int S[5]={8,16,22,28,34}, C[5][3]={{200,60,50},{255,150,40},{230,210,60},{140,210,80},{50,215,105}};
+  int k=0; while(k<3&&l>S[k+1])k++; double f=(double)(l-S[k])/(S[k+1]-S[k]); f=f<0?0:f>1?1:f;
+  return rgb((int)(C[k][0]+(C[k+1][0]-C[k][0])*f),(int)(C[k][1]+(C[k+1][1]-C[k][1])*f),(int)(C[k][2]+(C[k+1][2]-C[k][2])*f)); }
+static Col eff_col(double e){ return lv_col(eff_lv(e)); }
 static double em_eff_at(double rpm,double nm){ int i=(int)(nm/EM_NM), j=(int)(rpm/EM_RPM); if(i<0||j<0)return -1; if(i>=EM_R)i=EM_R-1; if(j>=EM_C)j=EM_C-1;
   return em_f[i][j]>=60?em_w[i][j]/em_f[i][j]:-1; }
 static int em_k[EM_R][EM_C], em_n, em_mx[7], em_my[7]; static char em_key[64];   // each cell's colour as drawn (-1 none, -2 not drawn); the markers as drawn

@@ -139,7 +139,9 @@ static void fill(double t){
     case 0x6D: SETB(p,0x03,W16(rail),W16(rail-8*w),0,0,0,0,0,0); break;
     case 0x87: SETB(p,0x01,W16(kpa*32),0,0); break;
     case 0x8E: SETB(p,clampi(125+12+4*w2,0,255)); break;
-    case 0x9D: SETB(p,W16(maf/14.7/0.02*(car.boost_psi>12?1.2:1)),W16(maf/14.7/0.02)); break;
+    case 0x9D: { double fr=SIM_REF_NM*(12+4*w2)/100, x=rpm/1000-2.2, eta=0.40-0.012*x*x-(car.boost_psi>12?0.03:0);   // fuel from a made-up efficiency:
+      double gps=rpm>0?(fmax(0,sim_nm(kpa))+fr)*rpm*2*M_PI/60/1000/(fmax(0.2,eta)*43.4)/1.10*(car.boost_psi>12?1.2:1):0;   // friction on top of the crank's
+      SETB(p,W16(gps/0.02),W16(maf/14.7/0.02)); break; }                                    // torque, best near 2200 rpm; /1.10 undoes FUEL_CAL
     case 0x9E: SETB(p,W16(maf*1.07*3.6*5)); break;
     default: SETB(p,0); break;
     } }

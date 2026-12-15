@@ -140,8 +140,9 @@ bands (40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). What the c
 round its legend square (DRIVETRAIN too while it costs 3% or more) and a white bar under the speed band.
 
 Right, now: ENGINE EFFICIENCY, the crank's power (`01 62` x `01 63` x rpm) over the fuel's (`01 9D` with `FUEL_CAL`,
-x 43.4 kJ/g), smoothed over 1 s, on a badge coloured red under 12%, amber, yellow, light green, green from 30% (this
-engine's best is about 38%). Under it a map of rpm (500 a column, to 6500) and torque (40 lb-ft a row, to 320): each
+x 43.4 kJ/g), smoothed over 1 s, on a badge. Colours run in whole points from red at 8% through amber (16%), yellow (22%) and
+light green (28%) to green from 34% (this engine's best is about 38%); until 2026-12-14 they were five 6-point bands,
+which painted most cruising cells the same. Under it a map of rpm (500 a column, to 6500) and torque (40 lb-ft a row, to 320): each
 cell is coloured by the efficiency measured there, dark until it has 60 kJ of fuel (a few seconds), and a dot shows
 where the engine is. The map is kept on the stick (`em` lines in `trips.txt`), so it fills in over drives. Idling
 reads 0% (no work at the crank); light throttle in town reads low; a steady 2000 rpm with some load reads best.
