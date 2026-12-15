@@ -462,7 +462,7 @@ shows, a small box with the title and artist sits at the top right, over the hea
 ## Building
 
     tools/build_x264_tools.sh     # fetches, patches and builds x264 for ARM, then gauge and encbench
-    tools/make_font.py            # only for other fonts or sizes: tools/font.h (DejaVu); `ui Regular.ttf Light.ttf`: tools/font_ui.h (Source Sans 3)
+    tools/make_font.py <dir>      # only for other sizes: tools/font.h and font_ui.h from Source Sans 3's TTFs in <dir>
 
 On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with made-up values.
 

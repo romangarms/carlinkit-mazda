@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include "screen.h"
 #include "font.h"
+#include "font_ui.h"
 #define W SW
 #define H SH
 
@@ -106,12 +107,15 @@ static void text_kc(const Font*f,int xc,int y,const char*s,int luma,double k){ d
         int al=(int)(sum*k*k+0.5); if(al<=0)continue; if(al>255)al=255; uint8_t*p=Y+py*W+px; *p=(uint8_t)(*p+((luma-*p)*al)/255); } }
     fx+=g->adv*k; } }
 static Col BG,PANEL,OFF,VAC,GRN,AMB,RED,WHT,GRY, BLK,MRED,MREDH,MGRY;   // the last four: the menus' black, red, bright red, line grey
-static void colors(void){ BG=rgb(8,10,14); PANEL=rgb(22,26,34); OFF=rgb(44,50,60); VAC=rgb(70,140,255); GRN=rgb(50,215,105); AMB=rgb(255,180,40); RED=rgb(255,60,50); WHT=rgb(255,255,255); GRY=rgb(120,128,142);
+// Mazda's cluster colours: black, neutral grey panels, white for normal (GRN keeps its name: it was green until
+// 2026-12-15), amber for caution, red for warning, blue for cold and vacuum
+static void colors(void){ BG=rgb(0,0,0); PANEL=rgb(26,26,28); OFF=rgb(52,52,55); VAC=rgb(80,140,230); GRN=rgb(228,228,228); AMB=rgb(240,160,32); RED=rgb(214,52,44); WHT=rgb(255,255,255); GRY=rgb(128,128,131);
   BLK=rgb(0,0,0); MRED=rgb(196,50,43); MREDH=rgb(224,69,60); MGRY=rgb(74,74,76); }
 
 // top row shared by every screen: title left, clock centre, status right
-static int hdr_temps=1; static char hdr_k[96];          // the header shows the four temperatures (all but BOOST); what it last drew
-static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_SML,60,42,title,150); hdr_k[0]=0; }
+static int hdr_temps=1;           // the header shows the four temperatures (all but BOOST's first page)
+static char hu_k[96];                                                  // what hdr_ui last drew
+static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_TXT,60,44,title,200); hu_k[0]=0; }
 static void hdr_icons(int k,int cx,int cy,Col c,Col bg);       // further down, with the other shapes
 // Four temperatures, F: below the first figure too cold for a full-boost pull (blue; all grey = go), from the second getting warm (amber), from
 // the third stop (red); grey between. Coolant: the cluster's needle moves from about 220. Oil: grey from 170 means
@@ -121,24 +125,14 @@ static int temp_state(int k,int f){ return f==NOVAL?-1:f<TLIM[k][0]?0:f>=TLIM[k]
 // with 3 F of give, so a value sitting on a limit does not flicker between two colours
 static int temp_level(int k,int f){ static int st[T_COUNT]={1,1,1,1}; int n=temp_state(k,f); if(n<0)return -1;
   if(n<st[k]&&temp_state(k,f+3)>=st[k])n=st[k]; else if(n>st[k]&&temp_state(k,f-3)<=st[k])n=st[k]; return st[k]=n; }
-static void header(const Car*c){ char b[32];
-  rect(500,8,300,50,BG);                                                                // the clock; the temperatures start right of it
-  if(c->clock_ok&&screen_setting("clock")!=0){ int h=c->hour%12; if(!h)h=12; snprintf(b,sizeof b,"%d:%02d %s",h,c->minute,c->hour<12?"AM":"PM"); text_c(&FONT_MED,640,50,b,200); }
-  if(!hdr_temps||!c->have||screen_setting("temps")==0){ const char*st=c->status;           // why there is no data always; the rate only in developer mode
-    if(c->have&&!strncmp(st,"OBD ",4)&&screen_setting("developer")!=1){ const char*p=strstr(st,"  "); st=p?p+2:""; }
-    rect(806,8,434,50,BG); text_r(&FONT_SML,1220,42,st,150); hdr_k[0]=0; return; }
-  char k[96]; int lv[T_COUNT], n=0; for(int i=0;i<T_COUNT;i++){ lv[i]=temp_level(i,c->tile[i]); n+=snprintf(k+n,sizeof k-n,"%d:%d|",c->tile[i],lv[i]); }
-  if(!strcmp(k,hdr_k))return; strcpy(hdr_k,k);
-  rect(806,8,434,50,BG); int x=1224;                                                   // right to left: IAT2, trans, oil, coolant
-  for(int i=T_COUNT-1;i>=0;i--){ if(c->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d",c->tile[i]);
-    x-=text_w(&FONT_SML,b); text(&FONT_SML,x,43,b,c->tile[i]==NOVAL?110:220);
-    hdr_icons(i,x-23,33,lv[i]<0?OFF:lv[i]==0?VAC:lv[i]==1?GRY:lv[i]==2?AMB:RED,BG); x-=56; }
-}
+static void hdr_ui(const Car*c);                                       // the temperatures and the clock, top right (with the menus)
+static void header(const Car*c){ hdr_ui(c); }
 
 
 // shapes for icons. Chroma is half resolution, so colour edges are soft by a pixel; fine at icon size.
 static void disc(int cx,int cy,int r,Col c){ for(int dy=-r;dy<=r;dy++){ int dx=(int)sqrt((double)(r*r-dy*dy)); rect(cx-dx,cy+dy,2*dx+1,1,c); } }
-static void rrect(int x,int y,int w,int h,int r,Col c){ rect(x+r,y,w-2*r,h,c); rect(x,y+r,w,h-2*r,c);
+static void rrect(int x,int y,int w,int h,int r,Col c){ if(r>4&&r<=20)r=4;   // panels nearly square, as Mazda's; drawn shapes (r > 20) keep theirs
+  rect(x+r,y,w-2*r,h,c); rect(x,y+r,w,h-2*r,c);
   disc(x+r,y+r,r,c); disc(x+w-1-r,y+r,r,c); disc(x+r,y+h-1-r,r,c); disc(x+w-1-r,y+h-1-r,r,c); }
 static void tri(int x0,int y0,int x1,int y1,int x2,int y2,Col c){       // filled triangle, one row at a time
   int px[3]={x0,x1,x2},py[3]={y0,y1,y2}, lo=y0<y1?(y0<y2?y0:y2):(y1<y2?y1:y2), hi=y0>y1?(y0>y2?y0:y2):(y1>y2?y1:y2);
@@ -190,7 +184,6 @@ static void fade_after(void){ int x0=0,y0=0,x1=W,y1=H;
 // front of a thin arc, a pane on the right that shows what the selected row is or does. Lines and circles are
 // anti-aliased: each pixel moves toward the colour by how much of it the shape covers (luma per pixel; chroma per 2x2,
 // by its top-left pixel, so coloured lines are 2 px or more). They write BGY too, so text slots restore over them.
-#include "font_ui.h"
 static void px_mix(int x,int y,int a,Col c){ if(x<0||y<0||x>=W||y>=H||a<=0)return; if(a>255)a=255;
   uint8_t*p=Y+y*W+x; *p=(uint8_t)(*p+((c.y-*p)*a)/255); BGY[y*W+x]=*p;
   if(!(x&1)&&!(y&1)){ int o=(y/2)*(W/2)+x/2; U[o]=(uint8_t)(U[o]+((c.u-U[o])*a)/255); V[o]=(uint8_t)(V[o]+((c.v-V[o])*a)/255); } }
@@ -262,17 +255,17 @@ static void line_icon(int ic,double cx,double cy,double s,double sw,Col c){
   case LI_LOCK: iR(10,21,28,21,3); iA(24,15,8,M_PI,2*M_PI); iL(16,21,16,15); iL(32,21,32,15); break;
   } }
 
-// ---- the menus' header: the four temperatures and the clock, top right (the list has its own title). As header()
-// below, but grey on black: the icon red from the warm limit, dim while too cold for a full-boost pull.
-static char hu_k[96];
+// ---- the header: the four temperatures and the clock, top right (a list has its own title, an app header_static's),
+// grey on black: the icon red from the warm limit, dim while too cold for a full-boost pull. Every screen has it;
+// BOOST's first page shows its own temperatures, so there it gives the reading rate or why there is no data.
 static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]={0};
-  int clk=c->clock_ok&&screen_setting("clock")!=0, tmp=c->have&&screen_setting("temps")!=0;
+  int clk=c->clock_ok&&screen_setting("clock")!=0, tmp=c->have&&hdr_temps&&screen_setting("temps")!=0;
   if(clk){ int h=c->hour%12; if(!h)h=12; snprintf(ck,sizeof ck,"%d:%02d",h,c->minute); }
   n=snprintf(k,sizeof k,"%s|%d|%d|",ck,clk&&c->hour<12,tmp);
   if(tmp)for(int i=0;i<T_COUNT;i++){ lv[i]=temp_level(i,c->tile[i]); n+=snprintf(k+n,sizeof k-n,"%d:%d|",c->tile[i],lv[i]); }
   else snprintf(k+n,sizeof k-n,"%s",c->status);
   if(!strcmp(k,hu_k))return; strcpy(hu_k,k);
-  rect(640,0,W-640,66,BLK); int x=1222;
+  rect(640,0,W-640,60,BLK); int x=1222;
   if(clk){ const char*ap=c->hour<12?"am":"pm"; text_r(&FONT_TXT,x,46,ap,154); x-=text_w(&FONT_TXT,ap)+3; text_r(&FONT_ROW,x,46,ck,190);
     x-=text_w(&FONT_ROW,ck)+16; rect(x,24,2,28,grey(58)); x-=16; }
   if(!tmp){ const char*st=c->status; if(c->have&&!strncmp(st,"OBD ",4)&&screen_setting("developer")!=1){ const char*p=strstr(st,"  "); st=p?p+2:""; }
@@ -348,9 +341,9 @@ enum { G3_G, G3_BOOST, G3_RPM, G3_N }; static int g3, g3_flip;   // page 1's thi
 static void hp_enter(void); static void hp_draw(const Car*c); static int hp_wants(uint8_t*want,uint8_t*xw); static void hp_reset(void);
 static void sh_enter(void); static void sh_draw(const Car*c); static int offered(int p);
 static void boost_enter(void){
-  if(bs_page==2){ header_static("VIRTUAL DYNO"); sh_enter(); return; }
+  if(bs_page==2){ header_static("Virtual dyno"); sh_enter(); return; }
   if(bs_page){ hp_enter(); return; }
-  header_static("BOOST");
+  header_static("Boost");
   text(&FONT_MED,612,215,"PSI",150);
   for(int p=-10;p<=25;p+=5){ char b[8]; snprintf(b,sizeof b,"%d",p); int x=BAR_X+(int)((p-PSI_MIN)*PX_PER_PSI); rect(x-1,BAR_Y+BAR_H+4,2,8,OFF); text_c(&FONT_SML,x,BAR_Y+BAR_H+36,b,150); }
   for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); bs_lv[i]=-2; }
@@ -396,7 +389,7 @@ static int knob, pressed, n_ev; static int ev[6];
 static const char*in_name(int c){ switch(c){ case IN_LEFT:return "TURN LEFT"; case IN_RIGHT:return "TURN RIGHT"; case IN_PRESS:return "PRESS"; case IN_RELEASE:return "RELEASE"; case IN_BACK:return "BACK";
   case IN_TILT_LEFT:return "TILT LEFT"; case IN_TILT_RIGHT:return "TILT RIGHT"; case IN_TILT_UP:return "TILT UP"; case IN_TILT_DOWN:return "TILT DOWN";
   case IN_HOME:return "HOME"; case IN_NAV:return "NAV"; case IN_MEDIA:return "MEDIA"; case IN_OTHER_KEY:return "OTHER KEY"; case IN_EJECT:return "BACK HELD"; default:return 0; } }
-static void test_enter(void){ header_static("COMMANDER"); text(&FONT_SML,60,120,"TURN THE KNOB",150); text(&FONT_SML,660,120,"LAST INPUTS",150);
+static void test_enter(void){ header_static("Commander"); text(&FONT_SML,60,120,"TURN THE KNOB",150); text(&FONT_SML,660,120,"LAST INPUTS",150);
   text(&FONT_SML,60,440,"BACK: TESTS      HOME: ALL APPS      CALL DECLINE (HOLD): CARPLAY",110); }
 static int test_input(int code){ if(code==IN_BACK||code==IN_HOME)return 0;                 // those two leave; everything else is shown
   if(code==IN_LEFT)knob--; else if(code==IN_RIGHT)knob++; else if(code==IN_PRESS)pressed=1; else if(code==IN_RELEASE)pressed=0;
@@ -416,7 +409,7 @@ static int pending_action;                // a platform action asked for by a sc
 // can then pick "Mazda Mirror" under Screen Mirroring. Stopping mirroring on the phone, holding call decline, or no
 // mirroring within four minutes brings CarPlay back. Our screen goes away as soon as CarPlay stops.
 static int mm_state, mm_drawn;            // 0 idle, 1 started, 2 refused (no receiver); 3 (drawn only) receiver off in SETTINGS
-static void mm_enter(void){ header_static("SCREEN MIRRORING"); mm_state=0; mm_drawn=-1;
+static void mm_enter(void){ header_static("Screen mirroring"); mm_state=0; mm_drawn=-1;
   text(&FONT_SML,60,120,"PUTS THE PHONE'S OWN SCREEN ON THE DISPLAY.  PARKED ONLY.",200);
   text(&FONT_SML,60,165,"1.  PRESS THE KNOB: CARPLAY STOPS AND THIS SCREEN GOES AWAY.",150);
   text(&FONT_SML,60,200,"2.  ON THE PHONE: CONTROL CENTER, SCREEN MIRRORING, MAZDA MIRROR.",150);
@@ -552,7 +545,7 @@ static int pid_decode(int p,const Pid*d,char*v,char*u){
 #define DCY(i) (72+(i)%DROWS*52)
 static uint8_t dl[224]; static int dn=-1, dpage, dpages=1, d_drawn_page, d_full;   // the offered list, and the page
 static char dtxt[DPER][48]; static int dvx[DPER];                                      // per cell: value drawn, where values start
-static void data_enter(void){ header_static("ENGINE DATA"); d_full=1; }
+static void data_enter(void){ header_static("Engine data"); d_full=1; }
 static int data_input(int code){
   if(code==IN_LEFT||code==IN_TILT_LEFT||code==IN_TILT_UP){ if(dpage>0)dpage--; return 1; }
   if(code==IN_RIGHT||code==IN_TILT_RIGHT||code==IN_TILT_DOWN){ if(dpage<dpages-1)dpage++; return 1; }
@@ -597,7 +590,7 @@ static const char*dtc_mod(int tx){ switch(tx){ case 0x720: return "METER"; case 
   case 0x733: case 0x7C7: return "HVAC"; case 0x734: return "LAMPS"; case 0x737: return "AIRBAG"; case 0x760: return "ABS"; case 0x784: return "HEAD UNIT";
   case 0x7B2: return "HUD"; case 0x7C1: return "AUDIO"; default: return "MODULE"; } }
 static int cd_dl, cd_dk1, cd_dk2, cd_db;                               // what is drawn: light, codes, buttons (-9: nothing yet)
-static void codes_enter(void){ header_static("TROUBLE CODES"); if(!dtc_busy&&(dtc_t<0||T-dtc_t>30))pending_action=ACT_READ_DTC; cd_sel=cd_armed=cd_clearing=cd_page=0; cd_dl=cd_dk1=cd_dk2=cd_db=-9;
+static void codes_enter(void){ header_static("Trouble codes"); if(!dtc_busy&&(dtc_t<0||T-dtc_t>30))pending_action=ACT_READ_DTC; cd_sel=cd_armed=cd_clearing=cd_page=0; cd_dl=cd_dk1=cd_dk2=cd_db=-9;
   text(&FONT_SML,60,446,"CLEARING TURNS THE LIGHT OFF AND RESETS THE READINESS MONITORS",130);
   text(&FONT_SML,60,472,"AN EMISSIONS TEST CHECKS.  BEST WITH ENGINE OFF, IGNITION ON.",130); }
 static int codes_input(int code){
@@ -957,7 +950,7 @@ static double em_eff_at(double rpm,double nm){ int i=(int)(nm/EM_NM), j=(int)(rp
 static int em_k[EM_R][EM_C], em_n, em_mx[7], em_my[7]; static char em_key[64];   // each cell's colour as drawn (-1 none, -2 not drawn); the markers as drawn
 static Col go_col(int i){ static const int R[4][3]={{50,215,105},{70,140,255},{255,180,40},{190,110,255}}; return rgb(R[i][0],R[i][1],R[i][2]); }
 static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
-  if(fu_page){ header_static("FUEL  WHERE IT GOES");
+  if(fu_page){ header_static("Fuel  >  Where it goes");
     text(&FONT_SML,60,100,"THIS DRIVE",150); text(&FONT_SML,60,300,"MPG BY SPEED",150);
     for(int i=0;i<4;i++){ rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); text(&FONT_SML,GO_X(i)+28,GO_Y(i),GO_NAME[i],170); }
     for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,432,TB_SHORT[b],130);
@@ -967,7 +960,7 @@ static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel
     for(int t=100;t<=300;t+=100){ char v[8]; snprintf(v,sizeof v,"%d",t); text_r(&FONT_SML,EM_X-10,em_y(t/0.737562)+8,v,130); }
     text(&FONT_SML,646,432,"RPM",130); for(int k=2;k<=6;k+=2){ char t[8]; snprintf(t,sizeof t,"%d000",k); text_c(&FONT_SML,em_x(k*1000),432,t,130); }
     text(&FONT_SML,60,472,"TURN LEFT: TOTALS",110); return; }
-  header_static("FUEL");
+  header_static("Fuel");
   text(&FONT_SML,60,100,"INSTANT",150);
   for(int m=0;m<=60;m+=20){ char b[8]; snprintf(b,sizeof b,"%d",m); rect(fu_x(m)-1,344,2,8,OFF); text_c(&FONT_SML,fu_x(m),372,b,130); }
   rect(60,388,540,58,PANEL); text(&FONT_SML,76,424,"RANGE",150); text(&FONT_SML,384,424,"FUEL",150);
@@ -1095,7 +1088,7 @@ static const int TIRE_X[4]={205,335,205,335}, TIRE_Y[4]={140,140,280,280};
 static int oil_x(int x,double mm){ double f=(mm-48)/(85-48); if(f<0)f=0; if(f>1)f=1; return x+16+(int)(f*(CT_W-32)); }   // dipstick drawn from 48 to 85 mm
 static void open_codes(void);
 static void car_layout(void){ int n=0; for(int i=0;i<CV_N;i++)ct_pos[i]=(CV_NEED[i]<0||XREQ[CV_NEED[i]].did)&&n<8?n++:-1; }
-static void car_enter(void){ header_static("CAR"); for(int i=0;i<16;i++)strcpy(ca_k[i],"\1"); car_layout();
+static void car_enter(void){ header_static("Car"); for(int i=0;i<16;i++)strcpy(ca_k[i],"\1"); car_layout();
   text(&FONT_SML,60,100,"TIRES",150);
   rrect(225,110,110,254,28,OFF); rect(239,176,82,28,PANEL); rect(239,306,82,22,PANEL);                    // the car from above
   for(int i=0;i<CV_N;i++)if(ct_pos[i]>=0)rect(CT_X(i),CT_Y(i),CT_W,CT_H,PANEL);
@@ -1203,7 +1196,7 @@ static int dm_changed(int i,const char*s){ if(!strcmp(dm_k[i],s))return 0; snpri
 static void dm_push(int e){ if(dm_n<DOOM_EV_MAX)dm_ev[dm_n++]=(uint8_t)e; }
 void screen_doom_out(const DoomOut*o,int status){ dm_status=status;
   if(!o)return; memcpy(dm_pix,o->pix,sizeof dm_pix); memcpy(dm_pal,o->pal,sizeof dm_pal); dm_gear=o->gear; dm_state=o->state; dm_health=o->health; dm_seq++; }
-static void doom_enter(void){ header_static("DOOM"); for(int i=0;i<12;i++)strcpy(dm_k[i],"\1"); dm_shown_seq=-1; dm_lut=0;
+static void doom_enter(void){ header_static("Doom"); for(int i=0;i<12;i++)strcpy(dm_k[i],"\1"); dm_shown_seq=-1; dm_lut=0;
   rect(DM_X-4,DM_Y-4,640+8,400+8,PANEL);
   text(&FONT_SML,40,118,"SPEED",150); text(&FONT_SML,190,118,"TILT",110); text(&FONT_SML,40,368,"HEALTH",150);
   text(&FONT_SML,990,118,"WHEEL",150); text(&FONT_SML,990,268,"BRAKE",150); }
@@ -1733,8 +1726,8 @@ static void sh_draw(const Car*c){ char k[64];
       if(yh>=0){ disc(x,yt,SH_DOT,WHT); disc(x,yt,SH_DOT-2,SH_TQC); disc(x,yh,SH_DOT,WHT); disc(x,yh,SH_DOT-2,SH_HPC); } } }
   header(c); }
 
-static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");
-  TYRE=rgb(70,74,84); BODY=rgb(16,19,25); METAL=rgb(120,128,142); DARK=rgb(26,30,38); FIN=rgb(70,76,88);
+static void power_enter(void){ header_static(pw_page?"Powertrain":"Drivetrain"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");
+  TYRE=rgb(72,72,76); BODY=rgb(20,20,22); METAL=rgb(128,128,131); DARK=rgb(30,30,32); FIN=rgb(76,76,80);
   if(pw_page)pt_enter(); else dt_enter(); }
 static int power_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=code==IN_RIGHT||code==IN_TILT_RIGHT;   // right: page 2, left: page 1
@@ -1773,7 +1766,7 @@ static double hp_v[2], hp_pk[2], hp_t; static int hp_ok; static uint8_t hp_st[2]
 #define G_TAU 0.3
 static double g_lat, g_lon, g_pk; static int g_ok, g_dx, g_dy, g_on=-1;     // g_dx..g_on: the dot as last drawn (g_on -1: not yet)
 // The third gauge (g3): the G meter, boost (BOOST's own reading, W_BOOST) or rpm, on a dial the size of the other two
-static const char*G3_TITLE[G3_N]={"HP, TORQUE AND G","HP, TORQUE AND BOOST","HP, TORQUE AND RPM"};
+static const char*G3_TITLE[G3_N]={"Hp, torque and g","Hp, torque and boost","Hp, torque and rpm"};
 #define D3_CX 1080                                     /* the same spacing, size and height as the hp and torque dials */
 #define D3_R HP_R
 #define D3_T HP_T
@@ -2022,7 +2015,7 @@ static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o); char k
 // and remount it read-only whatever the engine does (ACT_EJECT); Car.stick says how that went. A press undoes it.
 // Leaving the screen keeps the stick read-only until a press here, or the next start.
 static int ej_on, ej_drawn;
-static void eject_enter(void){ header_static("EJECT"); ej_on=1; pending_action=ACT_EJECT; ej_drawn=-1; }
+static void eject_enter(void){ header_static("Eject"); ej_on=1; pending_action=ACT_EJECT; ej_drawn=-1; }
 static int eject_input(int code){
   if(code==IN_PRESS){ ej_on^=1; pending_action=ej_on?ACT_EJECT:ACT_EJECT_CANCEL; return 1; }
   return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
@@ -2260,7 +2253,7 @@ static void ds_draw(const Car*c){ char v[32], k[128]; int on=c->ds1==DS1_CONNECT
   (void)v; }
 
 static char ra_kst[64], ra_kmain[64], ra_krisk[32], ra_kcam[64], ra_kfoot[16]; static int ra_drawn_page=-1;
-static void radar_enter(void){ ra_drawn_page=ra_page; if(ra_page){ ds_enter(); return; } header_static("RADAR");
+static void radar_enter(void){ ra_drawn_page=ra_page; if(ra_page){ ds_enter(); return; } header_static("Radar");
   ra_kst[0]=ra_kmain[0]=ra_krisk[0]=ra_kcam[0]=ra_kfoot[0]=0; }
 static int radar_input(int code){
   if(ra_page==1)return ds_input(code);                              // radar_draw notices a change of page
@@ -2367,7 +2360,7 @@ static const char*ms_name(const ScanHit*h){ switch(h->tx){ case 0x7E0: return "E
   case 51: return "LAMPS"; case 55: return "METER"; case 57: return "AIRBAG"; case 61: return "HVAC"; case 66: return "AUDIO";
   case 67: return "ELEC"; default: return ""; } }
 static int ms_hu=-1;
-static void modules_enter(void){ header_static("MODULE SCAN"); ms_state=ms_at=ms_n=ms_hu=-1;
+static void modules_enter(void){ header_static("Module scan"); ms_state=ms_at=ms_n=ms_hu=-1;
   text(&FONT_SML,60,462,"PARKED, ENGINE RUNNING.  RAW ANSWERS IN THE LOG",110); }
 static int modules_input(int code){
   if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING&&ms_state!=SCAN_PROBING)pending_action=ACT_SCAN; return 1; }
@@ -2448,7 +2441,7 @@ static void ac_update(const Car*c,int here){ int n=c->spd_n;
 static char ac_k[16][64];
 static int ac_changed(int i,const char*s){ if(!strcmp(ac_k[i],s))return 0; snprintf(ac_k[i],sizeof ac_k[i],"%s",s); return 1; }
 #define AC_RY(k) (116+(k)*64)                                                          /* top of row k */
-static void accel_enter(void){ header_static("ACCELERATION"); for(int i=0;i<16;i++)strcpy(ac_k[i],"\1");
+static void accel_enter(void){ header_static("Acceleration"); for(int i=0;i<16;i++)strcpy(ac_k[i],"\1");
   text_r(&FONT_SML,1206,100,"BEST",150);
   for(int k=0;k<AK_N;k++){ rect(590,AC_RY(k),630,56,PANEL); text(&FONT_SML,606,AC_RY(k)+37,AK_NAME[k],150); }
   text(&FONT_SML,60,470,"STOP UNTIL READY, THEN GO.   PRESS: CLEAR THE TIMES",110); }

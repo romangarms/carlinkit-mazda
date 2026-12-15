@@ -74,7 +74,7 @@ the stick, the simulator in the browser's localStorage.
 
 `car` (`Car` in `tools/screen.h`) holds boost, the four temperatures (`NOVAL` when the car gives nothing),
 the status text, the clock and a running time for animation. Drawing is `rect()` and `text()`; the data screens
-use the three DejaVu Sans Bold sizes in `tools/font.h`, the menus four Source Sans 3 sizes in `tools/font_ui.h`
+use the three sizes in `tools/font.h`, the menus four in `tools/font_ui.h`, all Source Sans 3
 (`FONT_ROW`, `FONT_TXT`, `FONT_N64`, `FONT_NUM`). Text only touches brightness, so it is white or grey, and colour
 comes from what is under it. The menus also draw anti-aliased lines, arcs and dots (`aa_line`, `aa_arc`, `aa_dot`).
 
