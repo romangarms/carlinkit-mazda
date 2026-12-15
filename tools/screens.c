@@ -710,8 +710,9 @@ int screen_save(char*buf,int max){ if(!f_dirty&&!sp_dirty)return 0; f_dirty=sp_d
   return k<max?k:0; }
 void screen_load(const char*s){
   while(s&&*s){ Trip t; char nm[8]; double l; memset(&t,0,sizeof t);
-    if(sscanf(s,"%7s %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal)==5){   // older files have a 6th figure (coasting miles, dropped)
-      if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else if(!strcmp(nm,"recent"))trip[TR_RECENT]=t; }
+    // only the three trip names: "em" and "sh" lines also read as a word and four numbers, and were lost here
+    if(sscanf(s,"%7s %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal)==5&&(!strcmp(nm,"last")||!strcmp(nm,"tank")||!strcmp(nm,"recent"))){   // older files have a 6th figure (coasting miles, dropped)
+      if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else trip[TR_RECENT]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
     else if(!strncmp(s,"em ",3)){ int i,j; double w,f; if(sscanf(s+3,"%d %d %lf %lf",&i,&j,&w,&f)==4&&i>=0&&i<EM_R&&j>=0&&j<EM_C){ em_w[i][j]=w; em_f[i][j]=f; } }
     else if(!strncmp(s,"shp ",4)){ double b; if(sscanf(s+4,"%lf",&b)==1)sh_pmax=b; }
