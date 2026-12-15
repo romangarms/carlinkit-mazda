@@ -147,6 +147,10 @@ Kept because the dead ends save time.
     shows a live pie of where the fuel goes (wheels, engine friction, enrichment, alternator, A/C, converter slip,
     AWD), and the drive's bar gained a DRIVETRAIN share. Coasting miles, POWER's PRE-THROTTLE and CAR's OIL LIFE
     (refused by this car) went; CAR shows the fuel trim in its place.
+42. **Song banner; no route guidance to be had (2026-12-14, car90)**: the phone's NowPlayingInfo already passed through
+    `mitm` (title, artist, album in a binary plist). `mitm` now passes title and artist to `gauge`, and any of our
+    screens shows them for 3 s on a song change. Turn-by-turn text would need iAP2 route guidance, which the phone
+    sends only when asked; the Mazda's identification does not ask, so the dongle turns its route guidance off.
 
 ## Open questions
 

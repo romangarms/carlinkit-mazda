@@ -36,6 +36,7 @@
 //   'H'                               the steering wheel's hang-up button was pressed (sent always; it also reaches the phone): mutes a radar alert
 //   'L'                               hang-up pressed twice during a radar alert: lock the alert out
 //   'G' <double lat, lon> <float knots, course>   the car's GPS fix ($GPRMC), about once a second
+//   'T' <uint8 n> title <uint8 n> artist          the phone's song changed (ASCII); the screens show it for 3 s
 // gauge -> mitm: <uint32 length> <uint8 1 if key frame> <Annex-B access unit>
 //                <uint32 0> 'C'      no frame: the screen asked to put CarPlay back (the CARPLAY tile on Home)
 //                <uint32 0> 'M'      no frame: the MIRROR screen asked to stop CarPlay for screen mirroring
@@ -771,6 +772,7 @@ static void quiet_step(const Car*c){ static double seen=-1, off_at=-1; const Pid
 // once a frame while shown, every 200 ms while hidden: the latest values to the screens (they keep the fuel
 // totals either way), what they want read to the OBD thread, and the totals to the stick now and then
 static double g_t, g_lat, g_lon, g_kn, g_co;                 // the car's GPS from mitm ('G'), g_t on now()'s clock
+static char np_title[64], np_artist[64]; static int np_seq; static double np_t;   // the phone's song from mitm ('T'), np_t on now()'s clock
 static pid_t rpid; static int r_state, r_alerts; static char r_last[48]; static Car rc;   // the radar detector (ds1_start, below); rc: its fields of Car
 static void ds1_poll(void);
 // RADAR's area risk map (tools/risk_map.py): whole-degree tiles in /mnt/UPAN/risk/<lat>_<lon>.rsk, "RSK1" then
@@ -798,6 +800,7 @@ static void tick(int shown){ uint8_t w[256],x[X_COUNT];
   memcpy(view.ds1_flag,rc.ds1_flag,sizeof view.ds1_flag); view.ds1_mute=rc.ds1_mute; view.ds1_volume=rc.ds1_volume;
   view.ds1_set_n=r_state==DS1_CONNECTED?rc.ds1_set_n:0; memcpy(view.ds1_set,rc.ds1_set,sizeof view.ds1_set);
   view.gps_t=g_t>0?g_t-t0:-1; view.gps_lat=g_lat; view.gps_lon=g_lon; view.gps_kn=g_kn; view.gps_course=g_co;
+  memcpy(view.np_title,np_title,sizeof np_title); memcpy(view.np_artist,np_artist,sizeof np_artist); view.np_seq=np_seq; view.np_t=np_t>0?np_t-t0:-1;
   risk_step();
   fps_apply();                                                                     // SETTINGS > FRAME RATE while it is being turned
   screen_update(&view); { const char*e=screen_event(); if(e)LOG("%s",e); } quiet_step(&view); if(!quiet)stop_log(&view);
@@ -951,6 +954,9 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
         else if(c=='L'){ screen_radar_lock(); ds1_cmd("lock"); }
         else if(c=='G'){ uint8_t b[24]; int g=0; while(g<24){ int k=read(sock,b+g,24-g); if(k<=0)break; g+=k; }
           if(g==24){ float kn,co; memcpy(&g_lat,b,8); memcpy(&g_lon,b+8,8); memcpy(&kn,b+16,4); memcpy(&co,b+20,4); g_kn=kn; g_co=co; g_t=now(); } }
+        else if(c=='T'){ char*dst[2]={np_title,np_artist}; int ok=1;
+          for(int i=0;i<2&&ok;i++){ uint8_t l; ok=read(sock,&l,1)==1; int g=0; while(ok&&g<l){ int k=read(sock,dst[i]+g,l-g); if(k<=0)ok=0; else g+=k; } dst[i][ok?l:0]=0; }
+          if(ok){ np_seq++; np_t=now(); } }
         else if(c=='I'){ uint8_t b[4]; int g=0; while(g<4){ int k=read(sock,b+g,4-g); if(k<=0)break; g+=k; } if(g==4){ uint32_t code; memcpy(&code,b,4); static int shown_n; if(shown_n++<40)LOG("commander input %u (screen: %s)",code,screen_name()); screen_input((int)code); r_auto=0;
           int t=act(screen_action()); if(t){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } } } }
       if(!running){ if(now()>=wants_at){ tick(0); doom_frame(0); wants_at=now()+0.2;               // CarPlay showing: only what the fuel totals need is read

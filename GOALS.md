@@ -78,9 +78,18 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] `module probe:` lines (car81, 2026-12-12): 720, 7B2 and 784 hold only identity in F1xx/DDxx; none knows service 24
 - [ ] Head unit map: run SCAN parked once (sessions, services incl. 23/35 memory read and 34/36/37, seed levels), let the driving sweep reach DONE on SCAN, then read the `head unit:` lines: which routines answer 24 to `31 03`, which values answer or say 33 (locked) in session 03. The aim is the backup/restore that MDARS unlocks, and a memory dump if 23 or 35 opens
 - [ ] Identifier sweeps of the modules SCAN finds, starting with the head unit: the commander knob's touch sensor (shown in Mazda's developer menu, unused by CarPlay) may be a readable value. Sweep with and without a finger on the knob and compare
+- [x] Song banner: title and artist over any of our screens for 3 s when the phone's song changes (2026-12-14, simulator)
+- [ ] Song banner: car test (`now playing:` in carN.log, track skip with our screen up)
 
 ## Later
 
+- [ ] Turn-by-turn on our screens (next turn, distance, lanes), as other cars show CarPlay's in the HUD or cluster.
+  The phone sends iAP2 route guidance (0x5200-0x5204) only to an accessory that asks for it when it identifies itself.
+  The Mazda does not ask, so the dongle switches its route guidance engine off (`docs/protocol.md`). Ideas: find where
+  `fakeiOSDevice` / `ARMiPhoneIAP2` build the identification sent to the phone (a config file, or the
+  `/var/run/adb-driver` link) and add the route guidance messages, then see what reaches `mitm` and whether the car
+  chokes on messages it did not ask for (`mitm` would hold them back). Check Apple Maps first, then whether Google
+  Maps sends it at all
 - [ ] Purpose-built encoder that only touches the blocks that changed (x264 spends ~54 ms a frame even on a still picture)
 - [ ] Screen mirroring / AirPlay onto the Mazda screen: receiver runs on the dongle and is wired to the car path; first car test pending (`docs/airplay.md`)
 - [ ] Mirroring: check CarPlay audio keeps playing, shorten the switch, pick the size from our own screen

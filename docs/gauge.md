@@ -303,6 +303,10 @@ BOOST resets the peak, and NAV / MEDIA are there for screens to use. The CARPLAY
 to the phone, the same as the call-decline toggle. Call answer/decline, track skip and the talk button
 always go to the phone; holding call-decline is the way back to CarPlay.
 
+When the phone's song changes while one of our screens shows, a banner with the title (upper case) and artist
+sits over the bottom of any screen for 3 s. `mitm` reads them from the phone's now-playing messages
+(`docs/protocol.md`) and passes them to `gauge`. A song that changes while CarPlay shows brings no banner later.
+
 ## How the pieces fit
 
 - **Paused unless shown.** While CarPlay is on screen the gauge does not encode, and asks the car only for what
@@ -405,6 +409,7 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 
 ## Not yet tested in the car
 
+- The song banner: `now playing:` lines in carN.log, the banner on a track skip, and that the screen under it comes back
 - BOOST read 20 times a second (was 10 until 2026-12-09): whether music still plays smoothly
 - SCAN (TESTS > SCAN, `docs/gauge.md` How the pieces fit): whether the adapter opens a raw CAN channel (`ato5`) and
   takes the pass filter, which modules answer, and that ISO 15765 reading resumes after it

@@ -152,6 +152,42 @@ static void car_gps(const uint8_t*p,uint32_t n){ const uint8_t*q=memmem(p,n,"$GP
   double la=atof(f[3]), lo=atof(f[5]); la=(int)(la/100)+fmod(la,100)/60; lo=(int)(lo/100)+fmod(lo,100)/60;
   if(f[4][0]=='S')la=-la; if(f[6][0]=='W')lo=-lo; float kn=atof(f[7]), co=atof(f[8]);
   uint8_t m[25]={'G'}; memcpy(m+1,&la,8); memcpy(m+9,&lo,8); memcpy(m+17,&kn,4); memcpy(m+21,&co,4); if(write(live_fd,m,25)<0){} }
+// The phone's now playing (iAP2 NowPlayingInfo, hub->HU type 0x28): each iAP2 message is uint16 id (0x5001), uint16,
+// uint32 length, then a binary plist of {friendlyName, value} dicts nested through "value" arrays. A new song brings
+// mediaItemTitle and mediaItemArtist (other updates carry neither); they go to gauge as 'T' <uint8 n> title <uint8 n>
+// artist, in ASCII, when the title or artist changes. A small reader for just what these plists use.
+typedef struct { const uint8_t*b; uint64_t n, nobj, ot; int osz, rsz; } Bp;
+static uint64_t bp_be(const uint8_t*p,int k){ uint64_t v=0; while(k-->0)v=v<<8|*p++; return v; }
+static const uint8_t*bp_obj(const Bp*p,uint64_t i){ if(i>=p->nobj)return 0; uint64_t o=bp_be(p->b+p->ot+i*p->osz,p->osz); return o<p->n-32?p->b+o:0; }
+static int bp_len(const Bp*p,const uint8_t**q,uint64_t*l){ const uint8_t*o=*q, *e=p->b+p->n-32; *l=o[0]&15; o++;   // count in the marker, or 0xF then an int
+  if(*l==15){ if(o>=e||(o[0]>>4)!=1)return 0; int k=1<<(o[0]&15); if(k>8||o+1+k>e)return 0; *l=bp_be(o+1,k); o+=1+k; }
+  *q=o; return 1; }
+// object i as ASCII text: accented Latin letters lose the accent, curly quotes and dashes become plain, the rest is dropped
+static int bp_str(const Bp*p,uint64_t i,char*s,int max){ const uint8_t*o=bp_obj(p,i), *e=p->b+p->n-32; uint64_t l; int t, k=0;
+  static const char L1[]="AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+  if(!o||((t=o[0]>>4)!=5&&t!=6)||!bp_len(p,&o,&l)||o+l*(t==6?2:1)>e)return 0;
+  for(uint64_t j=0;j<l&&k<max-1;j++){ unsigned c=t==5?o[j]:(unsigned)(o[2*j]<<8|o[2*j+1]);
+    if(c>=0xC0&&c<=0xFF)c=(unsigned char)L1[c-0xC0]; else if(c==0x2018||c==0x2019)c='\''; else if(c==0x201C||c==0x201D)c='"'; else if(c==0x2013||c==0x2014)c='-';
+    if(c>=32&&c<127&&!(c==' '&&k&&s[k-1]==' '))s[k++]=(char)c; }
+  s[k]=0; return 1; }
+static int64_t bp_get(const Bp*p,uint64_t i,const char*key){ const uint8_t*o=bp_obj(p,i), *e=p->b+p->n-32; uint64_t l; char k[32];   // dict i's value for key, -1 none
+  if(!o||(o[0]>>4)!=0xD||!bp_len(p,&o,&l)||o+2*l*p->rsz>e)return -1;
+  for(uint64_t j=0;j<l;j++)if(bp_str(p,bp_be(o+j*p->rsz,p->rsz),k,sizeof k)&&!strcmp(k,key))return bp_be(o+(l+j)*p->rsz,p->rsz);
+  return -1; }
+static void bp_walk(const Bp*p,uint64_t i,int depth,char*title,char*artist){ char nm[32]; int64_t v=bp_get(p,i,"value"); if(v<0||depth>6)return;
+  int64_t f=bp_get(p,i,"friendlyName"); if(f>=0&&bp_str(p,f,nm,sizeof nm)){ if(!strcmp(nm,"mediaItemTitle"))bp_str(p,v,title,64); else if(!strcmp(nm,"mediaItemArtist"))bp_str(p,v,artist,64); }
+  const uint8_t*o=bp_obj(p,v), *e=p->b+p->n-32; uint64_t l; if(!o||(o[0]>>4)!=0xA||!bp_len(p,&o,&l)||o+l*p->rsz>e)return;
+  for(uint64_t j=0;j<l;j++)bp_walk(p,bp_be(o+j*p->rsz,p->rsz),depth+1,title,artist); }
+static void now_playing(const uint8_t*d,uint32_t n){ static char last[130]; if(live_fd<0||!memmem(d,n,"mediaItemTitle",14))return;
+  for(uint32_t o=0;o+8<=n;){ uint32_t l; memcpy(&l,d+o+4,4); if(l>n-o-8)l=n-o-8; const uint8_t*b=d+o+8; o+=8+l;
+    if(l<40||memcmp(b,"bplist00",8))continue;
+    Bp p={b,l,0,0,b[l-26],b[l-25]}; p.nobj=bp_be(b+l-24,8); p.ot=bp_be(b+l-8,8); uint64_t top=bp_be(b+l-16,8);
+    if(p.osz<1||p.osz>8||p.rsz<1||p.rsz>8||p.ot<8||p.ot>l-32||p.nobj>(l-32-p.ot)/p.osz)continue;
+    char t[64]="", a[64]=""; bp_walk(&p,top,0,t,a); if(!*t)continue;
+    char k[130]; snprintf(k,sizeof k,"%s\n%s",t,a); if(!strcmp(k,last))continue; strcpy(last,k);
+    LOG("now playing: %s / %s",t,*a?a:"(no artist)");
+    uint8_t m[132]; int tl=strlen(t), al=strlen(a); m[0]='T'; m[1]=tl; memcpy(m+2,t,tl); m[2+tl]=al; memcpy(m+3+tl,a,al);
+    if(write(live_fd,m,3+tl+al)<0){} } }
 static int relay_up(int h,const uint8_t*b,ssize_t r){ static uint8_t hd[16],*msg; static uint32_t hn,need,got,type,cap; static int raw; static unsigned long lines;
   if(raw)return writen(h,b,r);
   for(ssize_t i=0;i<r;i++){
@@ -366,6 +402,7 @@ int main(int argc,char**argv){
         uint32_t len=hd[1],type=hd[2]; uint8_t*data=0; if(len){if(len>(64u<<20)){LOG("absurd len");break;} data=malloc(len); if(readn(h,data,len)){free(data);LOG("short payload");break;}}
         int drop=0;
         if(type==7&&len)audio_note(0,data,len);
+        if(type==0x28&&len>40)now_playing(data,len);
         if(type!=6&&type!=7&&!quiet()&&!(type==0x28&&quiet_28(data,len))){ static unsigned long hl; if(hl++<20000){ static char x[961]; uint32_t n=len<480?len:480; x[0]=0; for(uint32_t k=0;k<n;k++)sprintf(x+2*k,"%02x",data[k]); LOG("hub->HU type 0x%02x len %u: %s%s",type,len,x,len>480?"...":""); } }
         if(type==0x10&&len==24){ memcpy(last10,data,24); have_last10=1; uint32_t sc; memcpy(&sc,data,4);
           if(sc==2&&car_screen)hub_car_owns=1;

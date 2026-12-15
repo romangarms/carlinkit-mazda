@@ -2056,7 +2056,44 @@ void screen_update(const Car*c){ T=c->t; controls_update(c);
   sup_cn=c->sup_n<0?0:c->sup_n>7?7:c->sup_n; memcpy(sup_c,c->sup,sizeof sup_c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
   went_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); radar_lock_places(c); }
+// ---------------------------------------------------------------- song banner
+// When the phone's song changes while one of our screens shows, its title and artist sit over the bottom of the
+// screen for 3 s. The screen keeps drawing underneath: before each draw the banner's area gets back what the screen
+// last drew there (sb_under), after it that is kept again and the banner put back (sb_over), so the banner's blocks
+// change only when it comes and goes. Titles are upper case in FONT_MED, which has A-Z, digits and . - + / : only.
+#define SB_X 224
+#define SB_Y 368
+#define SB_W 832
+#define SB_H 96
+#define SB_SECS 3
+static uint8_t sb_under[SB_W*SB_H*3/2], sb_over[SB_W*SB_H*3/2]; static int sb_on, sb_seq=-1; static double sb_t, sb_last=-9;
+static void sb_copy(uint8_t*b,int to_screen){ uint8_t*pl[3]={Y,U,V}; int o=0;     // the banner's area, Y then U then V
+  for(int k=0;k<3;k++){ int s=k?2:1, w=SB_W/s, st=W/s; uint8_t*p=pl[k]+(SB_Y/s)*st+SB_X/s;
+    for(int j=0;j<SB_H/s;j++,o+=w){ if(to_screen)memcpy(p+j*st,b+o,w); else memcpy(b+o,p+j*st,w); } } }
+static void sb_fit(const Font*f,char*s,int max){ int n=(int)strlen(s); if(text_w(f,s)<=max)return;   // cut to max pixels, ending in ...
+  while(n>0&&(text_w(f,s)+text_w(f,"...")>max||s[n-1]==' '))s[--n]=0; strcat(s,"..."); }
+static void sb_paint(const Car*c){ char t[72]; int n=0, cx=SB_X+56, cy=SB_Y+SB_H/2;
+  for(const char*p=c->np_title;*p&&n<63;p++){ char ch=*p>='a'&&*p<='z'?*p-32:*p=='&'?'+':*p;
+    if(((ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||strchr(" .-+/:",ch))&&!(ch==' '&&(!n||t[n-1]==' ')))t[n++]=ch; }
+  t[n]=0; char a[72]; snprintf(a,sizeof a,"%s",c->np_artist);
+  sb_fit(&FONT_MED,t,SB_W-128); sb_fit(&FONT_SML,a,SB_W-128);
+  rrect(SB_X,SB_Y,SB_W,SB_H,16,VAC); rrect(SB_X+3,SB_Y+3,SB_W-6,SB_H-6,13,PANEL);
+  disc(cx-7,cy+15,10,VAC); rect(cx,cy-22,6,38,VAC); rect(cx,cy-22,20,7,VAC);      // a note
+  if(*a){ text(&FONT_MED,SB_X+104,SB_Y+52,t,235); text(&FONT_SML,SB_X+104,SB_Y+82,a,160); }
+  else text(&FONT_MED,SB_X+104,SB_Y+66,t,235); }
+static void sb_before(void){ if(sb_on)sb_copy(sb_under,1); }
+// a song that changed within the last 2 s, while we were drawing (not one from while CarPlay showed), starts it
+static void sb_after(const Car*c){ int start=0;
+  if(c->np_seq!=sb_seq){ sb_seq=c->np_seq; start=c->np_title[0]&&c->np_t>=0&&c->t-c->np_t<2&&c->t-sb_last<2; }
+  sb_last=c->t;
+  if(!sb_on&&!start)return;
+  sb_copy(sb_under,0);
+  if(start){ sb_on=1; sb_t=c->t; sb_paint(c); sb_copy(sb_over,0); }
+  else if(c->t-sb_t>=SB_SECS){ sb_on=0; dirt(SB_X,SB_Y,SB_W,SB_H); }               // gone: the screen's own pixels are back
+  else sb_copy(sb_over,1); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   hdr_temps=cur!=A_BOOST||bs_page;
+  sb_before();
   if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
-  if(a->kind==MENU)menu_draw(car); else a->draw(car); }
+  if(a->kind==MENU)menu_draw(car); else a->draw(car);
+  sb_after(car); }

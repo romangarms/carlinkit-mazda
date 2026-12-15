@@ -205,7 +205,11 @@ static void radar_step(void){ static int had;
   if(car.ds1_n&&!had){ car.ds1_alerts++; snprintf(car.ds1_last,sizeof car.ds1_last,"%s %s STRENGTH %d",car.ds1_a[0].band,car.ds1_a[0].freq,car.ds1_a[0].rssi); }
   had=car.ds1_n; if(!car.ds1_n)ds1_muted=0;
   car.ds1_mute=ds1_muted?DS1M_MUTE:DS1M_NONE; }
-static void dtc_step(void){ if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE; car.hu_sweep=(int)fmod(car.t*2,1100);   // the driving sweep, made up
+// the phone's song: a made-up one every 15 s (the screens show each for 3 s)
+static void song_step(void){ static const char*S[][2]={{"Night Drive (Extended Mix)","The Placeholders"},{"Long Title That Does Not Fit On The Banner At All, Part Two","Somebody, Somebody Else, And A Third Person"},{"Untitled",""}};
+  int k=(int)(car.t/15); if(k==car.np_seq)return; car.np_seq=k; car.np_t=car.t;
+  snprintf(car.np_title,sizeof car.np_title,"%s",S[k%3][0]); snprintf(car.np_artist,sizeof car.np_artist,"%s",S[k%3][1]); }
+static void dtc_step(void){ song_step(); if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE; car.hu_sweep=(int)fmod(car.t*2,1100);   // the driving sweep, made up
   if(scan_t0>=0){ static const uint16_t A[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,0x750,   // the 28 of car73
       0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7E0,0x7E1,0x7F1};
     static const char*ID[]={"DFR5-67XCX-","DN4J-67560-D","BFWM-55430-","BGDP-67890-","DN4J-67560-D","BCKA-6788Z-","BDGF-61590-",   // car78's F113

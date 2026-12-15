@@ -110,5 +110,19 @@ The nav and media hard keys arrive as type 0x08 with a 68-byte payload: uint32 3
 Button releases are not sent on this socket. `fakeiOSDevice` logs both edges to `/tmp/ttyLog`
 (`[HIDManager] onButton: 0b, 26, 01` / `00` for hang-up), which is how `mitm -T` times a hold.
 
+### Now playing and route guidance (type 0x28)
+
+The phone's now playing comes as iAP2 NowPlayingInfo (message 0x5001) inside hub -> HU type 0x28 messages: uint16
+message id, uint16, uint32 length, then a binary plist. The plist is `{friendlyName, id, type, value}` dicts, nested
+through `value` arrays: `NowPlayingInfo` > `mediaItem` (mediaItemTitle, mediaItemArtist, mediaItemAlbumTitle,
+duration, artwork id) and `playback` (status, elapsed ms). A new song brings title and artist; the other updates
+(artwork, duration, several play positions a second) carry neither. `mitm` sends title and artist to `gauge` as `'T'`.
+
+Route guidance (iAP2 0x5200-0x5204: maneuver text, distance, road names, lanes) never appears. The phone sends it
+only to an accessory that lists those messages when it identifies itself, and the Mazda's list (in
+`fakeiOSDevice`'s `/tmp/ttyLog`, car90) is call state, now playing, location, power, Wi-Fi and device info only.
+So the dongle logs `Disable iAP2 iAP2RouteGuidanceEngine Capability`. The firmware has that engine; the
+identification happens inside the vendor programs, not on this socket (`GOALS.md`, Later).
+
 The car sends its GPS as iAP2 LocationInformation inside type 0x28 messages about once a second: NMEA `GPGGA`,
 `GPRMC` and `PASCD` (vehicle speed samples, with what looks like the gear position).

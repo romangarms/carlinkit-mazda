@@ -83,6 +83,8 @@ typedef struct {
   int ds1_set_n; uint8_t ds1_set[128];      // the DS1's settings bytes as last read (81 on firmware 1.21; docs/radar.md), 0 = not read
   // the car's own GPS (NMEA $GPRMC from the head unit, about once a second, through mitm); gps_t on Car.t's clock, <0 never
   double gps_t, gps_lat, gps_lon, gps_kn, gps_course;
+  // the phone's song (iAP2 NowPlayingInfo through mitm, ASCII): np_seq counts changes, np_t when the last came, on Car.t's clock (<0 never)
+  char np_title[64], np_artist[64]; int np_seq; double np_t;
   int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked (SCAN_NAMING: the index in scan[]), the modules found
   int hu_sweep;                             // the head unit sweep that runs while driving (gauge.c hu_bg): per mille done, 1000 = finished
 } Car;
