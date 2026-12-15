@@ -179,7 +179,7 @@ static void hdr_icons(int k,int cx,int cy,Col c,Col bg){   // bg: what the holes
   else if(k==T_TRANS){ for(int i=0;i<8;i++){ double a=i*M_PI/4; rect(cx+(int)(11*cos(a))-3,cy+(int)(11*sin(a))-3,7,7,c); } disc(cx,cy,10,c); disc(cx,cy,4,bg); }
   else { rect(cx-13,cy-9,26,19,c); for(int i=0;i<4;i++)rect(cx-9+i*6,cy-6,2,13,bg); } }
 
-#define PANE_X 716                     /* the menus' pane (see the list below) */
+#define PANE_X 630                     /* the menus' pane (see the list below) */
 #define PANE_Y 70
 
 // ---------------------------------------------------------------- the menus' look: Home, folders, SETTINGS, RADAR's detector page
@@ -279,14 +279,14 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 
 // ---- the list: title and rule top left, up to LS_VIS rows, the arc right of them (a red piece on it shows which part
 // of a longer list is in view), and the pane right of the arc, centred on PX
-#define LS_X 150
+#define LS_X 64
 #define LS_CY 250
 #define LS_R 560
 #define LS_TOP 120
 #define LS_RH 54
 #define LS_VIS 6
 #define LS_A 0.3925                    /* asin(215/560): the arc runs from y 35 to 465 */
-#define PX 975
+#define PX 955
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
 typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum; } LsRow;   // vlum: the value's luma (0: grey, white when selected)
 static double ls_arcx(double y){ double d=y-LS_CY; return LS_X+sqrt((double)LS_R*LS_R-d*d); }
@@ -768,7 +768,7 @@ static void go(int a); static int eat_release;          // the shell, further do
 // read as a fill-up 1.1 miles into a drive. TANK can also be reset by hand. LAST, TANK, RECENT and the fuel level
 // are kept on the stick.
 #define G_PER_GAL 2820.0       /* gasoline, 0.745 kg per litre */
-#define FUEL_CAL 1.10          /* gallons times this: 9D reads low. Trip 25.1 mpg here, 22.8 on the car (2026-12-08) */
+#define FUEL_CAL 1.06          /* gallons times this: 9D reads low. 1.10 gave a tank of 20.8 mpg here, 21.6 on the car (2026-12-15) */
 #define TANK_GAL 12.7          /* 2019+ Mazda 3 with all-wheel drive (every US 2.5 Turbo); front-wheel drive: 13.2 */
 #define USUAL_MPG 24.0         /* for the range until RECENT has 20 miles: this car's usual average (owner, 2026-12-10) */
 #define RECENT_MI 200.0        /* RECENT: the last this many miles, about two thirds of a tank */
@@ -1404,7 +1404,8 @@ static void dt_draw(const Car*c){ Dv d; dv_read(c,&d); char r[48],b[48],u[24],s[
   // the engine runs: a fresh rpm (the last one stays 5 s, so not after it stops answering); in N or P nothing reaches the wheels
   char lv=d.lever>=0?lever_ch(d.lever):d.gear>10?lever_ch(d.gear):0;
   int run=c->have&&!isnan(d.rpm)&&d.rpm>300&&c->t-c->pid[0x0C].t<2, roll=!isnan(d.mph)&&d.mph>=1, geared=lv!='N'&&lv!='P';
-  int drive=run&&roll&&geared&&!isnan(d.nm)&&d.nm>8, brake=run&&roll&&geared&&!isnan(d.nm)&&d.nm<-8;   // standing in D the engine makes torque, but none reaches the road
+  int drive=run&&roll&&geared&&!isnan(d.nm)&&d.nm>8, brake=run&&roll&&geared&&!isnan(d.nm)&&d.nm<1;    // standing in D the engine makes torque, but none reaches the road. The
+  // engine computer never reports negative torque: coasting in gear (fuel cut) it reads 0, so 0 on the move is engine braking
   // what turns, as on an energy monitor: engine to transmission whenever the engine runs; on to the front wheels and
   // along the prop shaft to the coupling whenever the car moves in gear (the fronts are always driven, the prop shaft
   // always turns with them); past the coupling to the rear wheels only while it is engaged. Blue, and backwards, engine braking.

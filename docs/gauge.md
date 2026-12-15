@@ -141,8 +141,9 @@ the best gear's, which is how a boost cut in 1st or 2nd shows. A cut also lowers
 
 **FUEL** works out mpg from `01 0D` (speed) and `01 9D` (engine fuel rate, grams a second, the engine
 computer's own figure; this car offers it). Where `9D` is missing it falls back to airflow and commanded lambda
-(`01 10`, `01 44`). Gallons are grams / 2820 (gasoline at 0.745 kg/L), times 1.10 (`FUEL_CAL`): on the first
-drive (2026-12-08) the trip read 25.1 mpg against the car's 22.8, and outside mpg tools run high on these cars. Each
+(`01 10`, `01 44`). Gallons are grams / 2820 (gasoline at 0.745 kg/L), times 1.06 (`FUEL_CAL`): on the first
+drive (2026-12-08) the trip read 25.1 mpg against the car's 22.8, so it was 1.10; on 2026-12-15 a tank read 20.8
+against the car's 21.6, so 1.06. Each
 new sample is integrated against the one before, so the totals do not depend on the frame rate. The screen shows
 two columns, TRIP and TANK, with mpg, miles and gallons. Three sets are kept:
 
@@ -262,7 +263,7 @@ ahead of the rear diff decides how much torque goes back. Shafts move as on an e
 transmission whenever the engine runs (a fresh rpm over 300; the engine-off rpm is not kept); down to the prop shaft,
 forward to the front wheels and back to the coupling whenever the car moves in gear (not in N or P); past the coupling to the rear wheels only while it is at 10% or more (`COUPLING_ON`; below that
 the rear counts as not driven: i-ACTIV keeps a small preload, 3% cruising in logs/car57).
-Mazda red driving (green until 2026-12-15), blue and backwards when engine braking. Icons, as outlines: engine, a gear for the transmission, the converter
+Mazda red driving (green until 2026-12-15), blue and backwards when engine braking (rolling in gear with 0 torque: the engine computer reports 0, never less, on a fuel cut). Icons, as outlines: engine, a gear for the transmission, the converter
 (a cross through it when locked), the coupling's clutch plates (pressed together from 10%), both diffs.
 
 | Box | Value | Request |
