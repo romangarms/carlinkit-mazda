@@ -2506,17 +2506,21 @@ static void accel_draw(const Car*c){ char b[48];
 // pv_X(c,full): full after the pane was cleared; otherwise only what changed, found by comparing a key of what is drawn.
 static char pv_k[64];
 static double pv_ang(double v,double lo,double hi){ if(v<lo)v=lo; if(v>hi)v=hi; return .75*M_PI+1.5*M_PI*(v-lo)/(hi-lo); }   // a 270 degree dial
-// BOOST: a ring as on Mazda's cluster: the value lit along it with a dot at its end, the number alone in the middle
+// BOOST: a ring as on Mazda's cluster: the value lit along it with a dot at its end, the number alone in the middle.
+// -10 to 25 psi (the tune reaches 24); red from 17, this car's stock peak; a long white mark at 0
 static int pw_boost(uint8_t*want,uint8_t*xw){ (void)want; (void)xw; return W_BOOST; }
-static void pv_boost(const Car*c,int full){ const double cx=PX,cy=250,r=128,lo=-15,hi=20,warn=15; char b[16],k[32];
+static void pv_boost(const Car*c,int full){ const double cx=PX,cy=250,r=128,lo=-10,hi=25,warn=17; char b[16],k[32];
   if(full){ pv_k[0]=0;
-    for(int p=-15;p<=20;p+=5){ double a=pv_ang(p,lo,hi); aa_line(cx+(r+17)*cos(a),cy+(r+17)*sin(a),cx+(r+23)*cos(a),cy+(r+23)*sin(a),2,grey(106));
-      if(p%10==0||p==-15||p==15){ snprintf(b,sizeof b,"%d",p); text_c(&FONT_TXT,(int)(cx+(r+46)*cos(a)),(int)(cy+(r+46)*sin(a))+9,b,122); } }
+    for(int p=-10;p<=25;p+=5){ double a=pv_ang(p,lo,hi); aa_line(cx+(r+17)*cos(a),cy+(r+17)*sin(a),cx+(r+23)*cos(a),cy+(r+23)*sin(a),2,grey(106)); }
+    static const int LB[]={-10,0,10,17,25};
+    for(int i=0;i<5;i++){ double a=pv_ang(LB[i],lo,hi); snprintf(b,sizeof b,"%d",LB[i]); text_c(&FONT_TXT,(int)(cx+(r+46)*cos(a)),(int)(cy+(r+46)*sin(a))+9,b,LB[i]==17?190:122); }
+    { double a=pv_ang(warn,lo,hi); aa_line(cx+(r+16)*cos(a),cy+(r+16)*sin(a),cx+(r+26)*cos(a),cy+(r+26)*sin(a),3,MRED); }
     text_c(&FONT_TXT,(int)cx,(int)cy+52,"psi boost",154); }
   double v=round(c->boost_psi*10)/10; snprintf(k,sizeof k,"%.1f",c->have?v:-99);
   if(!strcmp(k,pv_k))return; strcpy(pv_k,k);
   aa_arc(cx,cy,r,26,.75*M_PI,2.25*M_PI,BLK);
   aa_arc(cx,cy,r,8,.75*M_PI,2.25*M_PI,rgb(38,38,40)); aa_arc(cx,cy,r,8,pv_ang(warn,lo,hi),2.25*M_PI,rgb(74,28,26));
+  { double z=pv_ang(0,lo,hi); aa_line(cx+(r-11)*cos(z),cy+(r-11)*sin(z),cx+(r+11)*cos(z),cy+(r+11)*sin(z),3,grey(230)); }   // 0: boost from here
   if(c->have){ double z=pv_ang(0,lo,hi), a=pv_ang(v,lo,hi); Col col=v>=warn?MRED:grey(232);
     if(v>=0)aa_arc(cx,cy,r,8,z,a,col); else aa_arc(cx,cy,r,8,a,z,grey(138));
     aa_dot(cx+r*cos(a),cy+r*sin(a),11,BLK); aa_dot(cx+r*cos(a),cy+r*sin(a),8,v>=warn?MREDH:grey(255)); }
