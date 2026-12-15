@@ -297,7 +297,7 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
   if(tmp)for(int i=0;i<T_COUNT;i++){ lv[i]=temp_level(i,c->tile[i]); n+=snprintf(k+n,sizeof k-n,"%d:%d|",c->tile[i],lv[i]); }
   else snprintf(k+n,sizeof k-n,"%s",c->status);
   if(!strcmp(k,hu_k))return; strcpy(hu_k,k);
-  rect(640,0,W-640,60,BLK); int x=1222;
+  rect(690,0,W-690,60,BLK); int x=1222;                               // from x 690: the menus' arc passes 667-680 up here
   if(clk){ const char*ap=c->hour<12?"am":"pm"; text_r(&FONT_TXT,x,46,ap,154); x-=text_w(&FONT_TXT,ap)+3; text_r(&FONT_ROW,x,46,ck,190);
     x-=text_w(&FONT_ROW,ck)+16; rect(x,24,2,28,grey(58)); x-=16; }
   if(!tmp){ const char*st=c->status; if(c->have&&!strncmp(st,"OBD ",4)&&screen_setting("developer")!=1){ const char*p=strstr(st,"  "); st=p?p+2:""; }
