@@ -136,21 +136,27 @@ FUEL has two pages; turning right shows the second, left the first. The second, 
 2026-12-14 (the owner did not find them useful). Left: where this drive's fuel went, as a bar and percents. Standing
 still is IDLING; on the move, the share the drivetrain lost (see below) is DRIVETRAIN, and the rest is BOOST (manifold
 above the barometer by 0.5 psi) or CRUISING. They add up to the trip's gallons. Under it, mpg in five speed bands
-(40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). Right: a pie of where the fuel goes now, smoothed
-over 2 s and redrawn at most once a second. NO FUEL while the engine computer cuts fuel coasting in gear.
+(40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). Right: a ring of where the fuel goes now, smoothed
+over 2 s and redrawn at most once a second. ENGINE (friction and idling, which the driver cannot change) is the
+number in the middle, as a share of all the fuel; the ring shares out the rest, so the parts the driver can change
+are big enough to see (2026-12-14: as a plain pie, ENGINE took most of it in town). NO FUEL while the engine computer
+cuts fuel coasting in gear.
 
 How the pie shares out the fuel rate (`split_update` in `tools/screens.c`):
 
 - ENRICHMENT: fuel a rich mixture does not burn, 1 - commanded lambda (`01 44`), mostly under boost where it cools
   the engine. The rest is shared by the power it makes.
-- ENGINE: friction, `01 8E` (% of the reference torque `01 63`; 30 Nm if missing). What keeping the engine turning costs.
+- ENGINE: friction, `01 8E` (% of the reference torque `01 63`; 30 Nm if missing or below 0). What keeping the engine turning costs.
 - ALTERNATOR and A/C: estimates, 0.6 kW always and 2 kW while 7E0 `22 099B` says the compressor is on. Nothing on
   this car measures them: the body module refuses the battery current (`22 402B`, logs/car83 and car90).
 - CONVERTER: crank power after the belt times slip / rpm (rpm minus turbine speed 7E1 `22 1E13`), nothing while
   7E1 `22 1E24` says locked. Standing in gear it is everything after the belt; standing in P or N that goes to ENGINE.
 - AWD: 10% of what the rear coupling sends back (the DRIVETRAIN page's share estimate): the transfer gear and rear
   diff are two hypoid sets, plus the coupling's slip.
-- WHEELS: the rest, the gearbox's own losses included.
+- What reaches the wheels (the gearbox's own losses included), split by a road-load model at this speed: AIR,
+  0.5 x 1.2 kg/m3 x CdA 0.66 m2 x v^3; TIRES, 0.011 x 1620 kg x g x v; ACCEL/HILLS, the rest (speeding up or
+  climbing). Going downhill AIR and TIRES are scaled down to what the wheels get. At a steady 65 mph that is about
+  10 kW of air and 5 kW of tires.
 
 Crank power is the engine computer's torque `01 62` x `01 63` x rpm. Not checked yet: that `01 62` is net of
 friction. If it is the cylinders' figure, ENGINE is counted twice. The gauge logs a `split:` line every 60 s with the

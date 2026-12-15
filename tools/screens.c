@@ -583,7 +583,7 @@ static int tp_boost_scr, tp_ac=-1;                      // the boost screen show
 static double tp_psi=NOVAL;                             // boost psi now, or unknown
 static double tp_gal, tp_boost_gal, tp_cruise_gal, tp_idle_gal, tp_dt_gal, tp_bmi[TB_N], tp_bgal[TB_N];   // this drive's fuel by what it went to; per speed band
 // the split now: shares of the fuel flow, smoothed. fs_ok: 1 known, 0 no data, -1 no fuel (coasting in gear)
-enum { FS_WHEELS, FS_ENGINE, FS_RICH, FS_ELEC, FS_AC, FS_CONV, FS_AWD, FS_N };
+enum { FS_ENGINE, FS_AIR, FS_TIRES, FS_ACCEL, FS_RICH, FS_ELEC, FS_AC, FS_CONV, FS_AWD, FS_N };   // ENGINE in the middle, the rest round the ring
 static double fs_sh[FS_N]; static int fs_ok;
 static void split_update(const Car*c);
 static int tb_of(double mph){ return mph<40?-1:mph<50?TB_40:mph<60?TB_50:mph<70?TB_60:mph<80?TB_70:TB_UP; }
@@ -680,13 +680,14 @@ static const char*GO_NAME[4]={"CRUISING","BOOST","IDLING","DRIVETRAIN"};
 #define GO_X(i) (60+(i)%2*262)                         /* the drive's legend, two by two; the percents' right edges */
 #define GO_R(i) ((i)%2?600:290)
 #define GO_Y(i) (192+(i)/2*34)
-static const char*FS_NAME[FS_N]={"WHEELS","ENGINE","ENRICHMENT","ALTERNATOR","A/C","CONVERTER","AWD"};
-#define PIE_X 786                                      /* the pie: centre and radius */
+static const char*FS_NAME[FS_N]={"ENGINE","AIR","TIRES","ACCEL/HILLS","ENRICHMENT","ALTERNATOR","A/C","CONVERTER","AWD"};
+#define PIE_X 786                                      /* the ring: centre, radius, the hole's radius */
 #define PIE_Y 266
 #define PIE_R 136
-#define FL_Y(i) (104+(i)*48)                           /* its legend: baselines */
+#define PIE_H 74
+#define FL_Y(i) (62+(i)*42)                            /* its legend, FS_AIR on: baselines */
 static Col go_col(int i){ static const int R[4][3]={{50,215,105},{70,140,255},{255,180,40},{190,110,255}}; return rgb(R[i][0],R[i][1],R[i][2]); }
-static Col fs_col(int i){ static const int R[FS_N][3]={{50,215,105},{120,128,142},{255,60,50},{255,225,90},{60,205,225},{255,120,200},{190,110,255}};
+static Col fs_col(int i){ static const int R[FS_N][3]={{120,128,142},{120,170,255},{205,150,95},{50,215,105},{255,60,50},{255,225,90},{60,205,225},{255,120,200},{190,110,255}};
   return rgb(R[i][0],R[i][1],R[i][2]); }
 static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
   if(fu_page){ header_static("FUEL  WHERE IT GOES");
@@ -694,7 +695,7 @@ static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel
     for(int i=0;i<4;i++){ rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); text(&FONT_SML,GO_X(i)+28,GO_Y(i),GO_NAME[i],170); }
     for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,442,TB_SHORT[b],130);
     rect(630,70,610,376,PANEL); text(&FONT_SML,650,100,"NOW",150);
-    for(int i=0;i<FS_N;i++){ rect(944,FL_Y(i)-15,16,16,fs_col(i)); text(&FONT_SML,970,FL_Y(i),FS_NAME[i],170); }
+    for(int i=FS_AIR;i<FS_N;i++){ rect(944,FL_Y(i)-15,16,16,fs_col(i)); text(&FONT_SML,970,FL_Y(i),FS_NAME[i],170); }
     text(&FONT_SML,60,472,"TURN LEFT: TOTALS",110); return; }
   header_static("FUEL");
   text(&FONT_SML,60,100,"INSTANT",150);
@@ -720,6 +721,7 @@ static void pie(int cx,int cy,int r,const double*sh,int n,Col(*col)(int)){ doubl
     for(int dx=-hw;dx<=hw+1;dx++){ int k=-1;
       if(dx<=hw){ double a=atan2(dx,-dy)/(2*M_PI); if(a<0)a+=1; a*=cum[n]; k=0; while(k<n-1&&a>=cum[k+1])k++; }
       if(k!=run){ if(run>=0)rect(cx+x0,cy+dy,dx-x0,1,col(run)); run=k; x0=dx; } } } }
+static Col fs_ring_col(int i){ return fs_col(FS_AIR+i); }
 static void split_draw(const Car*c){ char b[96];
   double g=tp_gal, part[4]={tp_cruise_gal,tp_boost_gal,tp_idle_gal,tp_dt_gal};          // where this drive's fuel went
   int w[4]={0,0,0,0}; if(g>0.002){ int s=0; for(int i=0;i<3;i++){ w[i]=(int)(part[i]/g*540+0.5); s+=w[i]; } w[3]=540-s; if(w[3]<0)w[3]=0; }
@@ -733,13 +735,19 @@ static void split_draw(const Car*c){ char b[96];
     if(fu_changed(5+k,b)){ int x=TP_BX+k*110; rect(x,305,TP_BW,TP_BY-305+2,BG);
       if(m<0){ rect(x,TP_BY-4,TP_BW,4,OFF); text_c(&FONT_SML,x+TP_BW/2,TP_BY-14,"--",110); }
       else { char v[8]; snprintf(v,sizeof v,"%.0f",m); rect(x,TP_BY-h,TP_BW,h,m>=best-2?GRN:AMB); text_c(&FONT_SML,x+TP_BW/2,TP_BY-h-8,v,220); } } }
-  static double pt=-1; static int pw; int n=0, on=fs_ok>0;                      // the pie: whole percents, at most once a second
-  if(on){ for(int i=0;i<FS_N;i++)n+=snprintf(b+n,sizeof b-n,"%d ",(int)(fs_sh[i]*100+0.5)); } else snprintf(b,sizeof b,"%d",fs_ok);
+  // the ring: ENGINE (what friction and idling cost, nothing the driver can change) as a number in the middle, the
+  // rest of the fuel round the ring as shares of itself; whole percents, redrawn at most once a second
+  static double pt=-1; static int pw; int n=0, on=fs_ok>0; double rs=0, ring[FS_N];
+  for(int i=FS_AIR;i<FS_N;i++)rs+=fmax(0,fs_sh[i]); if(rs<1e-6)on=0;
+  for(int i=FS_AIR;i<FS_N;i++)ring[i]=on?fmax(0,fs_sh[i])/rs:0;
+  if(on){ n=snprintf(b,sizeof b,"%d ",(int)(fs_sh[FS_ENGINE]*100+0.5)); for(int i=FS_AIR;i<FS_N;i++)n+=snprintf(b+n,sizeof b-n,"%d ",(int)(ring[i]*100+0.5)); }
+  else snprintf(b,sizeof b,"%d",fs_ok);
   if((!strcmp(fu_k[10],"\1")||on!=pw||T-pt>=1||T<pt)&&fu_changed(10,b)){ pt=T; pw=on;
-    if(fs_ok>0)pie(PIE_X,PIE_Y,PIE_R,fs_sh,FS_N,fs_col);
-    else { disc(PIE_X,PIE_Y,PIE_R,OFF); text_c(&FONT_MED,PIE_X,PIE_Y+16,fs_ok<0?"NO FUEL":"--",fs_ok<0?220:150); }
-    for(int i=0;i<FS_N;i++){ char v[8]; if(fs_ok>0)snprintf(v,sizeof v,"%.0f%%",fs_sh[i]*100); else strcpy(v,"--");
-      rect(1156,FL_Y(i)-22,76,28,PANEL); text_r(&FONT_SML,1224,FL_Y(i),v,fs_ok>0?220:110); } }
+    if(on){ char v[8]; pie(PIE_X,PIE_Y,PIE_R,ring+FS_AIR,FS_N-FS_AIR,fs_ring_col); disc(PIE_X,PIE_Y,PIE_H,PANEL);
+      text_c(&FONT_SML,PIE_X,PIE_Y-14,"ENGINE",150); snprintf(v,sizeof v,"%.0f%%",fs_sh[FS_ENGINE]*100); text_c(&FONT_MED,PIE_X,PIE_Y+30,v,220); }
+    else { disc(PIE_X,PIE_Y,PIE_R,OFF); disc(PIE_X,PIE_Y,PIE_H,PANEL); text_c(&FONT_SML,PIE_X,PIE_Y+8,fs_ok<0?"NO FUEL":"--",fs_ok<0?220:150); }
+    for(int i=FS_AIR;i<FS_N;i++){ char v[8]; if(on)snprintf(v,sizeof v,"%.0f%%",ring[i]*100); else strcpy(v,"--");
+      rect(1156,FL_Y(i)-22,76,28,PANEL); text_r(&FONT_SML,1224,FL_Y(i),v,on?220:110); } }
   header(c); }
 static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
   if(fu_flip){ fu_flip=0; fuel_enter(); }
@@ -1065,14 +1073,19 @@ static void dv_read(const Car*c,Dv*d){
 // the A/C, both estimates (SP_ELEC_KW always, SP_AC_KW while 7E0 22 099B says on): nothing on this car reports them,
 // the body module refuses the battery current. The CONVERTER loses torque x slip (engine rpm minus X_TURBINE) unless
 // X_TCC says locked, and everything left while standing in gear. AWD: SP_AWD_LOSS of what the coupling sends back
-// (COUPLING_SHARE, the drivetrain page's estimate). WHEELS: the rest, the gearbox's own losses included. Each share is
+// (COUPLING_SHARE, the drivetrain page's estimate). What reaches the wheels (the gearbox's own losses included) is split
+// by a road-load model of the car at this speed: AIR 0.5 rho CdA v^3, TIRES Crr m g v, the rest ACCEL/HILLS (speeding
+// up or climbing; downhill, AIR and TIRES are scaled down to what the wheels get). Each share is
 // smoothed over SP_TAU s. Not checked yet: that 01 62 is net of friction (crank) and not the cylinders' figure (then
 // ENGINE is counted twice). The gauge log has a "split:" line every 60 s with the raw values; standing in P, 01 62
 // close to 01 8E means it is the cylinders'.
 #define SP_ELEC_KW 0.6         /* ~400 W of electrics through a ~65% alternator */
 #define SP_AC_KW 2.0           /* a variable compressor cooling a small cabin: 1-3 kW */
 #define SP_AWD_LOSS 0.10       /* the transfer gear and rear diff (two hypoid sets) and the coupling's slip, of what goes back */
-#define SP_FRICT_NM 30.0       /* friction when 01 8E is missing */
+#define SP_FRICT_NM 30.0       /* friction when 01 8E is missing or reads below 0 */
+#define SP_CDA 0.66            /* Cd ~0.30 x ~2.2 m2 frontal area (Mazda 3 hatchback) */
+#define SP_CRR 0.011           /* tires on asphalt */
+#define SP_KG 1620.0           /* 2.5 Turbo AWD hatchback ~1540 kg and a driver */
 #define SP_TAU 2.0
 static void split_update(const Car*c){ static double st=-1, lt=-1;
   const Pid*f=&c->pid[0x9D]; double gps=pok(c,0x9D,2)?(f->b[0]*256+f->b[1])*0.02:NAN;
@@ -1080,7 +1093,7 @@ static void split_update(const Car*c){ static double st=-1, lt=-1;
   if(isnan(gps)||isnan(d.rpm)||d.rpm<300||isnan(d.nm)){ fs_ok=0; st=-1; return; }
   if(gps<0.05){ fs_ok=-1; st=-1; return; }                                       // fuel cut: coasting in gear
   double ref=pok(c,0x63,2)?c->pid[0x63].b[0]*256+c->pid[0x63].b[1]:NAN, kw=d.rpm*2*M_PI/60/1000;   // kW per Nm at this rpm
-  double fr=pok(c,0x8E,1)&&!isnan(ref)?abs(c->pid[0x8E].b[0]-125)/100.0*ref:SP_FRICT_NM;
+  double fr=pok(c,0x8E,1)&&!isnan(ref)&&c->pid[0x8E].b[0]>=125?(c->pid[0x8E].b[0]-125)/100.0*ref:SP_FRICT_NM;
   double lam=pok(c,0x44,2)?(c->pid[0x44].b[0]*256+c->pid[0x44].b[1])*2/65536.0:1, rich=lam>0.5&&lam<1?1-lam:0;
   double pb=fmax(0,d.nm)*kw, pf=fr*kw, el=SP_ELEC_KW, ac=tp_ac==1?SP_AC_KW:0;
   if(el+ac>pb){ double k=pb/(el+ac); el*=k; ac*=k; }                             // the crank's figure is all there is to share
@@ -1091,7 +1104,9 @@ static void split_update(const Car*c){ static double st=-1, lt=-1;
   double share=isnan(d.cpl)||d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE, awd=roll?(fly-conv)*share*SP_AWD_LOSS:0;
   double wh=roll?fly-conv-awd:0, tot=pb+pf; if(!roll)pf+=fly-conv;                // standing in P or N: what the crank makes keeps the engine turning
   if(tot<=0){ fs_ok=0; st=-1; return; }
-  double raw[FS_N]; raw[FS_WHEELS]=wh; raw[FS_ENGINE]=pf; raw[FS_ELEC]=el; raw[FS_AC]=ac; raw[FS_CONV]=conv; raw[FS_AWD]=awd;
+  double v=roll?d.mph*0.44704:0, air=0.5*1.2*SP_CDA*v*v*v/1000, tire=SP_CRR*SP_KG*9.81*v/1000, acc=wh-air-tire;   // kW
+  if(acc<0){ double k=air+tire>0?wh/(air+tire):0; air*=k; tire*=k; acc=0; }
+  double raw[FS_N]; raw[FS_AIR]=air; raw[FS_TIRES]=tire; raw[FS_ACCEL]=acc; raw[FS_ENGINE]=pf; raw[FS_ELEC]=el; raw[FS_AC]=ac; raw[FS_CONV]=conv; raw[FS_AWD]=awd;
   for(int i=0;i<FS_N;i++)raw[i]=i==FS_RICH?rich:(1-rich)*raw[i]/tot;
   double a=st<0||fs_ok<=0?1:1-exp(-(c->t-st)/SP_TAU); st=c->t;
   for(int i=0;i<FS_N;i++)fs_sh[i]+=(raw[i]-fs_sh[i])*a;
