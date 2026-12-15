@@ -67,8 +67,39 @@ static void ts_text(const void*f,int kind,int ax,int y,int x0,int y0,int x1,int 
       int mb=b>y0?b:y0, md=d<y1?d:y1; if(md>mb){ ts_restore(a,mb,x0<c?x0:c,md); ts_restore(x1>a?x1:a,mb,c,md); } } }
   if(!t){ t=old; t->f=f; t->kind=(short)kind; t->ax=(short)ax; t->y=(short)y; t->used=1; }
   t->x0=(short)x0; t->y0=(short)y0; t->x1=(short)x1; t->y1=(short)y1; t->age=++ts_age; }
+// Mazda writes sentence case; the data screens' labels are written in capitals. mz() turns a string drawn in FONT_MED
+// or FONT_SML into sentence case as it is measured and drawn, so every layout keeps its place: a sentence's first word
+// capitalised (at the start, after ". " and after two spaces), the rest lower case. Kept as written: words with
+// digits (P0301, IAT2), the acronyms in MZ_KEEP, single letters (bands K and X, gears, V, F after a degree sign;
+// A after a number, amps; else A is the article) and words already in mixed case. Units are lower case even first (psi, mph); MZ_MAP spells a few names.
+static const char*const MZ_KEEP[]={"OBD","TCM","AWD","GPS","SSH","TSR","MRCD","ABS","DTC","ECU","PCM","BCM","USB","ID","OK","VIN","EGR",
+  "MAF","TPMS","UDS","LED","SRS","EPS","TCC","DSC","ECM","SOC","CMU","HUD","IAT","DPF","EGT","ATF","AFR","TPS","CEL","LTFT","STFT","MIL"};
+static const char*const MZ_UNIT[]={"PSI","MPH","MPG","RPM","HP","LB","FT","GAL","MI","KM","NM","MIN","SEC","MS","DB","G","S","H"};
+static const char*const MZ_MAP[][2]={{"CARPLAY","CarPlay"},{"AIRPLAY","AirPlay"},{"KA","Ka"},{"MAZDA","Mazda"},{"WI","Wi"},{"FI","Fi"},
+  {"GHZ","GHz"},{"KPA","kPa"},{"RADENSO","Radenso"},{"TACTRIX","Tactrix"},{"DOOM","Doom"},{"IPHONE","iPhone"},{"KMH","km/h"}};
+static int mz_al(char c){ return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9'); }
+static int mz_in(const char*w,int n,const char*const*l,int ln){ for(int i=0;i<ln;i++)if((int)strlen(l[i])==n&&!strncmp(l[i],w,n))return 1; return 0; }
+static const char*mz(const Font*f,const char*s){
+  if(f!=&FONT_MED&&f!=&FONT_SML)return s;
+  static char buf[4][256]; static int bi; char*o=buf[bi=(bi+1)&3]; int n=0, start=1;
+  while(*s&&n<250){
+    if(!mz_al(*s)){ char c=*s++; o[n++]=c; if(((c=='.'||c=='!'||c=='?')&&*s==' ')||(c==' '&&*s==' '))start=1; continue; }
+    const char*e=s; while(mz_al(*e)||(*e=='\''&&mz_al(e[1])))e++;
+    int len=(int)(e-s), ap=len, low=0, dig=0; for(int i=0;i<len;i++)if(s[i]=='\''){ ap=i; break; }
+    for(int i=0;i<ap;i++){ if(s[i]>='a'&&s[i]<='z')low=1; if(s[i]>='0'&&s[i]<='9')dig=1; }
+    if(n+len+8>255)break;
+    const char*m=0; for(unsigned i=0;i<sizeof MZ_MAP/sizeof*MZ_MAP;i++)if((int)strlen(MZ_MAP[i][0])==ap&&!strncmp(MZ_MAP[i][0],s,ap))m=MZ_MAP[i][1];
+    int art=ap==1&&*s=='A'&&!start&&n>1&&!(o[n-1]==' '&&o[n-2]>='0'&&o[n-2]<='9');   // "A FILL-UP", not "4.2 A"
+    if(art){ o[n++]='a'; }
+    else if(low||dig||ap==1&&!mz_in(s,ap,MZ_UNIT,sizeof MZ_UNIT/sizeof*MZ_UNIT)||mz_in(s,ap,MZ_KEEP,sizeof MZ_KEEP/sizeof*MZ_KEEP)){ memcpy(o+n,s,ap); n+=ap; }
+    else if(m){ int k=(int)strlen(m); memcpy(o+n,m,k); n+=k; }
+    else { int unit=mz_in(s,ap,MZ_UNIT,sizeof MZ_UNIT/sizeof*MZ_UNIT);
+      for(int i=0;i<ap;i++){ char c=s[i]; if(c>='A'&&c<='Z'&&(i||!start||unit))c=(char)(c+32); o[n++]=c; } }
+    for(int i=ap;i<len;i++){ char c=s[i]; if(!low&&c>='A'&&c<='Z')c=(char)(c+32); o[n++]=c; }      // 'S after an apostrophe
+    s=e; start=0; }
+  o[n]=0; return o; }
 static void text_box(const Font*f,int x,int y,const char*s,int*b){   // the box text() will ink: x0,y0,x1,y1
-  b[0]=b[1]=1<<20; b[2]=b[3]=-(1<<20);
+  s=mz(f,s); b[0]=b[1]=1<<20; b[2]=b[3]=-(1<<20);
   for(;*s;s++){ const Glyph*g=&f->g[*s&127]; if(g->w&&g->h){ int gx=x+g->xo, gy=y+g->yo;
       if(gx<b[0])b[0]=gx; if(gy<b[1])b[1]=gy; if(gx+g->w>b[2])b[2]=gx+g->w; if(gy+g->h>b[3])b[3]=gy+g->h; }
     x+=g->adv; }
@@ -79,10 +110,10 @@ static void rect(int x,int y,int w,int h,Col c){
   for(int j=y;j<y+h;j++){ memset(Y+j*W+x,c.y,w); memset(BGY+j*W+x,c.y,w); }
   for(int j=y/2;j<(y+h+1)/2;j++){ memset(U+j*(W/2)+x/2,c.u,(w+1)/2); memset(V+j*(W/2)+x/2,c.v,(w+1)/2); }
 }
-static int text_w(const Font*f,const char*s){ int w=0; for(;*s;s++)w+=f->g[*s&127].adv; return w; }
+static int text_w(const Font*f,const char*s){ int w=0; s=mz(f,s); for(;*s;s++)w+=f->g[*s&127].adv; return w; }
 // draw text with its baseline at y; only the luma plane is touched, so text is white/grey. '~' draws a degree sign.
 static int text_at(const Font*f,int x,int y,const char*s,int luma){   // no slot: the callers below keep it
-  for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off; dirt(x+g->xo,y+g->yo,g->w,g->h);
+  s=mz(f,s); for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off; dirt(x+g->xo,y+g->yo,g->w,g->h);
     for(int j=0;j<g->h;j++){ int py=y+g->yo+j; if(py<0||py>=H)continue;
       for(int i=0;i<g->w;i++){ int px=x+g->xo+i; if(px<0||px>=W)continue; int al=a[j*g->w+i]; if(!al)continue; uint8_t*p=Y+py*W+px; *p=(uint8_t)(*p+((luma-*p)*al)/255); } }
     x+=g->adv; }
@@ -95,7 +126,7 @@ static void text_r(const Font*f,int xr,int y,const char*s,int luma){ text_k(f,1,
 static void text_c(const Font*f,int xc,int y,const char*s,int luma){ text_k(f,2,xc,xc-text_w(f,s)/2,y,s,luma); }
 // text shrunk by k (< 1), each output pixel the area average of the glyph pixels under it: FONT_BIG at 2/3 where the
 // full size does not fit, without another font in font.h. Centred on xc.
-static void text_kc(const Font*f,int xc,int y,const char*s,int luma,double k){ double fx=xc-text_w(f,s)*k/2;
+static void text_kc(const Font*f,int xc,int y,const char*s,int luma,double k){ s=mz(f,s); double fx=xc-text_w(f,s)*k/2;
   { int b[4]; text_box(f,0,0,s,b); if(b[2]>b[0])ts_text(f,3,xc,y,(int)floor(fx+b[0]*k)-1,(int)floor(y+b[1]*k)-1,(int)ceil(fx+b[2]*k)+2,(int)ceil(y+b[3]*k)+2);
     else ts_text(f,3,xc,y,0,0,0,0); }
   for(;*s;s++){ const Glyph*g=&f->g[*s&127]; const unsigned char*a=f->a+g->off;
@@ -413,7 +444,7 @@ static int mm_state, mm_drawn;            // 0 idle, 1 started, 2 refused (no re
 static void mm_enter(void){ header_static("Screen mirroring"); mm_state=0; mm_drawn=-1;
   text(&FONT_SML,60,120,"PUTS THE PHONE'S OWN SCREEN ON THE DISPLAY.  PARKED ONLY.",200);
   text(&FONT_SML,60,165,"1.  PRESS THE KNOB: CARPLAY STOPS AND THIS SCREEN GOES AWAY.",150);
-  text(&FONT_SML,60,200,"2.  ON THE PHONE: CONTROL CENTER, SCREEN MIRRORING, MAZDA MIRROR.",150);
+  text(&FONT_SML,60,200,"2.  ON THE PHONE: Control Center, Screen Mirroring, Mazda Mirror.",150);
   text(&FONT_SML,60,235,"3.  TO END: STOP MIRRORING ON THE PHONE, OR HOLD CALL DECLINE.",150);
   text(&FONT_SML,60,270,"CARPLAY COMES BACK BY ITSELF; IF NOT, TAP THE DONGLE ON THE PHONE.",150); }
 static int mm_input(int code){ if(code==IN_PRESS){ if(mm_state!=1){ mm_state=1; pending_action=ACT_MIRROR; } return 1; }
@@ -632,7 +663,7 @@ static void codes_draw(const Car*c){ char b[64]; int st=c->dtc_state;
   int kb=cd_sel+cd_armed*2+cd_busy*4;
   if(kb!=cd_db){ cd_db=kb; rect(40,362,1200,58,BG);
     if(cd_armed){ rect(60,366,1160,48,AMB); text_c(&FONT_MED,640,406,"PRESS AGAIN TO CLEAR",16); text_r(&FONT_SML,1204,398,"BACK CANCELS",16); }
-    else for(int i=0;i<2;i++){ int x=60+i*590; rect(x,366,570,48,cd_sel==i?VAC:PANEL);
+    else for(int i=0;i<2;i++){ int x=60+i*590; rect(x,366,570,48,cd_sel==i?grey(64):PANEL); if(cd_sel==i)rect(x,410,570,4,MREDH);   // the menus' selection: grey, a red rule
       text_c(&FONT_MED,x+285,406,i?"CLEAR ENGINE":"READ AGAIN",cd_sel==i?(cd_busy?150:235):(cd_busy?100:170)); } }
   header(c); }
 static int codes_wants(uint8_t*want,uint8_t*xw){ (void)xw; want[0x01]=R_SLOW; return 0; }
@@ -939,17 +970,17 @@ static const char*GO_NAME[4]={"CRUISING","BOOST","IDLING","DRIVETRAIN"};
 #define EM_H 32
 static int em_x(double rpm){ return EM_X+(int)(fmin(rpm,EM_C*EM_RPM)/EM_RPM*EM_W); }
 static int em_y(double nm){ return EM_Y-(int)(fmin(fmax(nm,0),EM_R*EM_NM)/EM_NM*EM_H); }
-// efficiency, coloured in whole points from 8% (red) through amber (16%), yellow (22%) and light green (28%) to green
+// efficiency, coloured in whole points from 8% (red) through amber (16%), olive (22%) and light green (28%) to green
 // from 34% (the best this engine does is ~38%), so cells a couple of points apart look different
 static int eff_lv(double e){ int l=(int)(e*100+0.5); return l<8?8:l>34?34:l; }
-static Col lv_col(int l){ static const int S[5]={8,16,22,28,34}, C[5][3]={{200,60,50},{255,150,40},{230,210,60},{140,210,80},{50,215,105}};
+static Col lv_col(int l){ static const int S[5]={8,16,22,28,34}, C[5][3]={{196,50,43},{240,160,32},{205,180,60},{130,190,90},{70,190,110}};
   int k=0; while(k<3&&l>S[k+1])k++; double f=(double)(l-S[k])/(S[k+1]-S[k]); f=f<0?0:f>1?1:f;
   return rgb((int)(C[k][0]+(C[k+1][0]-C[k][0])*f),(int)(C[k][1]+(C[k+1][1]-C[k][1])*f),(int)(C[k][2]+(C[k+1][2]-C[k][2])*f)); }
 static Col eff_col(double e){ return lv_col(eff_lv(e)); }
 static double em_eff_at(double rpm,double nm){ int i=(int)(nm/EM_NM), j=(int)(rpm/EM_RPM); if(i<0||j<0)return -1; if(i>=EM_R)i=EM_R-1; if(j>=EM_C)j=EM_C-1;
   return em_f[i][j]>=60?em_w[i][j]/em_f[i][j]:-1; }
 static int em_k[EM_R][EM_C], em_n, em_mx[7], em_my[7]; static char em_key[64];   // each cell's colour as drawn (-1 none, -2 not drawn); the markers as drawn
-static Col go_col(int i){ static const int R[4][3]={{50,215,105},{70,140,255},{255,180,40},{190,110,255}}; return rgb(R[i][0],R[i][1],R[i][2]); }
+static Col go_col(int i){ static const int R[4][3]={{70,190,110},{224,69,60},{240,160,32},{150,150,154}}; return rgb(R[i][0],R[i][1],R[i][2]); }   // cruising green, boost red, idling amber, drivetrain grey
 static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
   if(fu_page){ header_static("Fuel  >  Where it goes");
     text(&FONT_SML,60,100,"THIS DRIVE",150); text(&FONT_SML,60,300,"MPG BY SPEED",150);
@@ -1639,7 +1670,7 @@ static int sh_shift(int g,int*atleast){ int last=0; *atleast=0;
 static double sh_peak(int g){ double m=NOVAL; for(int j=0;j<SH_N;j++)if(sh_ok(g,j)&&(m==NOVAL||sh_psi[g][j]>m))m=sh_psi[g][j]; return m; }
 static int sh_x(double r){ return SH_X0+(int)((fmin(fmax(r,SH_RLO),SH_RHI)-SH_RLO)*SH_W/(SH_RHI-SH_RLO)); }
 static int sh_y(double v){ return SH_Y0-(int)(fmin(fmax(v,0),SH_MAX)*SH_H/SH_MAX); }
-static Col sh_col(int g){ static const int C[6][3]={{255,120,200},{255,170,40},{230,220,70},{50,215,105},{60,215,215},{190,110,255}};   // clear of hp red and torque blue
+static Col sh_col(int g){ static const int C[6][3]={{235,235,235},{190,190,192},{140,140,144},{240,205,130},{240,160,32},{196,118,24}};   // white to grey to amber: clear of hp red and torque blue
   return rgb(C[g][0],C[g][1],C[g][2]); }
 static Col SH_HPC, SH_TQC;
 static int sh_drawn=-1; static double sh_drawn_t=-9; static char sh_tk[6][48];
@@ -2027,7 +2058,7 @@ static void eject_draw(const Car*c){ int st=ej_on?(c->stick==STICK_IN_USE?STICK_
                              "PRESS TO KEEP USING IT.  OTHERWISE READ-ONLY UNTIL THE NEXT START",
                              "A PROGRAM HAS A FILE OPEN ON IT (SEE car.log).  PRESS TWICE TO RETRY",
                              "NOTHING IS MOUNTED: IT IS ALREADY OUT, OR NEVER WAS IN"};
-    Col bg=st==STICK_SAFE?GRN:st==STICK_BUSY?AMB:st==STICK_WAIT?VAC:PANEL; int dark=st==STICK_SAFE||st==STICK_BUSY;
+    Col bg=st==STICK_SAFE?GRN:st==STICK_BUSY?AMB:st==STICK_WAIT?LIVE:PANEL; int dark=st==STICK_SAFE||st==STICK_BUSY;
     rect(0,78,W,H-78,BG); rrect(60,110,W-120,250,18,bg);
     text_c(&FONT_MED,W/2,250,big[st],dark?16:235); rect(0,400,W,80,BG); text_c(&FONT_SML,W/2,440,sub[st],170); }
   header(c); }
@@ -2310,7 +2341,7 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
   snprintf(k,sizeof k,"%d|%d|%d",st,c->ds1_mute,c->ds1_volume);                               // the status line
   if(strcmp(k,ra_kst)){ strcpy(ra_kst,k); rect(0,66,W,50,BG);
     static const char*SN[]={"RADAR OFF","LOOKING FOR THE DS1","DS1 CONNECTED","RADAR PROGRAM STOPPED"};
-    Col sc=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?VAC:OFF; rrect(60,72,330,40,10,sc); fit_c(&FONT_SML,225,100,SN[st],st==DS1_OFF?200:16,290);
+    Col sc=st==DS1_CONNECTED?GRN:st==DS1_FAILED?AMB:st==DS1_LOOKING?GRY:OFF; rrect(60,72,330,40,10,sc); fit_c(&FONT_SML,225,100,SN[st],st==DS1_OFF?200:16,290);
     if(on&&c->ds1_mute==DS1M_VOLUME)text_r(&FONT_SML,1220,100,"VOLUME 0",235);
     else if(on&&c->ds1_volume>=0){ snprintf(b,sizeof b,"VOLUME %d",c->ds1_volume); text_r(&FONT_SML,1220,100,b,c->ds1_volume?170:235); } }
   // the main panel: the alert now, or why there is none
@@ -2369,12 +2400,12 @@ static int modules_input(int code){
 static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->scan_n<0?0:c->scan_n>SCAN_MAX?SCAN_MAX:c->scan_n;
   if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING||st==SCAN_PROBING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
     if(st==SCAN_BUSY){ int at=c->scan_at<0x700?0x700:c->scan_at>0x800?0x800:c->scan_at, w=(at-0x700)*1160/256;
-      rect(60,82,1160,10,PANEL); rect(60,82,w,10,VAC); snprintf(b,sizeof b,"ASKING %03X ...  %d FOUND",at>0x7FF?0x7FF:at,n); text(&FONT_MED,60,128,b,235); }
+      rect(60,82,1160,10,PANEL); rect(60,82,w,10,LIVE); snprintf(b,sizeof b,"ASKING %03X ...  %d FOUND",at>0x7FF?0x7FF:at,n); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_NAMING){ int at=c->scan_at<0?0:c->scan_at>n?n:c->scan_at;
-      rect(60,82,1160,10,PANEL); if(n)rect(60,82,at*1160/n,10,VAC);
+      rect(60,82,1160,10,PANEL); if(n)rect(60,82,at*1160/n,10,LIVE);
       snprintf(b,sizeof b,"ASKING WHO %03X IS ...  %d OF %d",at<n?c->scan[at].tx:0,at+1>n?n:at+1,n); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_PROBING){ int i=c->scan_at>>12, k=c->scan_at&4095; if(k>512)k=512;
-      rect(60,82,1160,10,PANEL); rect(60,82,k*1160/512,10,VAC);
+      rect(60,82,1160,10,PANEL); rect(60,82,k*1160/512,10,LIVE);
       snprintf(b,sizeof b,"READING %03X ...",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
     else if(st==SCAN_IDLE)text(&FONT_MED,60,128,"PRESS THE KNOB TO SCAN",235);
     else if(st==SCAN_FAILED)text(&FONT_MED,60,128,"SCAN FAILED: NO ADAPTER?  PRESS TO RETRY",235);
@@ -2668,8 +2699,8 @@ static void sb_paint(const Car*c){ char t[72], a[72]; int x=SB_X+56, cx=SB_X+28,
   snprintf(t,sizeof t,"%s",c->np_title); snprintf(a,sizeof a,"%s",c->np_artist);
   for(char*p=t;*p;p++)if(*p=='~')*p='-'; for(char*p=a;*p;p++)if(*p=='~')*p='-';
   sb_fit(&FONT_SML,t,SB_X+SB_W-16-x); sb_fit(&FONT_SML,a,SB_X+SB_W-16-x);
-  rrect(SB_X,SB_Y+3,SB_W,SB_H-6,12,VAC); rrect(SB_X+2,SB_Y+5,SB_W-4,SB_H-10,10,PANEL);
-  disc(cx-4,cy+8,6,VAC); rect(cx,cy-13,4,22,VAC); rect(cx,cy-13,12,5,VAC);      // a note
+  rrect(SB_X,SB_Y+3,SB_W,SB_H-6,12,MREDH); rrect(SB_X+2,SB_Y+5,SB_W-4,SB_H-10,10,PANEL);
+  disc(cx-4,cy+8,6,MREDH); rect(cx,cy-13,4,22,MREDH); rect(cx,cy-13,12,5,MREDH);      // a note
   if(*a){ text(&FONT_SML,x,SB_Y+29,t,235); text(&FONT_SML,x,SB_Y+53,a,150); }
   else text(&FONT_SML,x,SB_Y+41,t,235); }
 static void sb_before(void){ if(sb_on)sb_copy(sb_under,1); }

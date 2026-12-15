@@ -13,7 +13,7 @@ REG, SEMI, LIGHT = D + '/SourceSans3-Regular.ttf', D + '/SourceSans3-Semibold.tt
 ASCII = ''.join(chr(c) for c in range(32, 127))
 DIGITS = '0123456789.-+%:/ ~'
 OUTS = [('font.h', True, [('BIG', REG, 166, '0123456789.-+ '),                              # was DejaVu Sans Bold 150
-                          ('MED', REG, 51, '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ .-+%/:~'),  # 46
+                          ('MED', REG, 51, ASCII),                                             # 46
                           ('SML', SEMI, 26, ASCII)]),                                         # 24
         ('font_ui.h', False, [('ROW', REG, 32, ASCII),          # list rows and titles
                               ('TXT', REG, 25, ASCII),          # sentences, the header
