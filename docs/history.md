@@ -151,6 +151,10 @@ Kept because the dead ends save time.
     `mitm` (title, artist, album in a binary plist). `mitm` now passes title and artist to `gauge`, and any of our
     screens shows them for 3 s on a song change. Turn-by-turn text would need iAP2 route guidance, which the phone
     sends only when asked; the Mazda's identification does not ask, so the dongle turns its route guidance off.
+43. **No more text left behind (2026-12-14)**: text only touches luma, and many screens cleared just the new string's
+    width, so a value going from 3 digits to 2 left the old last digit on screen. `screens.c` now keeps the background
+    luma `rect()` drew (BGY, 600 KB) and remembers each text call's box by font, anchor and baseline; when the same spot
+    is drawn again, whatever the old box had beyond the new one is put back from BGY. Screens need no change.
 
 ## Open questions
 
