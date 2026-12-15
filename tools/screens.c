@@ -155,20 +155,20 @@ static void hdr_icons(int k,int cx,int cy,Col c,Col bg){   // bg: what the holes
 
 // ---------------------------------------------------------------- fades
 // A new screen (another app, or another level of a menu) dips through black: the old picture at half brightness, then
-// black, then the new at 35% and 70%, one frame each. New content in the menus' pane fades in the same way over two
-// frames. The screens keep drawing their true picture: screen_draw puts it back (from FD_NEW) before they draw and
+// black, then the new at 35% and 70%, one frame each. When a menu's list scrolls, its rows fade in the same way over
+// two frames (the pane right of it just changes). The screens keep drawing their true picture: screen_draw puts it back (from FD_NEW) before they draw and
 // writes the dimmed copy over it after. Only blocks lit in either picture are marked, so black costs the encoder
 // nothing. Any input jumps to the end.
 #define FD_SZ (W*H*3/2)
 #define PANE_X 716                     /* the menus' pane (see the list below) */
 #define PANE_Y 70
 static uint8_t FD_OLD[FD_SZ], FD_NEW[FD_SZ];
-static int fd_on, fd_full, fd_i, fd_n, fd_req, fd_from;          // fd_req: asked for this frame, 1 the pane, 2 the whole screen
+static int fd_on, fd_full, fd_i, fd_n, fd_req, fd_from;          // fd_req: asked for this frame, 1 the list, 2 the whole screen
 static const double FD_KF[]={.5,0,.35,.7,1}, FD_KP[]={.35,.7,1};
 static void planes_get(uint8_t*b){ memcpy(b,Y,W*H); memcpy(b+W*H,U,W*H/4); memcpy(b+W*H*5/4,V,W*H/4); }
 static void planes_put(const uint8_t*b){ memcpy(Y,b,W*H); memcpy(U,b+W*H,W*H/4); memcpy(V,b+W*H*5/4,W*H/4); }
 static void fade_full(void){ if(fd_req==2)return; planes_get(FD_OLD); fd_from=fd_on&&fd_full?1:0; fd_req=2; }   // during a dip: straight to black
-static void fade_pane(void){ if(!fd_req&&!(fd_on&&fd_full))fd_req=1; }
+static void fade_list(void){ if(!fd_req&&!(fd_on&&fd_full))fd_req=1; }
 static int fd_lit(const uint8_t*b,int bx,int by){                // a 16x16 block not plain black
   for(int j=0;j<16;j++){ const uint8_t*p=b+(by*16+j)*W+bx*16; for(int i=0;i<16;i++)if(p[i]>18)return 1; }
   for(int j=0;j<8;j++){ const uint8_t*u=b+W*H+(by*8+j)*(W/2)+bx*8,*v=b+W*H*5/4+(by*8+j)*(W/2)+bx*8;
@@ -177,7 +177,7 @@ static int fd_lit(const uint8_t*b,int bx,int by){                // a 16x16 bloc
 static void fade_after(void){ int x0=0,y0=0,x1=W,y1=H;
   if(fd_req==2){ fd_on=1; fd_full=1; fd_n=5; fd_i=fd_from; } else if(fd_req==1){ fd_on=1; fd_full=0; fd_n=3; fd_i=0; }
   fd_req=0; if(!fd_on)return;
-  if(!fd_full){ x0=PANE_X; y0=PANE_Y; }
+  if(!fd_full){ x1=(PANE_X+15)/16*16; y0=96; }                         // the list: below its title, left of the pane
   planes_get(FD_NEW);
   double k=fd_full?FD_KF[fd_i]:FD_KP[fd_i]; const uint8_t*src=fd_full&&fd_i<2?FD_OLD:FD_NEW;
   if(k<1){ for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++)Y[y*W+x]=(uint8_t)(16+(src[y*W+x]-16)*k);
@@ -298,7 +298,7 @@ static void ls_frame(const char*title){ fade_full(); rect(0,0,W,H,BLK); hu_k[0]=
   int x1=(int)ls_arcx(86)-4; for(int x=LS_X-10;x<x1;x+=4)rect(x,86,4,2,grey(106-(106*(x-LS_X+10))/(x1-LS_X+10))); }
 static void ls_arc(int top,int n){ aa_arc(LS_X,LS_CY,LS_R,7,-LS_A,LS_A,BLK); aa_arc(LS_X,LS_CY,LS_R,2,-LS_A,LS_A,MGRY);
   if(n>LS_VIS){ double f0=(double)top/n, f1=(double)(top+LS_VIS)/n; aa_arc(LS_X,LS_CY,LS_R,4,-LS_A+2*LS_A*f0,-LS_A+2*LS_A*f1,MRED); } }
-static void pane_clear(void){ fade_pane(); rect(PANE_X,PANE_Y,W-PANE_X,H-PANE_Y,BLK); }
+static void pane_clear(void){ rect(PANE_X,PANE_Y,W-PANE_X,H-PANE_Y,BLK); }
 static void checkbox(int x,int y,int s,int on){
   if(on){ rect(x,y,s,s,grey(240)); aa_line(x+s*.22,y+s*.52,x+s*.42,y+s*.72,s/8.0,BLK); aa_line(x+s*.42,y+s*.72,x+s*.80,y+s*.30,s/8.0,BLK); }
   else { int t=s>40?4:2; Col g=grey(138); rect(x,y,s,s,BLK); rect(x,y,s,t,g); rect(x,y+s-t,s,t,g); rect(x,y,t,s,g); rect(x+s-t,y,t,s,g); } }
@@ -2004,7 +2004,7 @@ static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o); char k
     hdr_ui(c); return; }
   snprintf(k,sizeof k,"1|%d|%d",st_tab,n);
   if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame(ST_TABS[st_tab]); strcpy(st_kf,k); st_kfr=-2; st_kp[0]=0; }
-  if(st_kfr!=st_top){ st_kfr=st_top; ls_arc(st_top,n); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; }                      // a scroll: every row again
+  if(st_kfr!=st_top){ if(st_kfr>=0)fade_list(); st_kfr=st_top; ls_arc(st_top,n); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; }                      // a scroll: every row again
   for(int v=0;v<LS_VIS;v++){ int r=st_top+v;
     if(r>=n){ if(st_k[v][0]!='-'){ strcpy(st_k[v],"-"); ls_row(v,0,0,0); } continue; }
     int i=o[r], sel=r==st_sel, ed=sel&&st_edit; snprintf(k,sizeof k,"%d|%d|%d|%d",i,set_val[i],sel,ed); if(!strcmp(k,st_k[v]))continue; strcpy(st_k[v],k);
@@ -2237,7 +2237,7 @@ static void ds_draw(const Car*c){ char v[32], k[128]; int on=c->ds1==DS1_CONNECT
   int t0=DS_T0[ds_tab], n=DS_T0[ds_tab+1]-t0; ds_follow();
   static int ds_topdrawn=-1; snprintf(k,sizeof k,"1|%d",ds_tab);
   if(strcmp(k,ds_kf)){ strcpy(ds_kf,k); ls_frame(DS_TABS[ds_tab]); ds_topdrawn=-1; ds_kp[0]=0; }
-  if(ds_topdrawn!=ds_top){ ds_topdrawn=ds_top; ls_arc(ds_top,n); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; }                 // a scroll: every row again
+  if(ds_topdrawn!=ds_top){ if(ds_topdrawn>=0)fade_list(); ds_topdrawn=ds_top; ls_arc(ds_top,n); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; }                 // a scroll: every row again
   int shown_sel=-1, pend_sel=0;
   for(int r=0;r<LS_VIS;r++){ int i=t0+ds_top+r;
     if(ds_top+r>=n){ if(ds_k[r][0]!='-'){ strcpy(ds_k[r],"-"); ls_row(r,0,0,0); } continue; }
@@ -2592,7 +2592,7 @@ static void menu_row(const int*k,int n,int i,int s,int top){ if(i<top||i>=top+LS
 static void menu_enter(void){ ls_frame(APPS[cur].label); mn_sel=mn_top=mn_n=mn_pane=-1; }
 static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), top=mtop[cur];
   if(s<top)top=s; if(s>=top+LS_VIS)top=s-LS_VIS+1; if(top>n-LS_VIS)top=n-LS_VIS; if(top<0)top=0; mtop[cur]=top;
-  if(top!=mn_top||n!=mn_n){ for(int i=top;i<top+LS_VIS;i++)menu_row(k,n,i,s,top); ls_arc(top,n); }
+  if(top!=mn_top||n!=mn_n){ if(mn_top>=0)fade_list(); for(int i=top;i<top+LS_VIS;i++)menu_row(k,n,i,s,top); ls_arc(top,n); }
   else if(s!=mn_sel){ menu_row(k,n,mn_sel,s,top); menu_row(k,n,s,s,top); }
   mn_sel=s; mn_top=top; mn_n=n;
   int a=n?k[s]:-1;

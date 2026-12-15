@@ -44,8 +44,8 @@ a small live preview where the app has one (the Boost ring, trip mpg, tire press
 - an **action**: asks the dongle to do something and stays on the list (CARPLAY hands the screen back to the phone).
 
 Back leaves an app for the list it came from, and a folder for its parent. Home or Back on HOME goes to its first
-row. A new screen, or another level of a menu, dips through black over five frames; new content in the pane fades
-in over two. Any input ends a fade at once.
+row. A new screen, or another level of a menu, dips through black over five frames; when a list scrolls, its rows
+fade in over two, and the pane just changes. Any input ends a fade at once.
 
 SETTINGS and RADAR's detector page drill down the same way: a list of sections, then a section's settings. Tilt
 left/right in a section goes to the one before or after. The pane shows a picture of the selected setting that
