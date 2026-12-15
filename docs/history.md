@@ -185,6 +185,11 @@ Kept because the dead ends save time.
     our drawing (1-5 ms). `tools/x264-fastskip.patch.py` skips them past the encoder; the stream is unchanged byte
     for byte (`-fastcheck`). A first version also skipped each row's first block and changed later blocks' motion
     search, which `-fastcheck` caught at once. Still screens 33 -> 13 ms a frame, BOOST 36 -> 16.
+49. **BOOST redraws only what changed (2026-12-15)**: with the encoder faster, BOOST's own work showed: it repainted
+    the number, the bar, the peak strip and the tiles every frame, marking 49% of the screen for the 2% that
+    changed, then compared it all back (4 ms drawing, 5 ms comparing). It now keeps what it last drew and repaints
+    the parts that differ, each bar segment on its own: 5% marked, 1 ms. Pixel for pixel the same as before over
+    600 simulator frames. `gauge -o` now also prints draw time and the share of blocks marked, to find the next one.
 
 ## Open questions
 

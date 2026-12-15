@@ -632,7 +632,7 @@ static x264_t*enc2; static int fast_on=1, fastcheck; static long fc_n, fc_bad; s
 // being marked: that would stay stale on the car's screen. (The comparison itself costs ~9 ms, so only for tests.)
 #define MBW (W/16)
 #define MBH (H/16)
-static int mb_check, pace; static double run_t0; static uint8_t mbinfo[MBW*MBH], *prev_y, *prev_u, *prev_v; static int mb_on=1, have_prev; static double st_cmp; static long st_static, mb_missed;
+static int mb_check, pace; static double run_t0; static uint8_t mbinfo[MBW*MBH], *prev_y, *prev_u, *prev_v; static int mb_on=1, have_prev; static double st_cmp, st_draw; static long st_static, st_marked, mb_missed;
 // musl's memcmp goes a byte at a time; 8 bytes at a time instead (lengths and offsets are multiples of 8)
 static int same8(const uint8_t*a,const uint8_t*b,int n){ const uint64_t*x=(const uint64_t*)(const void*)a,*y=(const uint64_t*)(const void*)b;
   for(int i=0;i<n/8;i++)if(x[i]!=y[i])return 0; return 1; }
@@ -651,7 +651,7 @@ static void mark_static(void){ double t=now(); const uint8_t*d=screen_dirty(); i
   if(mb_check)check_marks(d);
   if(!last_y){ last_y=malloc(W*H); last_u=malloc(W*H/4); last_v=malloc(W*H/4); if(!last_y||!last_u||!last_v){ mb_on=0; } }
   if(mb_on){
-    for(int my=0;my<MBH;my++)for(int mx=0;mx<MBW;mx++){ int i=my*MBW+mx, same=have_prev;
+    for(int my=0;my<MBH;my++)for(int mx=0;mx<MBW;mx++){ int i=my*MBW+mx, same=have_prev; st_marked+=d[i]!=0;
       if(same&&d[i]){ for(int r=0;r<16&&same;r++)same=same8(Y+(my*16+r)*W+mx*16,last_y+(my*16+r)*W+mx*16,16);
         for(int r=0;r<8&&same;r++){ int o=(my*8+r)*(W/2)+mx*8; same=same8(U+o,last_u+o,8)&&same8(V+o,last_v+o,8); } }
       if(!same){ for(int r=0;r<16;r++)memcpy(last_y+(my*16+r)*W+mx*16,Y+(my*16+r)*W+mx*16,16);
@@ -1000,7 +1000,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
     double fs=now();
     tick(1);
     doom_frame(1);
-    screen_draw(&view);
+    { double d0=now(); screen_draw(&view); st_draw+=now()-d0; }
     { int fl=radar_flag(); if(fl&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)fl}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } }
     int t=act(screen_action()); if(!t)t=radar_auto(1); if(t&&!fo){ uint8_t h[5]={0,0,0,0,(uint8_t)t}; if(wr(sock,h,5)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } }   // no injector with -o: nothing to go back to
     pic.i_pts=frame; pic.i_type=need_key?X264_TYPE_IDR:X264_TYPE_AUTO; mark_static();
@@ -1013,7 +1013,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
       if(fo)fwrite(nal[0].p_payload,1,sz,fo);
       else { uint8_t h[5]; uint32_t l=sz; memcpy(h,&l,4); h[4]=key; if(wr(sock,h,5)||wr(sock,nal[0].p_payload,sz)){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; } } }
     frame++;
-    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s in %.1f s (%.1f frames/s), %.1f ms per frame to encode, %.1f ms to mark; %.0f%% of blocks unchanged%s; %ld blocks changed unmarked%s%s",frame,out,now()-run_t0,frame/(now()-run_t0),st_enc/st_n*1000,st_cmp/st_n*1000,100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)",fastcheck?(fc_bad?"; FASTCHECK: frames differ":"; fastcheck: all frames identical"):fast_on?"":" (-nofast)"); if(fastcheck){ LOG("fastcheck: %ld of %ld frames differ",fc_bad,fc_n); if(fc_f)fclose(fc_f); } return 0; }
+    if(fo&&frame>=nframes){ fclose(fo); LOG("wrote %d frames to %s in %.1f s (%.1f frames/s), %.1f ms per frame to draw, %.1f to mark, %.1f to encode; %.0f%% of blocks marked, %.0f%% unchanged%s; %ld blocks changed unmarked%s%s",frame,out,now()-run_t0,frame/(now()-run_t0),st_draw/st_n*1000,st_cmp/st_n*1000,st_enc/st_n*1000,100.0*st_marked/st_n/(MBW*MBH),100.0*st_static/st_n/(MBW*MBH),mb_on?"":" (-nomb: not used)",mb_missed,mb_check?"":" (no -mbcheck)",fastcheck?(fc_bad?"; FASTCHECK: frames differ":"; fastcheck: all frames identical"):fast_on?"":" (-nofast)"); if(fastcheck){ LOG("fastcheck: %ld of %ld frames differ",fc_bad,fc_n); if(fc_f)fclose(fc_f); } return 0; }
     // the OBD thread's counters are read without the lock: only for this log line
     if(now()-st_t>=10){ if(!quiet)LOG("%.1f frames/s, encode %.0f ms each (%.0f%% of blocks unchanged); boost %+.1f psi (manifold %d kPa, wide %.1f, barometer %d); F: coolant %d oil %d trans %d iat2 %d; %ld OBD readings, %s",st_n/(now()-st_t),st_enc/st_n*1000,100.0*st_static/st_n/(MBW*MBH),view.boost_psi,map_kpa,map_ext,baro,view.tile[0],view.tile[1],view.tile[2],view.tile[3],samples,view.status); st_t=now(); st_enc=0; st_n=0; st_static=0; st_cmp=0; }
     double left=fs+1.0/fps-now(); if(left>0&&(!fo||pace))usleep((useconds_t)(left*1e6));

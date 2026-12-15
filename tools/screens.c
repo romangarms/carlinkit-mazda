@@ -340,6 +340,9 @@ static void pane_say(const char*s,int y,int luma){ char ln[2][128]; int n=0, ove
 static const char*TILE[T_COUNT]={"COOLANT","OIL","TRANS","IAT2"};
 static double peak_psi;
 static int bs_lv[T_COUNT];                              // the colour level each tile's icon was last drawn in
+// what page 0 last drew, so a frame redraws only what changed: with everything redrawn, half the screen was marked
+// every frame for the 2% that changes (9 ms of drawing and comparing on the dongle, 2026-12-15)
+static char bs_big[16], bs_peak[24], bs_tile[T_COUNT][16]; static int8_t bs_seg[SEGS]; static int bs_px;
 static int bs_page, bs_flip;                           // BOOST's pages: 0 the pressure, 1 hp and torque, 2 the virtual dyno (turn or tilt left/right)
 enum { G3_G, G3_BOOST, G3_RPM, G3_N }; static int g3, g3_flip;   // page 1's third gauge (tilt up/down); tilted to another since the last frame
 static void hp_enter(void); static void hp_draw(const Car*c); static int hp_wants(uint8_t*want,uint8_t*xw); static void hp_reset(void);
@@ -350,7 +353,8 @@ static void boost_enter(void){
   header_static("Boost");
   text(&FONT_MED,612,215,"PSI",150);
   for(int p=-10;p<=25;p+=5){ char b[8]; snprintf(b,sizeof b,"%d",p); int x=BAR_X+(int)((p-PSI_MIN)*PX_PER_PSI); rect(x-1,BAR_Y+BAR_H+4,2,8,OFF); text_c(&FONT_SML,x,BAR_Y+BAR_H+36,b,150); }
-  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); bs_lv[i]=-2; }
+  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x,378,275,88,PANEL); text(&FONT_SML,x+14,404,TILE[i],150); bs_lv[i]=-2; bs_tile[i][0]=0; }
+  bs_big[0]=bs_peak[0]=0; memset(bs_seg,-1,sizeof bs_seg); bs_px=-1;
 }
 static int boost_input(int code){
   if(code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT){ int p=bs_page+(code==IN_RIGHT||code==IN_TILT_RIGHT?1:-1);   // stops at the ends
@@ -368,20 +372,20 @@ static void boost_draw(const Car*v){ char b[48];
   if(bs_page==2){ sh_draw(v); return; }
   if(bs_page){ hp_draw(v); return; }
   if(v->have&&v->boost_psi>peak_psi)peak_psi=v->boost_psi;
-  rect(40,92,560,132,BG);                                                                  // big number
-  if(v->have)snprintf(b,sizeof b,"%.1f",v->boost_psi); else strcpy(b,"--.-");
-  text_r(&FONT_BIG,596,215,b,235);
-  rect(606,92,460,50,BG);                                                                  // peak
-  if(v->have){ snprintf(b,sizeof b,"PEAK %.1f",peak_psi); text(&FONT_MED,612,135,b,180); } else text(&FONT_MED,612,135,"PEAK --",110);
-  int vi=v->have?(int)floor((v->boost_psi-PSI_MIN)/0.5):-1000;                             // bar
+  if(v->have)snprintf(b,sizeof b,"%.1f",v->boost_psi); else strcpy(b,"--.-");               // big number
+  if(strcmp(b,bs_big)){ strcpy(bs_big,b); rect(40,92,560,132,BG); text_r(&FONT_BIG,596,215,b,235); }
+  if(v->have)snprintf(b,sizeof b,"PEAK %.1f",peak_psi); else strcpy(b,"PEAK --");           // peak
+  if(strcmp(b,bs_peak)){ strcpy(bs_peak,b); rect(606,92,460,50,BG); text(&FONT_MED,612,135,b,v->have?180:110); }
+  int vi=v->have?(int)floor((v->boost_psi-PSI_MIN)/0.5):-1000, zl=bs_seg[19]<0;            // bar: only segments that change colour
   for(int i=0;i<SEGS;i++){ double p=PSI_MIN+0.5*i; int lit=v->have&&((p>=0&&i<=vi&&v->boost_psi>0)||(p<0&&i>=vi&&v->boost_psi<0));
-    Col c=!lit?OFF:p<0?grey(228):p<18?LIVE:p<22?AMB:WHT; rect(BAR_X+(int)(i*1160/(double)SEGS),BAR_Y,13,BAR_H,c); }
-  rect(BAR_X+(int)((0-PSI_MIN)*PX_PER_PSI)-3,BAR_Y-6,3,BAR_H+12,WHT);                       // zero line
-  rect(BAR_X-6,BAR_Y-18,1176,10,BG);                                                       // peak marker strip
-  if(v->have&&peak_psi>0.2){ int x=BAR_X+(int)((peak_psi-PSI_MIN)*PX_PER_PSI); if(x>BAR_X+1160)x=BAR_X+1160; rect(x-4,BAR_Y-18,8,10,WHT); }
-  for(int i=0;i<T_COUNT;i++){ int x=60+i*295; rect(x+10,414,205,48,PANEL);                 // tiles
+    int k=!lit?0:p<0?1:p<18?2:p<22?3:4; if(k==bs_seg[i])continue; bs_seg[i]=k; zl|=i==19||i==20;
+    Col c=k==0?OFF:k==1?grey(228):k==2?LIVE:k==3?AMB:WHT; rect(BAR_X+(int)(i*1160/(double)SEGS),BAR_Y,13,BAR_H,c); }
+  if(zl)rect(BAR_X+(int)((0-PSI_MIN)*PX_PER_PSI)-3,BAR_Y-6,3,BAR_H+12,WHT);              // zero line: segment 20 shares a chroma column with it
+  int px=-1; if(v->have&&peak_psi>0.2){ px=BAR_X+(int)((peak_psi-PSI_MIN)*PX_PER_PSI); if(px>BAR_X+1160)px=BAR_X+1160; }
+  if(px!=bs_px){ if(bs_px>=0)rect(bs_px-4,BAR_Y-18,8,10,BG); if(px>=0)rect(px-4,BAR_Y-18,8,10,WHT); bs_px=px; }   // peak marker
+  for(int i=0;i<T_COUNT;i++){ int x=60+i*295;                                              // tiles
     if(v->tile[i]==NOVAL)strcpy(b,"--"); else snprintf(b,sizeof b,"%d~F",v->tile[i]);
-    text(&FONT_MED,x+14,456,b,v->tile[i]==NOVAL?110:235);
+    if(strcmp(b,bs_tile[i])){ strcpy(bs_tile[i],b); rect(x+10,414,205,48,PANEL); text(&FONT_MED,x+14,456,b,v->tile[i]==NOVAL?110:235); }
     int lv=temp_level(i,v->tile[i]); if(lv!=bs_lv[i]){ bs_lv[i]=lv; rect(x+222,400,48,48,PANEL);   // the header's icon and colours, redrawn on a change
       hdr_icons(i,x+245,424,lv<0?OFF:lv==0?VAC:lv==1?GRY:lv==2?AMB:RED,PANEL); } }
   header(v);
@@ -389,16 +393,17 @@ static void boost_draw(const Car*v){ char b[48];
 
 // ---------------------------------------------------------------- screen 2: commander test
 // Shows what the commander sends, and is the smallest example of a screen that uses input. Back and Home leave it; every other input is listed.
-static int knob, pressed, n_ev; static int ev[6];
+static int knob, pressed, n_ev, tst_new; static int ev[6];   // tst_new: an input since the last draw
 static const char*in_name(int c){ switch(c){ case IN_LEFT:return "TURN LEFT"; case IN_RIGHT:return "TURN RIGHT"; case IN_PRESS:return "PRESS"; case IN_RELEASE:return "RELEASE"; case IN_BACK:return "BACK";
   case IN_TILT_LEFT:return "TILT LEFT"; case IN_TILT_RIGHT:return "TILT RIGHT"; case IN_TILT_UP:return "TILT UP"; case IN_TILT_DOWN:return "TILT DOWN";
   case IN_HOME:return "HOME"; case IN_NAV:return "NAV"; case IN_MEDIA:return "MEDIA"; case IN_OTHER_KEY:return "OTHER KEY"; case IN_EJECT:return "BACK HELD"; default:return 0; } }
 static void test_enter(void){ header_static("Commander"); text(&FONT_SML,60,120,"TURN THE KNOB",150); text(&FONT_SML,660,120,"LAST INPUTS",150);
-  text(&FONT_SML,60,440,"BACK: TESTS      HOME: ALL APPS      CALL DECLINE (HOLD): CARPLAY",110); }
+  text(&FONT_SML,60,440,"BACK: TESTS      HOME: ALL APPS      CALL DECLINE (HOLD): CARPLAY",110); tst_new=1; }
 static int test_input(int code){ if(code==IN_BACK||code==IN_HOME)return 0;                 // those two leave; everything else is shown
   if(code==IN_LEFT)knob--; else if(code==IN_RIGHT)knob++; else if(code==IN_PRESS)pressed=1; else if(code==IN_RELEASE)pressed=0;
-  memmove(ev+1,ev,sizeof ev-sizeof ev[0]); ev[0]=code; if(n_ev<6)n_ev++; return 1; }
+  memmove(ev+1,ev,sizeof ev-sizeof ev[0]); ev[0]=code; if(n_ev<6)n_ev++; tst_new=1; return 1; }
 static void test_draw(const Car*c){ char b[48];
+  if(!tst_new){ header(c); return; } tst_new=0;
   rect(40,140,560,150,BG); snprintf(b,sizeof b,"%d",knob); text(&FONT_BIG,60,270,b,235);
   rect(60,310,540,70,pressed?LIVE:PANEL); text(&FONT_MED,80,362,pressed?"PRESSED":"NOT PRESSED",pressed?255:150);
   rect(650,140,580,280,BG);
