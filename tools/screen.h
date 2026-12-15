@@ -31,7 +31,7 @@ enum { X_OIL_LEVEL, X_OIL_TEMP, X_OIL_P, X_BATT_SOC, X_BATT_V, X_BATT_I, X_ODO, 
        X_TIRE_FL, X_TIRE_FR, X_TIRE_RL, X_TIRE_RR, X_TTEMP_FL, X_TTEMP_FR, X_TTEMP_RL, X_TTEMP_RR,
        X_STEER,                                                      // steering wheel angle (DOOM)
        X_BRAKE_P, X_BRAKE_SW, X_BRAKE_LT, X_BOO, X_BPA,              // brake pedal candidates (DOOM); see XREQ
-       X_AC,                                                         // A/C compressor on (FUEL's tips)
+       X_AC,                                                         // A/C compressor on: not read since 2026-12-14 (FUEL's tips and pie went)
        X_GEAR, X_LEVER, X_LINE_P, X_TURBINE, X_TCC, X_TCC_SLIP, X_TQ_ACT,   // POWER, drivetrain: transmission and torque converter,
        X_COUPLING, X_WH_FR, X_WH_FL, X_WH_RR, X_WH_RL,               //   rear coupling, the four wheel speeds
        X_BOOST_AIR_T, X_CAC_T, X_MCT, X_FAN,                 // POWER, powertrain: the air path and the radiator fan

@@ -147,6 +147,8 @@ Kept because the dead ends save time.
     shows a live pie of where the fuel goes (wheels, engine friction, enrichment, alternator, A/C, converter slip,
     AWD), and the drive's bar gained a DRIVETRAIN share. Coasting miles, POWER's PRE-THROTTLE and CAR's OIL LIFE
     (refused by this car) went; CAR shows the fuel trim in its place.
+    Later the same day the pie (then a ring with ENGINE in the middle) gave way to an engine efficiency map: the pie was
+    mostly engine friction, which the driver cannot change, and leaned on estimates (alternator, A/C, road load).
 42. **Song banner; no route guidance to be had (2026-12-14, car90)**: the phone's NowPlayingInfo already passed through
     `mitm` (title, artist, album in a binary plist). `mitm` now passes title and artist to `gauge`, and any of our
     screens shows them for 3 s on a song change. Turn-by-turn text would need iAP2 route guidance, which the phone

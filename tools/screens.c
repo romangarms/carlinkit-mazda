@@ -609,37 +609,43 @@ static void tank_reset(const char*why,double from,double to){ const Trip*t=&trip
 const char*screen_event(void){ static char b[sizeof f_event]; if(!*f_event)return 0; strcpy(b,f_event); *f_event=0; return b; }
 // ---------------------------------------------------------------- where the fuel goes (runs shown or not)
 // FUEL's second page. Left: where this drive's fuel went, by what the car was doing (cruising, under boost, standing,
-// and on the move what the drivetrain lost: the converter's slip and the rear drive), and mpg by speed. Kept per drive,
-// not stored. Right: where the fuel goes now (split_update, further down beside the drivetrain's values). Extra reads,
-// also while CarPlay shows: manifold pressure (01 0B, 5/s; not while the boost screen shows, it has its own), the
-// barometer, the A/C (7E0 22 099B) and the split's values about once a second, 5/s while the page shows.
+// and on the move what the drivetrain lost: the converter's slip and the rear drive), and mpg by speed; kept per drive,
+// not stored. What the car is doing now is lit up there. Right: how efficiently the engine turns fuel into work now,
+// on a map of rpm and torque coloured by what was measured in each cell (engine_update, further down beside the
+// drivetrain's values; the map is kept on the stick). Extra reads, also while CarPlay shows: manifold pressure (01 0B,
+// 5/s; not while the boost screen shows, it has its own), the barometer, torque, friction and rpm, turbine speed,
+// lock-up, coupling and gear about once a second, 5/s while the page shows.
 enum { TB_40, TB_50, TB_60, TB_70, TB_UP, TB_N };       // speed bands: 40-50 mph, 50-60, 60-70, 70-80, 80 and up; under 40 is not counted
-static int tp_boost_scr, tp_ac=-1;                      // the boost screen shows; the A/C 0/1, or unknown
+static int tp_boost_scr;                                // the boost screen shows
 static double tp_psi=NOVAL;                             // boost psi now, or unknown
 static double tp_gal, tp_boost_gal, tp_cruise_gal, tp_idle_gal, tp_dt_gal, tp_bmi[TB_N], tp_bgal[TB_N];   // this drive's fuel by what it went to; per speed band
-// the split now: shares of the fuel flow, smoothed. fs_ok: 1 known, 0 no data, -1 no fuel (coasting in gear)
-enum { FS_ENGINE, FS_AIR, FS_TIRES, FS_ACCEL, FS_RICH, FS_ELEC, FS_AC, FS_CONV, FS_AWD, FS_N };   // ENGINE in the middle, the rest round the ring
-static double fs_sh[FS_N]; static int fs_ok;
-static void split_update(const Car*c);
+// The engine now. en_ok: 1 known, 0 no data, -1 no fuel (coasting in gear). en_eff: work at the crank over the fuel's
+// energy, smoothed; en_dt: the share of the fuel the converter and the rear drive lose.
+static double en_eff, en_rpm, en_nm, en_dt; static int en_ok;
+// The efficiency map: kJ of work at the crank and kJ of fuel in each cell, EM_RPM rpm by EM_NM Nm (40 lb-ft) from 0.
+#define EM_C 13
+#define EM_R 8
+#define EM_RPM 500.0
+#define EM_NM 54.23
+static double em_w[EM_R][EM_C], em_f[EM_R][EM_C];
+static void engine_update(const Car*c);
 static int tb_of(double mph){ return mph<40?-1:mph<50?TB_40:mph<60?TB_50:mph<70?TB_60:mph<80?TB_70:TB_UP; }
 static void went_dist(double mi_,double mph){ int b=tb_of(mph); if(b>=0)tp_bmi[b]+=mi_; }
 static void went_fuel(double g,int standing){ tp_gal+=g;                   // one of the four, so they add up
   if(standing){ tp_idle_gal+=g; return; }
   int b=tb_of(fs_mph); if(b>=0)tp_bgal[b]+=g;
-  double d=fs_ok>0?g*(fs_sh[FS_CONV]+fs_sh[FS_AWD]):0; tp_dt_gal+=d; g-=d;
+  double d=en_ok>0?g*en_dt:0; tp_dt_gal+=d; g-=d;
   if(tp_psi!=NOVAL&&tp_psi>0.5)tp_boost_gal+=g; else tp_cruise_gal+=g; }
 static double tb_mpg_min(int b,double mi_){ return tp_bmi[b]>=mi_&&tp_bgal[b]>0.005?fmin(tp_bmi[b]/tp_bgal[b],99):-1; }
 static void went_update(const Car*c){ const Pid*p;
   if(tp_boost_scr)tp_psi=c->have?c->boost_psi:NOVAL;
   else { p=&c->pid[0x0B]; const Pid*b=&c->pid[0x33]; tp_psi=p->n&&c->t-p->t<2?(p->b[0]-(b->n?b->b[0]:101))*0.145038:NOVAL; }
-  p=&c->x[X_AC]; tp_ac=p->n&&c->t-p->t<10?p->b[0]&1:-1;
-  split_update(c); }
-// boost_scr: the boost screen shows (it reads the manifold itself); now: the split shows
+  engine_update(c); }
+// boost_scr: the boost screen shows (it reads the manifold itself); now: the engine map shows
 static void went_wants(uint8_t*want,uint8_t*xw,int boost_scr,int now){ tp_boost_scr=boost_scr; int r=now?R_MED:R_SLOW;
   if(!boost_scr&&want[0x0B]<R_MED)want[0x0B]=R_MED;
-  static const uint8_t S[]={0x33,0x44,0x63}; for(unsigned i=0;i<sizeof S;i++)if(!want[S[i]])want[S[i]]=R_SLOW;
+  static const uint8_t S[]={0x33,0x63}; for(unsigned i=0;i<sizeof S;i++)if(!want[S[i]])want[S[i]]=R_SLOW;
   static const uint8_t F[]={0x0C,0x0D,0x62,0x8E}; for(unsigned i=0;i<sizeof F;i++)if(want[F[i]]<r)want[F[i]]=r;
-  if(!xw[X_AC])xw[X_AC]=R_SLOW;
   static const int X[]={X_TURBINE,X_TCC,X_COUPLING,X_GEAR}; for(unsigned i=0;i<sizeof X/sizeof*X;i++)if(xw[X[i]]<r)xw[X[i]]=r; }
 static void fuel_update(const Car*c){ int s=fuel_src();
   const Pid*v=&c->pid[0x0D];
@@ -676,6 +682,8 @@ int screen_save(char*buf,int max){ if(!f_dirty&&!sp_dirty)return 0; f_dirty=sp_d
   int k=snprintf(buf,max,"# fuel totals (tools/screens.c): miles gallons seconds standing-gallons\n");
   put_trip(buf,max,&k,"last",trip[TR_TRIP].mi>=0.5?&trip[TR_TRIP]:&trip[TR_LAST]); put_trip(buf,max,&k,"tank",&trip[TR_TANK]); put_trip(buf,max,&k,"recent",&trip[TR_RECENT]);
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
+  if(k<max)k+=snprintf(buf+k,max-k,"# engine map (FUEL): row (40 lb-ft) column (500 rpm) kJ-at-the-crank kJ-of-fuel\n");
+  for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)if(em_f[i][j]>0&&k<max)k+=snprintf(buf+k,max-k,"em %d %d %.0f %.0f\n",i,j,em_w[i][j],em_f[i][j]);
   for(int i=0;i<NWALKS;i++)if(WALKS[i].found&&k<max)k+=snprintf(buf+k,max-k,"found %s %03x %04x\n",WALKS[i].key,XREQ[WALKS[i].x].tx,XREQ[WALKS[i].x].did);
   if(sp_n&&k<max)k+=snprintf(buf+k,max-k,"# RADAR places: latitude longitude band GHz times-seen locked-out highest-risk\n");
   for(int i=0;i<sp_n&&k<max;i++)k+=snprintf(buf+k,max-k,"spot %.5f %.5f %s %.4f %d %d %d\n",sp[i].lat,sp[i].lon,sp[i].band,sp[i].ghz,sp[i].n,sp[i].locked,sp[i].maxr);
@@ -685,6 +693,7 @@ void screen_load(const char*s){
     if(sscanf(s,"%7s %lf %lf %lf %lf",nm,&t.mi,&t.gal,&t.s,&t.idle_gal)==5){   // older files have a 6th figure (coasting miles, dropped)
       if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else if(!strcmp(nm,"recent"))trip[TR_RECENT]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
+    else if(!strncmp(s,"em ",3)){ int i,j; double w,f; if(sscanf(s+3,"%d %d %lf %lf",&i,&j,&w,&f)==4&&i>=0&&i<EM_R&&j>=0&&j<EM_C){ em_w[i][j]=w; em_f[i][j]=f; } }
     else if(!strncmp(s,"spot ",5)&&sp_n<SP_N){ Spot*q=&sp[sp_n]; memset(q,0,sizeof*q); q->seen=-1e9;
       if(sscanf(s+5,"%lf %lf %7s %f %d %d %d",&q->lat,&q->lon,q->band,&q->ghz,&q->n,&q->locked,&q->maxr)>=6)sp_n++; }                 // an old "steer" line (WHEEL FINDER, removed) is ignored
     else { char key[16]; unsigned tx,did; if(sscanf(s,"found %15s %x %x",key,&tx,&did)==3)for(int i=0;i<NWALKS;i++){ Walk*w=&WALKS[i];
@@ -715,22 +724,26 @@ static const char*GO_NAME[4]={"CRUISING","BOOST","IDLING","DRIVETRAIN"};
 #define GO_X(i) (60+(i)%2*262)                         /* the drive's legend, two by two; the percents' right edges */
 #define GO_R(i) ((i)%2?600:290)
 #define GO_Y(i) (192+(i)/2*34)
-static const char*FS_NAME[FS_N]={"ENGINE","AIR","TIRES","ACCEL/HILLS","ENRICHMENT","ALTERNATOR","A/C","CONVERTER","AWD"};
-#define PIE_X 786                                      /* the ring: centre, radius, the hole's radius */
-#define PIE_Y 266
-#define PIE_R 136
-#define PIE_H 74
-#define FL_Y(i) (62+(i)*42)                            /* its legend, FS_AIR on: baselines */
+#define EM_X 704                                       /* the map: left edge, bottom, cell size */
+#define EM_Y 410
+#define EM_W 40
+#define EM_H 34
+static int em_x(double rpm){ return EM_X+(int)(fmin(rpm,EM_C*EM_RPM)/EM_RPM*EM_W); }
+static int em_y(double nm){ return EM_Y-(int)(fmin(fmax(nm,0),EM_R*EM_NM)/EM_NM*EM_H); }
+// efficiency, coloured: red under 12%, amber, yellow, light green, green from 30% (the best this engine does is ~38%)
+static Col eff_col(double e){ return e<0.12?rgb(200,60,50):e<0.18?rgb(255,150,40):e<0.24?rgb(230,210,60):e<0.30?rgb(140,210,80):rgb(50,215,105); }
+static int eff_lv(double e){ return e<0.12?0:e<0.18?1:e<0.24?2:e<0.30?3:4; }
+static int em_k[EM_R][EM_C], em_dx=-1, em_dy, em_dc;   // each cell's colour as drawn (-1 none, -2 not drawn); the dot as drawn
 static Col go_col(int i){ static const int R[4][3]={{50,215,105},{70,140,255},{255,180,40},{190,110,255}}; return rgb(R[i][0],R[i][1],R[i][2]); }
-static Col fs_col(int i){ static const int R[FS_N][3]={{120,128,142},{120,170,255},{205,150,95},{50,215,105},{255,60,50},{255,225,90},{60,205,225},{255,120,200},{190,110,255}};
-  return rgb(R[i][0],R[i][1],R[i][2]); }
 static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
   if(fu_page){ header_static("FUEL  WHERE IT GOES");
     text(&FONT_SML,60,100,"THIS DRIVE",150); text(&FONT_SML,60,300,"MPG BY SPEED",150);
     for(int i=0;i<4;i++){ rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); text(&FONT_SML,GO_X(i)+28,GO_Y(i),GO_NAME[i],170); }
-    for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,442,TB_SHORT[b],130);
-    rect(630,70,610,376,PANEL); text(&FONT_SML,650,100,"NOW",150);
-    for(int i=FS_AIR;i<FS_N;i++){ rect(944,FL_Y(i)-15,16,16,fs_col(i)); text(&FONT_SML,970,FL_Y(i),FS_NAME[i],170); }
+    rect(630,70,610,376,PANEL); text(&FONT_SML,650,104,"ENGINE EFFICIENCY",150);
+    for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)em_k[i][j]=-2; em_dx=-1;
+    text(&FONT_SML,646,EM_Y-EM_R*EM_H-6,"LB-FT",130);
+    for(int t=100;t<=300;t+=100){ char v[8]; snprintf(v,sizeof v,"%d",t); text_r(&FONT_SML,EM_X-10,em_y(t/0.737562)+8,v,130); }
+    text(&FONT_SML,646,436,"RPM",130); for(int k=2;k<=6;k+=2){ char t[8]; snprintf(t,sizeof t,"%d000",k); text_c(&FONT_SML,em_x(k*1000),436,t,130); }
     text(&FONT_SML,60,472,"TURN LEFT: TOTALS",110); return; }
   header_static("FUEL");
   text(&FONT_SML,60,100,"INSTANT",150);
@@ -750,13 +763,13 @@ static void trip_cells(const Trip*t,char v[FU_ROWS][20]){ double m=trip_mpg(t);
   if(m>=0)snprintf(v[0],20,"%.1f",m); else strcpy(v[0],"--");
   snprintf(v[1],20,"%.1f",t->mi); snprintf(v[2],20,"%.2f",t->gal); }
 // a pie of n shares, clockwise from the top, one row of runs at a time
-static void pie(int cx,int cy,int r,const double*sh,int n,Col(*col)(int)){ double cum[FS_N+1]; cum[0]=0;
-  for(int i=0;i<n;i++)cum[i+1]=cum[i]+fmax(0,sh[i]);
-  for(int dy=-r;dy<=r;dy++){ int hw=(int)sqrt((double)(r*r-dy*dy)), x0=-hw, run=-2;
-    for(int dx=-hw;dx<=hw+1;dx++){ int k=-1;
-      if(dx<=hw){ double a=atan2(dx,-dy)/(2*M_PI); if(a<0)a+=1; a*=cum[n]; k=0; while(k<n-1&&a>=cum[k+1])k++; }
-      if(k!=run){ if(run>=0)rect(cx+x0,cy+dy,dx-x0,1,col(run)); run=k; x0=dx; } } } }
-static Col fs_ring_col(int i){ return fs_col(FS_AIR+i); }
+// one cell of the map: coloured by its measured efficiency, dark until it has a few seconds of data
+static int em_cell(int i,int j,int force){ int lv=em_f[i][j]>=60?eff_lv(em_w[i][j]/em_f[i][j]):-1; if(!force&&lv==em_k[i][j])return 0; em_k[i][j]=lv;
+  int x=EM_X+j*EM_W, y=EM_Y-(i+1)*EM_H; rect(x,y,EM_W,EM_H,PANEL); rect(x+1,y+1,EM_W-3,EM_H-3,lv<0?OFF:eff_col(em_w[i][j]/em_f[i][j])); return 1; }
+static void em_cells_at(int x0,int y0,int x1,int y1){ for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++){ int x=EM_X+j*EM_W, y=EM_Y-(i+1)*EM_H;
+  if(x<x1&&x+EM_W>x0&&y<y1&&y+EM_H>y0)em_cell(i,j,1); } }
+static int badge(const Font*f,int x,int yb,const char*s,Col c,int right);
+#define DARK0 rgb(8,10,14)
 static void split_draw(const Car*c){ char b[96];
   double g=tp_gal, part[4]={tp_cruise_gal,tp_boost_gal,tp_idle_gal,tp_dt_gal};          // where this drive's fuel went
   int w[4]={0,0,0,0}; if(g>0.002){ int s=0; for(int i=0;i<3;i++){ w[i]=(int)(part[i]/g*540+0.5); s+=w[i]; } w[3]=540-s; if(w[3]<0)w[3]=0; }
@@ -770,19 +783,23 @@ static void split_draw(const Car*c){ char b[96];
     if(fu_changed(5+k,b)){ int x=TP_BX+k*110; rect(x,305,TP_BW,TP_BY-305+2,BG);
       if(m<0){ rect(x,TP_BY-4,TP_BW,4,OFF); text_c(&FONT_SML,x+TP_BW/2,TP_BY-14,"--",110); }
       else { char v[8]; snprintf(v,sizeof v,"%.0f",m); rect(x,TP_BY-h,TP_BW,h,m>=best-2?GRN:AMB); text_c(&FONT_SML,x+TP_BW/2,TP_BY-h-8,v,220); } } }
-  // the ring: ENGINE (what friction and idling cost, nothing the driver can change) as a number in the middle, the
-  // rest of the fuel round the ring as shares of itself; whole percents, redrawn at most once a second
-  static double pt=-1; static int pw; int n=0, on=fs_ok>0; double rs=0, ring[FS_N];
-  for(int i=FS_AIR;i<FS_N;i++)rs+=fmax(0,fs_sh[i]); if(rs<1e-6)on=0;
-  for(int i=FS_AIR;i<FS_N;i++)ring[i]=on?fmax(0,fs_sh[i])/rs:0;
-  if(on){ n=snprintf(b,sizeof b,"%d ",(int)(fs_sh[FS_ENGINE]*100+0.5)); for(int i=FS_AIR;i<FS_N;i++)n+=snprintf(b+n,sizeof b-n,"%d ",(int)(ring[i]*100+0.5)); }
-  else snprintf(b,sizeof b,"%d",fs_ok);
-  if((!strcmp(fu_k[10],"\1")||on!=pw||T-pt>=1||T<pt)&&fu_changed(10,b)){ pt=T; pw=on;
-    if(on){ char v[8]; pie(PIE_X,PIE_Y,PIE_R,ring+FS_AIR,FS_N-FS_AIR,fs_ring_col); disc(PIE_X,PIE_Y,PIE_H,PANEL);
-      text_c(&FONT_SML,PIE_X,PIE_Y-14,"ENGINE",150); snprintf(v,sizeof v,"%.0f%%",fs_sh[FS_ENGINE]*100); text_c(&FONT_MED,PIE_X,PIE_Y+30,v,220); }
-    else { disc(PIE_X,PIE_Y,PIE_R,OFF); disc(PIE_X,PIE_Y,PIE_H,PANEL); text_c(&FONT_SML,PIE_X,PIE_Y+8,fs_ok<0?"NO FUEL":"--",fs_ok<0?220:150); }
-    for(int i=FS_AIR;i<FS_N;i++){ char v[8]; if(on)snprintf(v,sizeof v,"%.0f%%",ring[i]*100); else strcpy(v,"--");
-      rect(1156,FL_Y(i)-22,76,28,PANEL); text_r(&FONT_SML,1224,FL_Y(i),v,on?220:110); } }
+  // what the car is doing now, lit up: a white frame round its legend square, and a bar under the speed band
+  int now=-1, dtn=0, band=-1;
+  if(f_live){ now=inst_mph<1?2:tp_psi!=NOVAL&&tp_psi>0.5?1:0; dtn=now!=2&&en_ok>0&&en_dt>=0.03; band=now==2?-1:tb_of(inst_mph); }
+  snprintf(b,sizeof b,"%d %d",now,dtn);
+  if(fu_changed(11,b))for(int i=0;i<4;i++){ int on=i==3?dtn:i==now; rect(GO_X(i)-4,GO_Y(i)-19,24,24,on?WHT:BG); rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); }
+  snprintf(b,sizeof b,"%d",band);
+  if(fu_changed(12,b))for(int k=0;k<TB_N;k++){ int x=TP_BX+k*110; rect(x,TP_BY+6,TP_BW,5,k==band?WHT:BG); }
+  // the engine now: its efficiency, and a dot on the map
+  if(en_ok>0)snprintf(b,sizeof b,"%.0f%%",en_eff*100); else strcpy(b,en_ok<0?"NO FUEL":"--");
+  if(fu_changed(10,b)){ rect(940,70,300,52,PANEL); if(en_ok>0)badge(&FONT_MED,1224,114,b,eff_col(en_eff),1); else text_r(&FONT_SML,1222,104,b,en_ok<0?220:110); }
+  int redrawn=0; for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)redrawn|=em_cell(i,j,0);
+  int dx=en_ok?em_x(en_rpm):-1, dy=em_y(en_nm), dc=en_ok>0;                     // kept inside the grid
+  if(dx<0||en_rpm<300)dx=-1; else { dx=dx<EM_X+12?EM_X+12:dx>EM_X+EM_C*EM_W-13?EM_X+EM_C*EM_W-13:dx; dy=dy>EM_Y-12?EM_Y-12:dy<EM_Y-EM_R*EM_H+12?EM_Y-EM_R*EM_H+12:dy; }
+  if(redrawn||dx!=em_dx||dy!=em_dy||dc!=em_dc){
+    if(em_dx>=0&&(dx!=em_dx||dy!=em_dy))em_cells_at(em_dx-12,em_dy-12,em_dx+13,em_dy+13);
+    if(dx>=0){ disc(dx,dy,11,DARK0); disc(dx,dy,8,dc?WHT:GRY); }
+    em_dx=dx; em_dy=dy; em_dc=dc; }
   header(c); }
 static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
   if(fu_flip){ fu_flip=0; fuel_enter(); }
@@ -1101,54 +1118,39 @@ static void dv_read(const Car*c,Dv*d){
   d->lever=xok(c,X_LEVER,1)?c->x[X_LEVER].b[0]:-1;
   d->tcc=xok(c,X_TCC,1)?c->x[X_TCC].b[0]:-1; }
 
-// ---- where the fuel goes now (FUEL's second page, and the DRIVETRAIN share of its drive bar). Fuel that a rich mixture
-// does not burn (01 44 under 1, mostly under boost, where it cools the engine) is ENRICHMENT. The rest is shared out by
-// the power it makes: the engine computer's torque at the crank (01 62 x 01 63) and its friction (01 8E, also % of
-// 01 63), which is what keeping the engine turning costs (ENGINE). From the crank the belt takes the ALTERNATOR and
-// the A/C, both estimates (SP_ELEC_KW always, SP_AC_KW while 7E0 22 099B says on): nothing on this car reports them,
-// the body module refuses the battery current. The CONVERTER loses torque x slip (engine rpm minus X_TURBINE) unless
-// X_TCC says locked, and everything left while standing in gear. AWD: SP_AWD_LOSS of what the coupling sends back
-// (COUPLING_SHARE, the drivetrain page's estimate). What reaches the wheels (the gearbox's own losses included) is split
-// by a road-load model of the car at this speed: AIR 0.5 rho CdA v^3, TIRES Crr m g v, the rest ACCEL/HILLS (speeding
-// up or climbing; downhill, AIR and TIRES are scaled down to what the wheels get). Each share is
-// smoothed over SP_TAU s. Not checked yet: that 01 62 is net of friction (crank) and not the cylinders' figure (then
-// ENGINE is counted twice). The gauge log has a "split:" line every 60 s with the raw values; standing in P, 01 62
-// close to 01 8E means it is the cylinders'.
-#define SP_ELEC_KW 0.6         /* ~400 W of electrics through a ~65% alternator */
-#define SP_AC_KW 2.0           /* a variable compressor cooling a small cabin: 1-3 kW */
-#define SP_AWD_LOSS 0.10       /* the transfer gear and rear diff (two hypoid sets) and the coupling's slip, of what goes back */
-#define SP_FRICT_NM 30.0       /* friction when 01 8E is missing or reads below 0 */
-#define SP_CDA 0.66            /* Cd ~0.30 x ~2.2 m2 frontal area (Mazda 3 hatchback) */
-#define SP_CRR 0.011           /* tires on asphalt */
-#define SP_KG 1620.0           /* 2.5 Turbo AWD hatchback ~1540 kg and a driver */
-#define SP_TAU 2.0
-static void split_update(const Car*c){ static double st=-1, lt=-1;
-  const Pid*f=&c->pid[0x9D]; double gps=pok(c,0x9D,2)?(f->b[0]*256+f->b[1])*0.02:NAN;
+// ---- the engine now (FUEL's second page, and the DRIVETRAIN share of its drive bar). Efficiency: the crank's power
+// (the engine computer's torque, 01 62 x 01 63, x rpm) over the fuel's (fuel rate 01 9D, with FUEL_CAL, x 43.4 kJ/g),
+// smoothed over EN_TAU s; each reading also goes into the map cell of its rpm and torque. Drivetrain: the converter
+// loses torque x slip (engine rpm minus X_TURBINE) unless X_TCC says locked, and all of the crank's power while standing
+// in gear; the rear drive EN_AWD_LOSS of what the coupling sends back (COUPLING_SHARE, the drivetrain page's estimate).
+// That loss over the crank's power plus friction (01 8E, % of 01 63) is the share of the fuel it costs. The gauge log
+// has an "engine:" line every 60 s with the raw values.
+#define EN_LHV 43.4            /* kJ per g of gasoline */
+#define EN_AWD_LOSS 0.10       /* the transfer gear and rear diff (two hypoid sets) and the coupling's slip, of what goes back */
+#define EN_FRICT_NM 30.0       /* friction when 01 8E is missing or reads below 0 */
+#define EN_TAU 1.0
+static void engine_update(const Car*c){ static double st=-1, lt=-1;
+  const Pid*f=&c->pid[0x9D]; double gps=pok(c,0x9D,2)?(f->b[0]*256+f->b[1])*0.02*FUEL_CAL:NAN;
   Dv d; dv_read(c,&d);
-  if(isnan(gps)||isnan(d.rpm)||d.rpm<300||isnan(d.nm)){ fs_ok=0; st=-1; return; }
-  if(gps<0.05){ fs_ok=-1; st=-1; return; }                                       // fuel cut: coasting in gear
+  double dt=st<0?0:fmin(0.5,fmax(0,c->t-st)); st=c->t;
+  if(isnan(gps)||isnan(d.rpm)||d.rpm<300||isnan(d.nm)){ en_ok=0; return; }
+  en_rpm=d.rpm; en_nm=d.nm;
+  if(gps<0.05){ en_ok=-1; return; }                                              // fuel cut: coasting in gear
   double ref=pok(c,0x63,2)?c->pid[0x63].b[0]*256+c->pid[0x63].b[1]:NAN, kw=d.rpm*2*M_PI/60/1000;   // kW per Nm at this rpm
-  double fr=pok(c,0x8E,1)&&!isnan(ref)&&c->pid[0x8E].b[0]>=125?(c->pid[0x8E].b[0]-125)/100.0*ref:SP_FRICT_NM;
-  double lam=pok(c,0x44,2)?(c->pid[0x44].b[0]*256+c->pid[0x44].b[1])*2/65536.0:1, rich=lam>0.5&&lam<1?1-lam:0;
-  double pb=fmax(0,d.nm)*kw, pf=fr*kw, el=SP_ELEC_KW, ac=tp_ac==1?SP_AC_KW:0;
-  if(el+ac>pb){ double k=pb/(el+ac); el*=k; ac*=k; }                             // the crank's figure is all there is to share
-  double fly=pb-el-ac, conv=0; int roll=!isnan(d.mph)&&d.mph>=1;
-  char lv=d.lever>=0?lever_ch(d.lever):d.gear>10?lever_ch(d.gear):0;
-  if(!roll)conv=lv=='P'||lv=='N'?0:fly;                                          // standing in gear: all of it churns the converter
-  else if(d.tcc!=1&&!isnan(d.slip))conv=fly*fmax(0,fmin(d.slip,d.rpm))/d.rpm;
-  double share=isnan(d.cpl)||d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE, awd=roll?(fly-conv)*share*SP_AWD_LOSS:0;
-  double wh=roll?fly-conv-awd:0, tot=pb+pf; if(!roll)pf+=fly-conv;                // standing in P or N: what the crank makes keeps the engine turning
-  if(tot<=0){ fs_ok=0; st=-1; return; }
-  double v=roll?d.mph*0.44704:0, air=0.5*1.2*SP_CDA*v*v*v/1000, tire=SP_CRR*SP_KG*9.81*v/1000, acc=wh-air-tire;   // kW
-  if(acc<0){ double k=air+tire>0?wh/(air+tire):0; air*=k; tire*=k; acc=0; }
-  double raw[FS_N]; raw[FS_AIR]=air; raw[FS_TIRES]=tire; raw[FS_ACCEL]=acc; raw[FS_ENGINE]=pf; raw[FS_ELEC]=el; raw[FS_AC]=ac; raw[FS_CONV]=conv; raw[FS_AWD]=awd;
-  for(int i=0;i<FS_N;i++)raw[i]=i==FS_RICH?rich:(1-rich)*raw[i]/tot;
-  double a=st<0||fs_ok<=0?1:1-exp(-(c->t-st)/SP_TAU); st=c->t;
-  for(int i=0;i<FS_N;i++)fs_sh[i]+=(raw[i]-fs_sh[i])*a;
-  fs_ok=1;
+  double fr=pok(c,0x8E,1)&&!isnan(ref)&&c->pid[0x8E].b[0]>=125?(c->pid[0x8E].b[0]-125)/100.0*ref:EN_FRICT_NM;
+  double pb=fmax(0,d.nm)*kw, pf=fr*kw, fk=gps*EN_LHV, e=fmin(0.45,pb/fk);
+  int roll=!isnan(d.mph)&&d.mph>=1; char lv=d.lever>=0?lever_ch(d.lever):d.gear>10?lever_ch(d.gear):0;
+  double conv=0; if(!roll)conv=lv=='P'||lv=='N'?0:pb;                            // standing in gear: all of it churns the converter
+  else if(d.tcc!=1&&!isnan(d.slip))conv=pb*fmax(0,fmin(d.slip,d.rpm))/d.rpm;
+  double share=isnan(d.cpl)||d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE, awd=roll?(pb-conv)*share*EN_AWD_LOSS:0;
+  double dts=pb+pf>0?(conv+awd)/(pb+pf):0;
+  double a=en_ok<=0?1:1-exp(-dt/EN_TAU);
+  en_eff+=(e-en_eff)*a; en_dt+=(dts-en_dt)*a; en_ok=1;
+  if(dt>0&&d.nm>0){ int i=(int)(d.nm/EM_NM), j=(int)(d.rpm/EM_RPM); if(i>=EM_R)i=EM_R-1; if(j>=EM_C)j=EM_C-1;
+    em_w[i][j]+=pb*dt; em_f[i][j]+=fk*dt; }
   if((lt<0||c->t-lt>=60)&&!*f_event){ lt=c->t;
-    snprintf(f_event,sizeof f_event,"split: rpm %.0f mph %.0f 62 %d 63 %.0f 8e %d lambda %.2f fuel %.2fg/s tcc %d slip %.0f cpl %.0f gear %d a/c %d",
-      d.rpm,isnan(d.mph)?-1:d.mph,pok(c,0x62,1)?c->pid[0x62].b[0]-125:-999,isnan(ref)?-1:ref,pok(c,0x8E,1)?c->pid[0x8E].b[0]-125:-999,lam,gps,d.tcc,isnan(d.slip)?-1:d.slip,isnan(d.cpl)?-1:d.cpl,d.gear,tp_ac); } }
+    snprintf(f_event,sizeof f_event,"engine: rpm %.0f mph %.0f 62 %d 63 %.0f 8e %d fuel %.2fg/s eff %.0f%% tcc %d slip %.0f cpl %.0f gear %d",
+      d.rpm,isnan(d.mph)?-1:d.mph,pok(c,0x62,1)?c->pid[0x62].b[0]-125:-999,isnan(ref)?-1:ref,pok(c,0x8E,1)?c->pid[0x8E].b[0]-125:-999,gps,e*100,d.tcc,isnan(d.slip)?-1:d.slip,isnan(d.cpl)?-1:d.cpl,d.gear); } }
 
 // ---- drivetrain layout: front axle at x 140, rear at 1140, the prop shaft along y 255. Seen from above with the nose
 // to the left, the car's left side is at the bottom: FL bottom left, FR top left.
@@ -2099,7 +2101,7 @@ int screen_wants(uint8_t want[256],uint8_t xwant[X_COUNT],int shown){ const App*
   if(shown&&a->kind==APP&&a->wants)r=a->wants(want,xwant);
   if(shown&&(cur!=A_BOOST||bs_page))r|=W_TEMPS;                                                    // the header's four temperatures
   fuel_wants(want);                                                                      // the fuel totals, always
-  went_wants(want,xwant,shown&&cur==A_BOOST&&(!bs_page||g3==G3_BOOST),shown&&cur==A_FUEL&&fu_page);                  // where the fuel goes, always
+  went_wants(want,xwant,shown&&cur==A_BOOST&&(!bs_page||g3==G3_BOOST),shown&&cur==A_FUEL&&fu_page);                  // where the fuel goes and the engine map, always
   pw_stop_wants(want,xwant);                                                             // the stop-light log, always
   walk_wants(xwant);
   if(sup_cn)for(int p=0;p<256;p++)if(want[p]&&!offered(p))want[p]=R_OFF;                  // an unanswered request costs a timeout

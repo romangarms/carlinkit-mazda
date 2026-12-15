@@ -133,38 +133,31 @@ or above the trip's average, amber below. Coasting miles were dropped on 2026-12
 the sixth figure still load).
 
 FUEL has two pages; turning right shows the second, left the first. The second, WHERE IT GOES, replaced the tips on
-2026-12-14 (the owner did not find them useful). Left: where this drive's fuel went, as a bar and percents. Standing
-still is IDLING; on the move, the share the drivetrain lost (see below) is DRIVETRAIN, and the rest is BOOST (manifold
-above the barometer by 0.5 psi) or CRUISING. They add up to the trip's gallons. Under it, mpg in five speed bands
-(40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). Right: a ring of where the fuel goes now, smoothed
-over 2 s and redrawn at most once a second. ENGINE (friction and idling, which the driver cannot change) is the
-number in the middle, as a share of all the fuel; the ring shares out the rest, so the parts the driver can change
-are big enough to see (2026-12-14: as a plain pie, ENGINE took most of it in town). NO FUEL while the engine computer
-cuts fuel coasting in gear.
+2026-12-14 (the owner did not find them useful). Left, averages: where this drive's fuel went, as a bar and percents.
+Standing still is IDLING; on the move, the share the drivetrain lost (see below) is DRIVETRAIN, and the rest is BOOST
+(manifold above the barometer by 0.5 psi) or CRUISING. They add up to the trip's gallons. Under it, mpg in five speed
+bands (40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). What the car is doing now is lit: a white frame
+round its legend square (DRIVETRAIN too while it costs 3% or more) and a white bar under the speed band.
 
-How the pie shares out the fuel rate (`split_update` in `tools/screens.c`):
+Right, now: ENGINE EFFICIENCY, the crank's power (`01 62` x `01 63` x rpm) over the fuel's (`01 9D` with `FUEL_CAL`,
+x 43.4 kJ/g), smoothed over 1 s, on a badge coloured red under 12%, amber, yellow, light green, green from 30% (this
+engine's best is about 38%). Under it a map of rpm (500 a column, to 6500) and torque (40 lb-ft a row, to 320): each
+cell is coloured by the efficiency measured there, dark until it has 60 kJ of fuel (a few seconds), and a dot shows
+where the engine is. The map is kept on the stick (`em` lines in `trips.txt`), so it fills in over drives. Idling
+reads 0% (no work at the crank); light throttle in town reads low; a steady 2000 rpm with some load reads best.
+NO FUEL while the engine computer cuts fuel coasting in gear. Until 2026-12-14 this side was a pie, then a ring, of
+where the fuel goes (wheels, friction, enrichment, alternator, A/C, ...): too many estimates, too much to read.
 
-- ENRICHMENT: fuel a rich mixture does not burn, 1 - commanded lambda (`01 44`), mostly under boost where it cools
-  the engine. The rest is shared by the power it makes.
-- ENGINE: friction, `01 8E` (% of the reference torque `01 63`; 30 Nm if missing or below 0). What keeping the engine turning costs.
-- ALTERNATOR and A/C: estimates, 0.6 kW always and 2 kW while 7E0 `22 099B` says the compressor is on. Nothing on
-  this car measures them: the body module refuses the battery current (`22 402B`, logs/car83 and car90).
-- CONVERTER: crank power after the belt times slip / rpm (rpm minus turbine speed 7E1 `22 1E13`), nothing while
-  7E1 `22 1E24` says locked. Standing in gear it is everything after the belt; standing in P or N that goes to ENGINE.
-- AWD: 10% of what the rear coupling sends back (the DRIVETRAIN page's share estimate): the transfer gear and rear
-  diff are two hypoid sets, plus the coupling's slip.
-- What reaches the wheels (the gearbox's own losses included), split by a road-load model at this speed: AIR,
-  0.5 x 1.2 kg/m3 x CdA 0.66 m2 x v^3; TIRES, 0.011 x 1620 kg x g x v; ACCEL/HILLS, the rest (speeding up or
-  climbing). Going downhill AIR and TIRES are scaled down to what the wheels get. At a steady 65 mph that is about
-  10 kW of air and 5 kW of tires.
-
-Crank power is the engine computer's torque `01 62` x `01 63` x rpm. Not checked yet: that `01 62` is net of
-friction. If it is the cylinders' figure, ENGINE is counted twice. The gauge logs a `split:` line every 60 s with the
-raw values; standing in P, `01 62` close to `01 8E` means it is the cylinders'.
+DRIVETRAIN's share (`engine_update` in `tools/screens.c`): the converter loses torque x slip (rpm minus turbine speed
+7E1 `22 1E13`), nothing while 7E1 `22 1E24` says locked, and all of the crank's power while standing in gear. The
+rear drive loses 10% of what the coupling sends back (the DRIVETRAIN page's share estimate). That loss over the
+crank's power plus friction (`01 8E`, % of `01 63`; 30 Nm if missing or below 0) is the share of the fuel.
+Not checked yet: that `01 62` is net of friction. The gauge logs an `engine:` line every 60 s with the raw values;
+standing in P, `01 62` close to `01 8E` means it is the cylinders' figure, and the efficiency reads high.
 
 Extra reads, also while CarPlay shows: manifold pressure (`01 0B`) 5 times a second (not while BOOST shows, which
-reads its own); about once a second the barometer, lambda, torque, friction, rpm, the A/C, turbine speed, lock-up,
-coupling and gear; 5 a second for torque, friction, rpm and the transmission's values while the page shows.
+reads its own); about once a second the barometer, torque, friction, rpm, turbine speed, lock-up, coupling and gear;
+5 a second for torque, friction, rpm and the transmission's values while the page shows.
 
 Recommended gear: this car does not offer `01 65` (its answer to `01 60` is `67 18 00 01`), so there is none to show.
 It does offer `01 A4`, the gear actually engaged.
