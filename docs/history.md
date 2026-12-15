@@ -162,7 +162,9 @@ Kept because the dead ends save time.
     a boost cut. BOOST's third page (first put on POWER, moved there the same day) learns full-throttle hp per gear
     and rpm and gives the shift rpm where the next gear makes as much power, with each gear's peak boost. Its chart
     first showed a line per gear against mph; the same day it became an hp and torque curve against rpm, red and blue
-    like MazdaEdit's virtual dyno, with the shifts marked on it.
+    like MazdaEdit's virtual dyno, with the shifts marked on it. On 2026-12-15 it was renamed VIRTUAL DYNO and got a
+    live cursor: a dotted line at the engine's rpm up to the curve, with dots at its hp and lb-ft at any throttle. The
+    chart is kept as drawn (about 600 KB) so the cursor's strip is copied back instead of the chart being redrawn.
 
 ## Open questions
 

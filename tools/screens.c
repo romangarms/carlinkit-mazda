@@ -163,12 +163,12 @@ static void hdr_icons(int k,int cx,int cy,Col c,Col bg){   // bg: what the holes
 static const char*TILE[T_COUNT]={"COOLANT","OIL","TRANS","IAT2"};
 static double peak_psi;
 static int bs_lv[T_COUNT];                              // the colour level each tile's icon was last drawn in
-static int bs_page, bs_flip;                           // BOOST's pages: 0 the pressure, 1 hp and torque, 2 shift points (turn or tilt left/right)
+static int bs_page, bs_flip;                           // BOOST's pages: 0 the pressure, 1 hp and torque, 2 the virtual dyno (turn or tilt left/right)
 enum { G3_G, G3_BOOST, G3_RPM, G3_N }; static int g3, g3_flip;   // page 1's third gauge (tilt up/down); tilted to another since the last frame
 static void hp_enter(void); static void hp_draw(const Car*c); static int hp_wants(uint8_t*want,uint8_t*xw); static void hp_reset(void);
-static void sh_enter(void); static void sh_draw(const Car*c);
+static void sh_enter(void); static void sh_draw(const Car*c); static int offered(int p);
 static void boost_enter(void){
-  if(bs_page==2){ header_static("SHIFT POINTS"); sh_enter(); return; }
+  if(bs_page==2){ header_static("VIRTUAL DYNO"); sh_enter(); return; }
   if(bs_page){ hp_enter(); return; }
   header_static("BOOST");
   text(&FONT_MED,612,215,"PSI",150);
@@ -183,7 +183,8 @@ static int boost_input(int code){
     if(g>=0&&g<G3_N&&g!=g3){ g3=g; g3_flip=1; } return 1; }
   if(code==IN_PRESS){ if(bs_page)hp_reset(); else peak_psi=0; return 1; } return 0; }       // press: reset the peak
 static int boost_wants(uint8_t*want,uint8_t*xw){
-  if(bs_page==2){ want[0x0D]=want[0x0C]=R_MED; xw[X_GEAR]=R_MED; xw[X_TCC]=R_SLOW; return 0; }   // sh_wants adds the rest
+  if(bs_page==2){ want[0x0D]=R_MED; want[0x0C]=want[0x62]=R_FAST; want[0x63]=R_SLOW; xw[X_GEAR]=R_MED; xw[X_TCC]=R_SLOW;   // sh_wants adds the rest
+    if(!offered(0x62)||!offered(0x63))xw[X_TQ_ACT]=R_FAST; return 0; }
   if(bs_page)return hp_wants(want,xw); return W_BOOST; }
 static void boost_draw(const Car*v){ char b[48];
   if(bs_flip){ bs_flip=0; boost_enter(); }
@@ -1387,7 +1388,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
     disc(cx,cy,8,WHT); }
   header(c); }
 
-// ---- SHIFT POINTS (BOOST's third page): what to shift at, from the car's own full-throttle pulls. Each reading of the engine computer's
+// ---- VIRTUAL DYNO (BOOST's third page, once SHIFT POINTS): what to shift at, from the car's own full-throttle pulls. Each reading of the engine computer's
 // torque (01 62) taken with the pedal floored, in a gear (not within SH_SETTLE s of a shift: the torque is cut
 // through one), above 5 mph and warm, goes into its gear's bin by the rpm at that moment: crank hp and boost. At the
 // same road speed the wheels' pull is the engine's power over that speed whatever the gear, so the best gear is the
@@ -1397,7 +1398,8 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
 // rpm; a gear more than SH_UNDER hp under it (a boost cut) gets a thin line of its own in its colour. Each shift is a
 // white line from where it leaves gear g to where it lands in g+1, a tick down to its label. Peaks in the header.
 // Right: per gear the shift rpm ("+": still ahead at the highest rpm the next gear was seen at, so at least that) and
-// its peak boost, amber when 3 psi under the best gear's. The engine's rpm is a mark under the chart in its gear's colour.
+// its peak boost, amber when 3 psi under the best gear's. The engine now: a dotted line at its rpm in its gear's colour,
+// up to the learned curve, with a red dot at its hp and a blue one at its lb-ft (live, any throttle).
 #define SH_PED 4.0             /* pedal points under its floored reading that still count as floored */
 #define SH_PFLOOR 75.0         /* the floored reading must reach this before anything is learned (part-throttle stays out; the owner expects about 93) */
 #define SH_SETTLE 0.6
@@ -1456,7 +1458,25 @@ static int sh_y(double v){ return SH_Y0-(int)(fmin(fmax(v,0),SH_MAX)*SH_H/SH_MAX
 static Col sh_col(int g){ static const int C[6][3]={{255,120,200},{255,170,40},{230,220,70},{50,215,105},{60,215,215},{190,110,255}};   // clear of hp red and torque blue
   return rgb(C[g][0],C[g][1],C[g][2]); }
 static Col SH_HPC, SH_TQC;
-static int sh_drawn=-1, sh_mk=-1; static double sh_drawn_t=-9; static char sh_tk[6][48];
+static int sh_drawn=-1; static double sh_drawn_t=-9; static char sh_tk[6][48];
+// The live cursor moves over the chart, so the chart is kept as drawn (luma, BGY and chroma) and the strip the cursor
+// left is copied back from it; the chart itself is redrawn only when the bins change.
+#define SH_DOT 7
+#define SH_SW (SH_W+1)
+#define SH_SH (SH_H+1)
+#define SH_CW (SH_SW/2+2)
+#define SH_CH (SH_SH/2+2)
+static uint8_t sh_sy[SH_SH*SH_SW], sh_sb[SH_SH*SH_SW], sh_su[SH_CH*SH_CW], sh_sv[SH_CH*SH_CW];
+static char sh_mk[48]; static int sh_cx=-1, sh_lhave; static double sh_lv[2], sh_lt;
+static void sh_save(void){ int y0=SH_Y0-SH_H, cx0=SH_X0/2, cy0=y0/2;
+  for(int j=0;j<SH_SH;j++){ memcpy(sh_sy+j*SH_SW,Y+(y0+j)*W+SH_X0,SH_SW); memcpy(sh_sb+j*SH_SW,BGY+(y0+j)*W+SH_X0,SH_SW); }
+  for(int j=0;j<SH_CH&&cy0+j<H/2;j++){ memcpy(sh_su+j*SH_CW,U+(cy0+j)*(W/2)+cx0,SH_CW); memcpy(sh_sv+j*SH_CW,V+(cy0+j)*(W/2)+cx0,SH_CW); } }
+static void sh_restore(int x0,int y0,int x1,int y1){ int ty=SH_Y0-SH_H;   // x1, y1 exclusive; clipped to the chart
+  if(x0<SH_X0)x0=SH_X0; if(x1>SH_X0+SH_SW)x1=SH_X0+SH_SW; if(y0<ty)y0=ty; if(y1>ty+SH_SH)y1=ty+SH_SH; if(x1<=x0||y1<=y0)return;
+  dirt(x0,y0,x1-x0,y1-y0);
+  for(int j=y0;j<y1;j++){ memcpy(Y+j*W+x0,sh_sy+(j-ty)*SH_SW+x0-SH_X0,x1-x0); memcpy(BGY+j*W+x0,sh_sb+(j-ty)*SH_SW+x0-SH_X0,x1-x0); }
+  int cx0=SH_X0/2, cy0=ty/2, a=x0/2, b=(x1+1)/2; if(b>cx0+SH_CW)b=cx0+SH_CW;
+  for(int j=y0/2;j<(y1+1)/2&&j-cy0<SH_CH;j++){ memcpy(U+j*(W/2)+a,sh_su+(j-cy0)*SH_CW+a-cx0,b-a); memcpy(V+j*(W/2)+a,sh_sv+(j-cy0)*SH_CW+a-cx0,b-a); } }
 // the best hp any gear made at rpm r, -1 where none was seen
 static double sh_best(double r){ double m=-1; for(int g=0;g<6;g++){ double h=sh_at(g,r); if(h>m)m=h; } return m; }
 static void sh_chart(void){ int w=SH_W+1, top=SH_Y0-SH_H;
@@ -1493,9 +1513,9 @@ static void sh_enter(void){ SH_HPC=rgb(255,70,60); SH_TQC=rgb(70,150,255);
   text(&FONT_SML,SH_X0,438,"RPM",130);
   text_r(&FONT_SML,1126,100,"SHIFT AT",150); text_r(&FONT_SML,1206,100,"PSI",150);
   text(&FONT_SML,60,472,"TURN LEFT: HP AND TORQUE",110);
-  sh_drawn=-1; sh_mk=-1; memset(sh_tk,0,sizeof sh_tk); }
+  sh_drawn=-1; sh_cx=-1; sh_mk[0]=0; sh_lhave=0; memset(sh_tk,0,sizeof sh_tk); }
 static void sh_draw(const Car*c){ char k[64];
-  if(sh_drawn<0||(sh_seq!=sh_drawn&&T-sh_drawn_t>=2)){ sh_drawn=sh_seq; sh_drawn_t=T; sh_chart(); }
+  if(sh_drawn<0||(sh_seq!=sh_drawn&&T-sh_drawn_t>=2)){ sh_drawn=sh_seq; sh_drawn_t=T; sh_chart(); sh_save(); sh_cx=-1; sh_mk[0]=0; }
   double best=NOVAL; for(int g=0;g<6;g++){ double p=sh_peak(g); if(p!=NOVAL&&(best==NOVAL||p>best))best=p; }
   for(int g=0;g<6;g++){ int al=0, r=g<5?sh_shift(g,&al):0; double p=sh_peak(g); int cut=p!=NOVAL&&best!=NOVAL&&best>5&&p<best-3;
     char s[12]="", ps[8]="--"; if(g<5)snprintf(s,sizeof s,r?"%d":"--",r); if(p!=NOVAL)snprintf(ps,sizeof ps,"%.0f",p);
@@ -1504,8 +1524,23 @@ static void sh_draw(const Car*c){ char k[64];
     char t[4]; snprintf(t,sizeof t,"%d",g+1); text(&FONT_MED,954,yb,t,235);
     if(*s){ text_r(&FONT_MED,1126,yb,s,r?235:110); if(al)text(&FONT_SML,1130,yb-14,"+",235); }
     if(cut)badge(&FONT_SML,1210,yb-5,ps,AMB,1); else text_r(&FONT_SML,1206,yb-5,ps,p!=NOVAL?220:110); }
-  int x=sh_rpm>=300?sh_x(sh_rpm):-1, mk=x<0?-1:x*8+sh_gear;
-  if(mk!=sh_mk){ if(sh_mk>=0)rect(sh_mk/8-6,404,13,10,BG); if(x>=0)rect(x-6,404,13,10,sh_gear?sh_col(sh_gear-1):GRY); sh_mk=mk; }
+  // the engine now: a dotted line at its rpm, in its gear's colour, a dot on it for hp and one for lb-ft
+  double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN, nm=engine_nm(c,1), dt=c->t-sh_lt, kl=dt>0&&dt<1?fmin(1,dt/0.25):1;   // smoothed as HP AND TORQUE's dials
+  int ok=c->have&&!isnan(rpm)&&rpm>=300; sh_lt=c->t;
+  if(ok&&!isnan(nm)){ double v[2]={fmax(0,nm*rpm/7121),fmax(0,nm*0.737562)}; for(int d=0;d<2;d++)sh_lv[d]=sh_lhave?sh_lv[d]+(v[d]-sh_lv[d])*kl:v[d]; sh_lhave=1; }
+  else if(!ok)sh_lhave=0;
+  int x=ok?sh_x(rpm):-1, yh=sh_lhave&&ok?sh_y(sh_lv[0]):-1, yt=sh_lhave&&ok?sh_y(sh_lv[1]):-1;
+  if(x>=0){ x=x<SH_X0+SH_DOT?SH_X0+SH_DOT:x>SH_X0+SH_W-SH_DOT?SH_X0+SH_W-SH_DOT:x; }
+  if(yh>=0){ int lo=SH_Y0-SH_H+SH_DOT, hi=SH_Y0-SH_DOT; yh=yh<lo?lo:yh>hi?hi:yh; yt=yt<lo?lo:yt>hi?hi:yt; }
+  int ytop=SH_Y0;                                    // the line reaches up to the learned curve (hp or lb-ft, the higher), or the dots
+  if(x>=0){ double b=sh_best(rpm); if(b>=0){ int y=sh_y(fmax(b,b*5252/rpm)); if(y<ytop)ytop=y; }
+    if(yh>=0){ if(yh<ytop)ytop=yh; if(yt<ytop)ytop=yt; } }
+  char mk[48]; snprintf(mk,sizeof mk,"%d|%d|%d|%d|%d",x,yh,yt,ytop,sh_gear);
+  if(strcmp(mk,sh_mk)){ snprintf(sh_mk,sizeof sh_mk,"%s",mk);
+    if(sh_cx>=0)sh_restore(sh_cx-SH_DOT,SH_Y0-SH_H,sh_cx+SH_DOT+1,SH_Y0+1); sh_cx=x;
+    if(x>=0){ Col gc=sh_gear?sh_col(sh_gear-1):GRY;
+      for(int y=SH_Y0-6;y>ytop-6;y-=12){ int t=y<ytop?ytop:y; rect(x-1,t,3,y+6-t,gc); }    // dashes from the bottom up
+      if(yh>=0){ disc(x,yt,SH_DOT,WHT); disc(x,yt,SH_DOT-2,SH_TQC); disc(x,yh,SH_DOT,WHT); disc(x,yh,SH_DOT-2,SH_HPC); } } }
   header(c); }
 
 static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");
@@ -1596,7 +1631,7 @@ static void hp_enter(void){ header_static(G3_TITLE[g3]); memset(hp_st,255,sizeof
       if(maj){ char b[8]; snprintf(b,sizeof b,"%d",v); hp_pt(d,HP_R+30,a,&x0,&y0); text_c(&FONT_SML,x0,y0+9,b,150); } }
     text_c(&FONT_MED,HP_CX[d],HP_CY+72,HP_UNIT[d],150); }
   g3_enter();
-  text(&FONT_SML,60,472,"TURN: BOOST, SHIFT POINTS     TILT: G, BOOST, RPM",110); }
+  text(&FONT_SML,60,472,"TURN: BOOST, VIRTUAL DYNO     TILT: G, BOOST, RPM",110); }
 static void hp_text(int i,int j,int x,int y,int w,int h,const char*s,const Font*f,double k,int luma){ if(!strcmp(s,hp_k[i][j]))return;
   strcpy(hp_k[i][j],s); rect(x-w/2,y-h,w,h+(k<1?6:8),BG); if(k<1)text_kc(f,x,y,s,luma,k); else text_c(f,x,y,s,luma); }
 // boost or rpm on the third dial: segments lit from 0 to the value (boost: down to it in vacuum), the peak in white
@@ -2165,7 +2200,7 @@ enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_RADAR, A_DATA, A_MIRR
 static const App APPS[]={
   //  name           tile label  description shown under the grid                                   kind    in folder  action
   { "home",        "HOME",     "",                                                                MENU,   -1,       0 },
-  { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP, TORQUE, G AND RPM, THEN SHIFT POINTS",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
+  { "boost",       "BOOST",    "BOOST AND TEMPERATURES; TURN FOR HP, TORQUE, G AND RPM, THEN THE VIRTUAL DYNO",       APP,    A_HOME,   0, icon_boost, boost_enter, boost_input, boost_draw, boost_wants },
   { "fuel",        "FUEL",     "INSTANT AND AVERAGE MPG, TRIP AND TANK TOTALS, RANGE",            APP,    A_HOME,   0, icon_fuel, fuel_enter, fuel_input, fuel_draw, 0 },
   { "car",         "CAR",      "TIRES, OIL, BATTERY, FUEL, ODOMETER AND TROUBLE CODES",           APP,    A_HOME,   0, icon_car, car_enter, car_input, car_draw, car_wants },
   { "power",       "POWER",    "DRIVETRAIN: TORQUE, GEAR, LOCK-UP, AWD.  POWERTRAIN: THE AIR PATH",  APP,  A_HOME,  0, icon_power, power_enter, power_input, power_draw, power_wants },

@@ -65,7 +65,7 @@ to check when a tile reads wrong or stays at `--`.
 
 ### HP, TORQUE AND G, BOOST or RPM (BOOST's second page)
 
-Turn the knob or tilt right on BOOST (turning on goes to SHIFT POINTS). Two dials after BMW's sport displays, hp 0-400 and lb-ft 0-480, 48 lit
+Turn the knob or tilt right on BOOST (turning on goes to VIRTUAL DYNO). Two dials after BMW's sport displays, hp 0-400 and lb-ft 0-480, 48 lit
 segments each, the peak as a white segment and a number below, and a third gauge that tilting down or up steps
 through, stopping at either end: the G meter, boost (-10 to 25 psi, the same reading and colours as the first page, 20 a second) and rpm
 (0-7000, amber from 5000, red from 5800, 20 a second). Only that gauge and the page title are redrawn on a tilt.
@@ -101,7 +101,7 @@ rate's scale and sign, and 760 `22 2B11` / `22 3A51`, the module's own lateral g
 speed every 0.5 s while the page shows and the car moves (`g:` lines), to check against: a steady 90-degree turn
 at a known speed and radius, or the two lateral g candidates against yaw x speed.
 
-### SHIFT POINTS (BOOST's third page)
+### VIRTUAL DYNO (BOOST's third page)
 
 Turn right from HP AND TORQUE. Where to shift for the most pull, learned from the car's own full-throttle runs. At the same road
 speed the wheels' pull is the engine's power over that speed, whatever the gear, so the best gear is the one making the
@@ -112,8 +112,10 @@ The chart is drawn like a MazdaEdit virtual dyno: crank hp in red and lb-ft in b
 scale, from the best any gear made at each rpm. Their peaks sit on badges at the bottom right. A gear more than 8 hp
 under that curve (a boost cut) gets a thin line of its own in its colour. Each shift is a white line down from the
 curve at its rpm to a label (`2-3`), and a grey line to a dot in the next gear's colour where it lands. The
-engine's rpm shows as a mark under the chart, in its gear's colour (from 2026-12-14; the first version plotted one
-line per gear against mph). The table on the right gives each gear's shift rpm and its peak boost. A shift rpm with a `+` means the gear was
+engine now shows as a dotted line at its rpm, in its gear's colour, from the bottom up to the learned curve, with a
+red dot at its hp and a blue one at its lb-ft (live at any throttle, smoothed over 0.25 s like HP AND TORQUE). The
+page asks for rpm and torque as fast as the link allows while it shows. (Named SHIFT POINTS until 2026-12-15, when
+the rpm was only a mark under the chart; the first version plotted one line per gear against mph.) The table on the right gives each gear's shift rpm and its peak boost. A shift rpm with a `+` means the gear was
 still ahead at the highest rpm the next gear has been seen at, so shift at that rpm or later (usually: hold it to the
 limiter). `--` means the two gears have not yet been seen at the same speed. A peak boost on amber is 3 psi or more under
 the best gear's, which is how a boost cut in 1st or 2nd shows. A cut also lowers that gear's line and moves its shift.
@@ -453,7 +455,7 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 
 ## Not yet tested in the car
 
-- SHIFT POINTS: whether `01 49` reads near its top when floored (the gauge log's `shk` line has it), whether readings
+- VIRTUAL DYNO: whether `01 49` reads near its top when floored (the gauge log's `shk` line has it), whether readings
   land during pulls in 1st and 2nd, and whether a boost cut shows in the amber psi
 
 - The song banner: `now playing:` lines in carN.log, the banner on a track skip, and that the screen under it comes back
