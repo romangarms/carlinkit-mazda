@@ -739,6 +739,7 @@ static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel
   if(fu_page){ header_static("FUEL  WHERE IT GOES");
     text(&FONT_SML,60,100,"THIS DRIVE",150); text(&FONT_SML,60,300,"MPG BY SPEED",150);
     for(int i=0;i<4;i++){ rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); text(&FONT_SML,GO_X(i)+28,GO_Y(i),GO_NAME[i],170); }
+    for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,442,TB_SHORT[b],130);
     rect(630,70,610,376,PANEL); text(&FONT_SML,650,104,"ENGINE EFFICIENCY",150);
     for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)em_k[i][j]=-2; em_dx=-1;
     text(&FONT_SML,646,EM_Y-EM_R*EM_H-6,"LB-FT",130);
