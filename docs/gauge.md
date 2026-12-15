@@ -299,7 +299,7 @@ sensor and boost air temperature (compressor outlet, `0520`) -> throttle -> inta
 with the water-cooled intercooler built in -> IAT No.2 (`01 68` sensor 2, intercooler out) -> engine. The picture
 keeps a front intercooler ahead of the throttle because that fits the screen; the order of the readings is what matters.
 - The turbo's wheel turns red while there is boost (`01 87` minus `01 33`); in vacuum it stands still. The boost badge is red to 18 psi,
-  amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), white above. BOOST's bar is red to 18, amber, white past 22.
+  amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), white above. BOOST's bar is white in vacuum, red to 18, amber, white past 22.
 - Throttle: opening `01 11` (the plate turns with it, the % beside it). PRE-THROTTLE (7E0 `22 0496`, the pressure
   before the throttle) was removed on 2026-12-14: it read like boost plus a little and told the owner nothing.
 - Engine torque and hp, catalyst `01 3C`, coolant `01 05`, fan duty `22 03B9` (answers on the CX-5).
