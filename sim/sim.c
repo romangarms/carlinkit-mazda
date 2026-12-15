@@ -206,7 +206,7 @@ static void radar_step(void){ static int had;
   had=car.ds1_n; if(!car.ds1_n)ds1_muted=0;
   car.ds1_mute=ds1_muted?DS1M_MUTE:DS1M_NONE; }
 // the phone's song: a made-up one every 15 s (the screens show each for 3 s)
-static void song_step(void){ static const char*S[][2]={{"Night Drive (Extended Mix)","The Placeholders"},{"Long Title That Does Not Fit On The Banner At All, Part Two","Somebody, Somebody Else, And A Third Person"},{"Untitled",""}};
+static void song_step(void){ static const char*S[][2]={{"Don't Stop (Night Drive) - Extended Mix","The Placeholders & Friends"},{"Long Title That Does Not Fit On The Banner At All, Part Two","Somebody, Somebody Else, And A Third Person"},{"Untitled",""}};
   int k=(int)(car.t/15); if(k==car.np_seq)return; car.np_seq=k; car.np_t=car.t;
   snprintf(car.np_title,sizeof car.np_title,"%s",S[k%3][0]); snprintf(car.np_artist,sizeof car.np_artist,"%s",S[k%3][1]); }
 static void dtc_step(void){ song_step(); if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE; car.hu_sweep=(int)fmod(car.t*2,1100);   // the driving sweep, made up

@@ -78,7 +78,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] `module probe:` lines (car81, 2026-12-12): 720, 7B2 and 784 hold only identity in F1xx/DDxx; none knows service 24
 - [ ] Head unit map: run SCAN parked once (sessions, services incl. 23/35 memory read and 34/36/37, seed levels), let the driving sweep reach DONE on SCAN, then read the `head unit:` lines: which routines answer 24 to `31 03`, which values answer or say 33 (locked) in session 03. The aim is the backup/restore that MDARS unlocks, and a memory dump if 23 or 35 opens
 - [ ] Identifier sweeps of the modules SCAN finds, starting with the head unit: the commander knob's touch sensor (shown in Mazda's developer menu, unused by CarPlay) may be a readable value. Sweep with and without a finger on the knob and compare
-- [x] Song banner: title and artist over any of our screens for 3 s when the phone's song changes (2026-12-14, simulator)
+- [x] Song banner: title and artist at the top right of our screens for 3 s when the phone's song changes; SETTINGS > BETA > SONG POP-UP, off by default (2026-12-14, simulator)
 - [ ] Song banner: car test (`now playing:` in carN.log, track skip with our screen up)
 
 ## Later

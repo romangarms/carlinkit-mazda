@@ -167,8 +167,8 @@ static int bp_str(const Bp*p,uint64_t i,char*s,int max){ const uint8_t*o=bp_obj(
   static const char L1[]="AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
   if(!o||((t=o[0]>>4)!=5&&t!=6)||!bp_len(p,&o,&l)||o+l*(t==6?2:1)>e)return 0;
   for(uint64_t j=0;j<l&&k<max-1;j++){ unsigned c=t==5?o[j]:(unsigned)(o[2*j]<<8|o[2*j+1]);
-    if(c>=0xC0&&c<=0xFF)c=(unsigned char)L1[c-0xC0]; else if(c==0x2018||c==0x2019)c='\''; else if(c==0x201C||c==0x201D)c='"'; else if(c==0x2013||c==0x2014)c='-';
-    if(c>=32&&c<127&&!(c==' '&&k&&s[k-1]==' '))s[k++]=(char)c; }
+    if(c>=0xC0&&c<=0xFF)c=(unsigned char)L1[c-0xC0]; else if(c==0x2018||c==0x2019)c='\''; else if(c==0x201C||c==0x201D)c='"'; else if(c>=0x2010&&c<=0x2015)c='-'; else if(c==0xA0||c==0x2009||c==0x202F)c=' '; else if(c==0x2032)c='\''; else if(c==0x2033)c='"';
+    if(c==0x2026&&k<max-3){ memcpy(s+k,"...",3); k+=3; } else if(c>=32&&c<127&&!(c==' '&&k&&s[k-1]==' '))s[k++]=(char)c; }
   s[k]=0; return 1; }
 static int64_t bp_get(const Bp*p,uint64_t i,const char*key){ const uint8_t*o=bp_obj(p,i), *e=p->b+p->n-32; uint64_t l; char k[32];   // dict i's value for key, -1 none
   if(!o||(o[0]>>4)!=0xD||!bp_len(p,&o,&l)||o+2*l*p->rsz>e)return -1;

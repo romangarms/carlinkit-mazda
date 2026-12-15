@@ -1450,10 +1450,12 @@ static const Setting SET[]={
   { "nav_fix",         "NAVIGATION FIX",            "KEEPS CARPLAY DIRECTIONS FROM QUITTING",                               "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AIRPLAY RECEIVER",          "\"MAZDA MIRROR\" ON THE PHONE, FOR THE MIRROR APP",                    "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "FUEL WHILE CARPLAY SHOWS",  "KEEP COUNTING THE TRIP AND TANK TOTALS DURING CARPLAY",               "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
-  { "radar",           "RADAR DETECTOR",            "CONNECT TO THE RADENSO DS1 (KEY IN ds1key.txt ON THE STICK)",           "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 4, 1 },
-  { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 4, 1 },
+  { "radar",           "RADAR DETECTOR",            "CONNECT TO THE RADENSO DS1 (KEY IN ds1key.txt ON THE STICK)",           "Connect to the Radenso DS1 radar detector for the RADAR app (docs/radar.md)", 0, 5, 1 },
+  { "radar_show",      "SHOW RADAR FOR KA AND LASER", "SWITCH FROM CARPLAY TO RADAR FOR A LOUD KA OR LASER ALERT, AND BACK",  "Switch from CarPlay to RADAR for a loud Ka or laser alert, and back after", 0, 5, 1 },
   { "ssh",             "SSH SERVER",                "PORT 22 ON THE DONGLE'S WI-FI, KEYS IN authorized_keys",               "SSH server on port 22 (keys from authorized_keys)",                       1, 3, 1 },
   { "developer",       "DEVELOPER MODE",            "RADAR, THE TESTS APPS AND OBD READINGS PER SECOND",                          "Developer mode: RADAR, the TESTS apps and OBD readings per second (default off)", 0, 3, 1 },
+  // BETA: new features still being tried in the car, off until switched on, so a broken one is one press from gone
+  { "song_banner",     "SONG POP-UP",               "THE NEW SONG'S TITLE AND ARTIST, TOP RIGHT, FOR 3 S",                "Beta: the phone's song title and artist for 3 s when it changes",        0, 4, 1 },
   // not on the screen: switched off from here, nothing but the file could bring the screens back
   { "gauge",           "OUR SCREENS",               "",                                                                      "Our screens and the gauges (off: call decline shows a test clip instead)", 1, 0, 0 },
 };
@@ -1492,8 +1494,9 @@ int screen_setting(const char*key){ set_defaults(); for(int i=0;i<NSET;i++)if(!s
 // A press switches an on/off setting. A setting with values (FRAME RATE) is selected by a press: then turning raises
 // or lowers it, in effect at once (the platform reads screen_setting), and a press or Back stores it. A change that
 // only counts from the next start says so.
-static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","RADAR"};
-#define ST_NT (set_dev()?4:3)                                  // the RADAR tab only in developer mode
+static const char*const ST_TABS[]={"DISPLAY","CARPLAY","SYSTEM","BETA","RADAR"};
+#define ST_NT (set_dev()?5:4)                                  // the RADAR tab only in developer mode
+#define ST_TW (ST_NT>4?216:230)                                // tab width: five fit across only a little narrower
 static int st_tab, st_sel, st_edit, st_drawn[NSET], st_tdrawn=-1, st_ndrawn=-1, st_fdrawn=-1;
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
 static void settings_enter(void){ set_defaults(); header_static("SETTINGS"); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=0; } for(int r=0;r<NSET;r++)st_drawn[r]=-1; st_tdrawn=st_fdrawn=-1; }
@@ -1514,7 +1517,7 @@ static int settings_input(int code){ int o[NSET], n=st_rows(st_tab,o);
   return code==IN_RELEASE; }
 static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o);
   if(st_tab!=st_tdrawn||ST_NT!=st_ndrawn){ st_tdrawn=st_tab; st_ndrawn=ST_NT; rect(0,62,W,H-62-40,BG); for(int r=0;r<NSET;r++)st_drawn[r]=-1;
-    for(int t=0;t<ST_NT;t++){ int x=60+t*250; rrect(x,66,230,48,10,t==st_tab?VAC:PANEL); text_c(&FONT_SML,x+115,98,ST_TABS[t],t==st_tab?235:150); } }
+    for(int t=0;t<ST_NT;t++){ int x=60+t*(ST_TW+20); rrect(x,66,ST_TW,48,10,t==st_tab?VAC:PANEL); text_c(&FONT_SML,x+ST_TW/2,98,ST_TABS[t],t==st_tab?235:150); } }
   for(int r=0;r<n;r++){ int i=o[r], sel=r==st_sel, ed=sel&&st_edit, nx=!SET[i].live&&set_val[i]!=set_boot[i], k=set_val[i]<<4|sel<<1|nx<<2|ed<<3, y=132+r*100;
     if(k==st_drawn[r])continue; st_drawn[r]=k;
     rect(54,y-6,W-108,92,BG); if(sel)rrect(54,y-6,W-108,92,14,ed?AMB:VAC); rrect(60,y,W-120,80,10,PANEL);
@@ -2057,34 +2060,33 @@ void screen_update(const Car*c){ T=c->t; controls_update(c);
   dtc_busy=c->dtc_state==DTC_BUSY; if(c->dtc_state==DTC_DONE&&c->dtc_seq!=dtc_seen){ dtc_seen=c->dtc_seq; dtc_t=c->t; }
   went_update(c); fuel_update(c); pw_stop_update(c); walk_update(c); ac_update(c,cur==A_ACCEL); radar_update(c); radar_lock_places(c); }
 // ---------------------------------------------------------------- song banner
-// When the phone's song changes while one of our screens shows, its title and artist sit over the bottom of the
-// screen for 3 s. The screen keeps drawing underneath: before each draw the banner's area gets back what the screen
-// last drew there (sb_under), after it that is kept again and the banner put back (sb_over), so the banner's blocks
-// change only when it comes and goes. Titles are upper case in FONT_MED, which has A-Z, digits and . - + / : only.
-#define SB_X 224
-#define SB_Y 368
-#define SB_W 832
-#define SB_H 96
+// SETTINGS > BETA > SONG POP-UP (song_banner). When the phone's song changes while one of our screens shows, its title and artist sit in a small box at the top
+// right, over the header, for 3 s. The screen keeps drawing underneath: before each draw the box's area gets back what
+// the screen last drew there (sb_under), after it that is kept again and the box put back (sb_over), so its blocks
+// change only when it comes and goes. Both lines are FONT_SML, which has every ASCII character ('~' aside: a degree sign).
+#define SB_X 768
+#define SB_Y 0
+#define SB_W 496
+#define SB_H 64
 #define SB_SECS 3
 static uint8_t sb_under[SB_W*SB_H*3/2], sb_over[SB_W*SB_H*3/2]; static int sb_on, sb_seq=-1; static double sb_t, sb_last=-9;
-static void sb_copy(uint8_t*b,int to_screen){ uint8_t*pl[3]={Y,U,V}; int o=0;     // the banner's area, Y then U then V
+static void sb_copy(uint8_t*b,int to_screen){ uint8_t*pl[3]={Y,U,V}; int o=0;     // the box's area, Y then U then V
   for(int k=0;k<3;k++){ int s=k?2:1, w=SB_W/s, st=W/s; uint8_t*p=pl[k]+(SB_Y/s)*st+SB_X/s;
     for(int j=0;j<SB_H/s;j++,o+=w){ if(to_screen)memcpy(p+j*st,b+o,w); else memcpy(b+o,p+j*st,w); } } }
 static void sb_fit(const Font*f,char*s,int max){ int n=(int)strlen(s); if(text_w(f,s)<=max)return;   // cut to max pixels, ending in ...
   while(n>0&&(text_w(f,s)+text_w(f,"...")>max||s[n-1]==' '))s[--n]=0; strcat(s,"..."); }
-static void sb_paint(const Car*c){ char t[72]; int n=0, cx=SB_X+56, cy=SB_Y+SB_H/2;
-  for(const char*p=c->np_title;*p&&n<63;p++){ char ch=*p>='a'&&*p<='z'?*p-32:*p=='&'?'+':*p;
-    if(((ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||strchr(" .-+/:",ch))&&!(ch==' '&&(!n||t[n-1]==' ')))t[n++]=ch; }
-  t[n]=0; char a[72]; snprintf(a,sizeof a,"%s",c->np_artist);
-  sb_fit(&FONT_MED,t,SB_W-128); sb_fit(&FONT_SML,a,SB_W-128);
-  rrect(SB_X,SB_Y,SB_W,SB_H,16,VAC); rrect(SB_X+3,SB_Y+3,SB_W-6,SB_H-6,13,PANEL);
-  disc(cx-7,cy+15,10,VAC); rect(cx,cy-22,6,38,VAC); rect(cx,cy-22,20,7,VAC);      // a note
-  if(*a){ text(&FONT_MED,SB_X+104,SB_Y+52,t,235); text(&FONT_SML,SB_X+104,SB_Y+82,a,160); }
-  else text(&FONT_MED,SB_X+104,SB_Y+66,t,235); }
+static void sb_paint(const Car*c){ char t[72], a[72]; int x=SB_X+56, cx=SB_X+28, cy=SB_Y+32;
+  snprintf(t,sizeof t,"%s",c->np_title); snprintf(a,sizeof a,"%s",c->np_artist);
+  for(char*p=t;*p;p++)if(*p=='~')*p='-'; for(char*p=a;*p;p++)if(*p=='~')*p='-';
+  sb_fit(&FONT_SML,t,SB_X+SB_W-16-x); sb_fit(&FONT_SML,a,SB_X+SB_W-16-x);
+  rrect(SB_X,SB_Y+3,SB_W,SB_H-6,12,VAC); rrect(SB_X+2,SB_Y+5,SB_W-4,SB_H-10,10,PANEL);
+  disc(cx-4,cy+8,6,VAC); rect(cx,cy-13,4,22,VAC); rect(cx,cy-13,12,5,VAC);      // a note
+  if(*a){ text(&FONT_SML,x,SB_Y+29,t,235); text(&FONT_SML,x,SB_Y+53,a,150); }
+  else text(&FONT_SML,x,SB_Y+41,t,235); }
 static void sb_before(void){ if(sb_on)sb_copy(sb_under,1); }
 // a song that changed within the last 2 s, while we were drawing (not one from while CarPlay showed), starts it
 static void sb_after(const Car*c){ int start=0;
-  if(c->np_seq!=sb_seq){ sb_seq=c->np_seq; start=c->np_title[0]&&c->np_t>=0&&c->t-c->np_t<2&&c->t-sb_last<2; }
+  if(c->np_seq!=sb_seq){ sb_seq=c->np_seq; start=screen_setting("song_banner")==1&&c->np_title[0]&&c->np_t>=0&&c->t-c->np_t<2&&c->t-sb_last<2; }
   sb_last=c->t;
   if(!sb_on&&!start)return;
   sb_copy(sb_under,0);
