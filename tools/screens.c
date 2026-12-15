@@ -1390,6 +1390,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
 // gear the shift rpm ("+": still ahead at the highest rpm the next gear was seen at, so at least that) and its peak
 // boost, amber when 3 psi under the best gear's. The car's mph is a mark under the chart in its gear's colour.
 #define SH_PED 4.0             /* pedal points under its floored reading that still count as floored */
+#define SH_PFLOOR 75.0         /* the floored reading must reach this before anything is learned (part-throttle stays out; the owner expects about 93) */
 #define SH_SETTLE 0.6
 #define SH_X0 110              /* the chart: mph 0-140 at SH_PX px each from x SH_X0; hp 0-320 up from y SH_Y0 */
 #define SH_PX 5.5
@@ -1407,8 +1408,9 @@ static void sh_update(const Car*c){ static double t62=-1, gt=-9; static int lg=-
   sh_gear=g; sh_mph=isnan(d.mph)?-1:d.mph;
   if(g&&!isnan(d.mph)&&d.mph>25&&!isnan(d.rpm)&&d.rpm>1000&&c->t-gt>2&&(d.tcc==1||(d.tcc<0&&g>=3))){
     double k=d.mph*GR[g-1]/d.rpm; if(fabs(k/sh_k-1)<0.3)sh_k+=(k-sh_k)*0.002; }                   // locked: rpm and speed agree
-  if(pok(c,0x49,1)){ double p=c->pid[0x49].b[0]*100/255.0; if(p>sh_pmax+0.5){ sh_pmax=p; f_dirty=1; }
-    sh_full=sh_pmax>=50&&p>=sh_pmax-SH_PED; } else sh_full=0;
+  if(pok(c,0x49,1)){ double p=c->pid[0x49].b[0]*100/255.0;
+    if(p>sh_pmax+0.5){ sh_pmax=p; f_dirty=1; if(!*f_event)snprintf(f_event,sizeof f_event,"shift points: pedal (01 49) highest seen %.1f%%",p); }
+    sh_full=sh_pmax>=SH_PFLOOR&&p>=sh_pmax-SH_PED; } else sh_full=0;
   if(sh_full)sh_full_t=c->t;
   const Pid*q=&c->pid[0x62];
   if(!sh_full||!g||c->t-gt<SH_SETTLE||isnan(d.mph)||d.mph<5||!pok(c,0x62,1)||q->t==t62)return; t62=q->t;

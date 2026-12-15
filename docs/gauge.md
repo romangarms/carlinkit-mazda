@@ -298,7 +298,9 @@ the best gear's, which is how a boost cut in 1st or 2nd shows. A cut also lowers
 
 - Learning runs on every drive, also while CarPlay shows. A reading counts when the pedal (`01 49`) is within 4 points of
   floored, the gear (7E1 `22 1E12`) has held for 0.6 s (torque is cut through a shift), the car is above 5 mph and the
-  coolant at 70 C or more. "Floored" is the highest pedal reading ever seen, and only counts from 50%. Each torque reading
+  coolant at 70 C or more. "Floored" is the highest pedal reading ever seen (kept on the stick, and logged as
+  `shift points: pedal (01 49) highest seen` each time it rises). Nothing is learned until it reaches 75%, so part
+  throttle stays out; the owner expects about 93%. The hunt logs of early December only reached 64% (not a pull). Each torque reading
   (`01 62` x `01 63`, with `TQ_CAL`) goes into a 250 rpm bin of its gear, by the rpm interpolated to that moment, with
   boost from `01 87` (it reads past `01 0B`'s 255 kPa, about 22 psi). A bin averages its last 8 readings, so it follows a
   tune or the season. Lines bridge up to 3 empty bins.
