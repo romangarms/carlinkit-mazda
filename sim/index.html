@@ -73,7 +73,7 @@
         <label class="chk" title="Start the drive loop with the engine and transmission already at running temperature instead of a cold start. Ticking it during a drive warms them at once."><input type="checkbox" id="warm"> warm start</label>
         <label class="chk"><input type="checkbox" id="sweep"> Sweep boost</label>
         <label class="chk"><input type="checkbox" id="fast"> 30 frames/s (car: 10)</label>
-        <label class="chk" title="P0301 stored, P0420 pending, transmission P0700 pending. Clearing is refused (code 22) while RPM is above 0; cleared codes come back when this is ticked again."><input type="checkbox" id="codes" checked> Car has trouble codes</label>
+        <label class="chk" title="P0301 stored, P0420 pending, transmission P0700 pending, and six made-up codes from body, ABS, head unit, airbags, meter and lamps that a clear leaves. Clearing is refused (code 22) while RPM is above 0; cleared codes come back when this is ticked again."><input type="checkbox" id="codes" checked> Car has trouble codes</label>
       </div>
       <div class="row" id="drive_row" hidden><span>Driving</span><span id="drive_o" style="grid-column: span 2"></span><button id="drive_skip" title="Jump to the next part of the drive">Next ▸</button></div>
       <div class="row"><span>Boost</span><input type="range" id="boost" min="-12" max="26" step="0.1" value="-9.5"><output id="boost_o"></output><span></span></div>

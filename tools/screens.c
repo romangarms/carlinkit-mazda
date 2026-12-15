@@ -407,11 +407,17 @@ static void data_draw(const Car*c){ uint8_t l[224]; int n=0; char b[48];
 static int data_wants(uint8_t*want,uint8_t*xw){ (void)xw; for(int i=dpage*DPER;i<dn&&i<(dpage+1)*DPER;i++)want[dl[i]]=R_MED; return 0; }
 
 // ---------------------------------------------------------------- screen 5: trouble codes
-// Reads stored, pending and permanent codes from the engine and transmission on entry (the platform does the
-// talking: ACT_READ_DTC). Clearing is deliberate: pick CLEAR CODES, press to arm, press again. Back or a turn disarms.
-static int cd_sel, cd_armed, cd_clearing, cd_from, cd_seen, cd_busy;   // cd_from: dtc_seq when the clear was asked for
+// Reads stored, pending and permanent codes from the engine and transmission, and every other module's own codes
+// (UDS, which a generic reader does not ask), on entry (the platform does the talking: ACT_READ_DTC). 8 codes a page,
+// tilt up and down for more. Clearing is deliberate and only for engine and transmission: pick CLEAR ENGINE, press to
+// arm, press again. Back or a turn disarms.
+static int cd_sel, cd_armed, cd_clearing, cd_from, cd_seen, cd_busy, cd_page;   // cd_from: dtc_seq when the clear was asked for
+// a module's name for its codes, by the address it is asked on: car90's SCAN and the group of each part number
+static const char*dtc_mod(int tx){ switch(tx){ case 0x720: return "METER"; case 0x726: case 0x707: case 0x750: return "BODY"; case 0x730: return "STEER";
+  case 0x733: case 0x7C7: return "HVAC"; case 0x734: return "LAMPS"; case 0x737: return "AIRBAG"; case 0x760: return "ABS"; case 0x784: return "HEAD UNIT";
+  case 0x7B2: return "HUD"; case 0x7C1: return "AUDIO"; default: return "MODULE"; } }
 static int cd_dl, cd_dk1, cd_dk2, cd_db;                               // what is drawn: light, codes, buttons (-9: nothing yet)
-static void codes_enter(void){ header_static("TROUBLE CODES"); if(!dtc_busy&&(dtc_t<0||T-dtc_t>30))pending_action=ACT_READ_DTC; cd_sel=cd_armed=cd_clearing=0; cd_dl=cd_dk1=cd_dk2=cd_db=-9;
+static void codes_enter(void){ header_static("TROUBLE CODES"); if(!dtc_busy&&(dtc_t<0||T-dtc_t>30))pending_action=ACT_READ_DTC; cd_sel=cd_armed=cd_clearing=cd_page=0; cd_dl=cd_dk1=cd_dk2=cd_db=-9;
   text(&FONT_SML,60,446,"CLEARING TURNS THE LIGHT OFF AND RESETS THE READINESS MONITORS",130);
   text(&FONT_SML,60,472,"AN EMISSIONS TEST CHECKS.  BEST WITH ENGINE OFF, IGNITION ON.",130); }
 static int codes_input(int code){
@@ -419,6 +425,8 @@ static int codes_input(int code){
   if(code==IN_PRESS){ if(cd_busy)return 1;                                // a read or clear is running
     if(!cd_sel)pending_action=ACT_READ_DTC; else if(!cd_armed)cd_armed=1; else { cd_armed=0; cd_clearing=1; cd_from=cd_seen; pending_action=ACT_CLEAR_DTC; }
     return 1; }
+  if(code==IN_TILT_UP){ if(cd_page>0)cd_page--; return 1; }                // pages of 8 codes; stops at the ends
+  if(code==IN_TILT_DOWN){ cd_page++; return 1; }                          // clamped in codes_draw, which knows the count
   if(code==IN_RELEASE)return 1;
   if(code==IN_BACK&&cd_armed){ cd_armed=0; return 1; }
   return 0; }
@@ -430,18 +438,20 @@ static void codes_draw(const Car*c){ char b[64]; int st=c->dtc_state;
   if(l!=cd_dl){ cd_dl=l; rect(60,66,1160,48,PANEL); rect(74,75,30,30,l<0?OFF:l&0x80?AMB:GRN);
     text(&FONT_MED,122,107,l<0?"CHECK ENGINE LIGHT --":l&0x80?"CHECK ENGINE LIGHT ON":"CHECK ENGINE LIGHT OFF",l<0?110:235);
     if(l>=0){ snprintf(b,sizeof b,"ENGINE COUNTS %d CODE%s",l&0x7F,(l&0x7F)==1?"":"S"); text_r(&FONT_SML,1206,99,b,150); } }
-  int k1=c->dtc_seq*16+st*2+cd_clearing, k2=c->dtc_clear*64+c->dtc_n;
+  int np=(c->dtc_n+7)/8; if(cd_page>np-1)cd_page=np>0?np-1:0;
+  int k1=c->dtc_seq*16+st*2+cd_clearing, k2=(c->dtc_clear*128+c->dtc_n)*16+cd_page;
   if(k1!=cd_dk1||k2!=cd_dk2){ cd_dk1=k1; cd_dk2=k2; rect(40,120,1200,244,BG);
     if(cd_clearing)codes_msg("CLEARING...","ASKING THE ENGINE AND TRANSMISSION TO FORGET THEIR CODES");
-    else if(st==DTC_IDLE||st==DTC_BUSY)codes_msg("READING...","STORED, PENDING AND PERMANENT CODES FROM THE ENGINE AND TRANSMISSION");
+    else if(st==DTC_IDLE||st==DTC_BUSY)codes_msg("READING...","EVERY MODULE");
     else if(st==DTC_FAILED)codes_msg("THE CAR DID NOT ANSWER","IS THE IGNITION ON?  PICK READ AGAIN TO TRY ONCE MORE.");
-    else if(!c->dtc_n)codes_msg("NO CODES","NOTHING STORED, PENDING OR PERMANENT IN THE ENGINE OR TRANSMISSION");
+    else if(!c->dtc_n){ snprintf(b,sizeof b,"%d MODULES",c->dtc_mods+2); codes_msg("NO CODES",b); }
     else{ static const char*KIND[]={"STORED","PENDING","PERMANENT"};
-      for(int i=0;i<c->dtc_n&&i<8;i++){ const Dtc*d=&c->dtc[i]; int x=60+i%4*295,y=122+i/4*108;
+      for(int i=cd_page*8;i<c->dtc_n&&i<cd_page*8+8;i++){ const Dtc*d=&c->dtc[i]; int x=60+i%4*295,y=122+(i%8)/4*108;
         rect(x,y,275,100,PANEL); rect(x,y,10,100,d->kind==DTC_STORED?RED:d->kind==DTC_PENDING?AMB:VAC);
-        fmt_dtc(b,sizeof b,d->code); text(&FONT_MED,x+28,y+40,b,235);
-        text(&FONT_SML,x+28,y+68,d->kind<3?KIND[d->kind]:"?",170); text(&FONT_SML,x+28,y+93,d->ecu?"TRANSMISSION":"ENGINE",130); }
-      if(c->dtc_n>8){ snprintf(b,sizeof b,"AND %d MORE",c->dtc_n-8); text_r(&FONT_SML,1220,356,b,200); } }
+        fmt_dtc(b,sizeof b,d->code); if(d->mod){ int l=(int)strlen(b); snprintf(b+l,sizeof b-l,"-%02X",d->ft); } text(&FONT_MED,x+28,y+40,b,235);
+        text(&FONT_SML,x+28,y+68,d->kind<3?KIND[d->kind]:"?",170);
+        if(d->mod)snprintf(b,sizeof b,"%s %03X",dtc_mod(d->mod),d->mod); else strcpy(b,d->ecu?"TRANSMISSION":"ENGINE"); text(&FONT_SML,x+28,y+93,b,130); }
+      if(np>1){ snprintf(b,sizeof b,"%d/%d  TILT FOR MORE",cd_page+1,np); text_r(&FONT_SML,1220,356,b,200); } }
     if(!cd_clearing&&c->dtc_clear){ int r=c->dtc_clear;                    // result of the last clear
       if(r==1)strcpy(b,"CODES CLEARED."); else if(r==-1)strcpy(b,"CLEAR: THE CAR DID NOT ANSWER."); else snprintf(b,sizeof b,"REFUSED (CODE %02X): TRY ENGINE OFF, IGNITION ON",-r);
       rect(60,340,16,16,r==1?GRN:AMB); text(&FONT_SML,88,356,b,220); } }
@@ -449,7 +459,7 @@ static void codes_draw(const Car*c){ char b[64]; int st=c->dtc_state;
   if(kb!=cd_db){ cd_db=kb; rect(40,362,1200,58,BG);
     if(cd_armed){ rect(60,366,1160,48,AMB); text_c(&FONT_MED,640,406,"PRESS AGAIN TO CLEAR",16); text_r(&FONT_SML,1204,398,"BACK CANCELS",16); }
     else for(int i=0;i<2;i++){ int x=60+i*590; rect(x,366,570,48,cd_sel==i?VAC:PANEL);
-      text_c(&FONT_MED,x+285,406,i?"CLEAR CODES":"READ AGAIN",cd_sel==i?(cd_busy?150:235):(cd_busy?100:170)); } }
+      text_c(&FONT_MED,x+285,406,i?"CLEAR ENGINE":"READ AGAIN",cd_sel==i?(cd_busy?150:235):(cd_busy?100:170)); } }
   header(c); }
 static int codes_wants(uint8_t*want,uint8_t*xw){ (void)xw; want[0x01]=R_SLOW; return 0; }
 

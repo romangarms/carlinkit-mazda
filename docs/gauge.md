@@ -385,6 +385,13 @@ shows, a small box with the title and artist sits at the top right, over the hea
 - **Trouble codes.** A screen asks with `ACT_READ_DTC` / `ACT_CLEAR_DTC`. Reading asks modes 03, 07 and 0A
   (stored, pending, permanent) of the engine (7E0) and transmission (7E1), 500 ms each. Clearing sends 04 to
   both, 3 s each, then reads again. Live values pause meanwhile. Codes and refusals go to the log.
+  Since 2026-12-15 a read then asks every other module for its own codes, which a generic OBD reader never does:
+  UDS `19 02 0D` (codes failing now, pending or confirmed) over raw CAN like SCAN, to the last SCAN's modules or
+  else the 26 that answered in car90, then ISO 15765 again: about 2-5 s more. Each code is 3 bytes plus status;
+  the screen shows `B1D02-15` (the third byte is the failure type), the module's name and address, red when
+  confirmed, amber when pending, 8 a page (tilt for more). Logged as `trouble codes, 726: 1` and `  B1D02-15 status
+  2f`. CLEAR ENGINE still clears only engine and transmission; clearing other modules (`14`) is not sent. Not yet
+  tried on the car.
 - **Module scan** (TESTS > SCAN, `ACT_SCAN`, added 2026-12-10). Which diagnostic addresses answer on this car, as
   the starting point for identifier sweeps (the head unit, for the commander's touch sensor). The adapter swaps the
   ISO 15765 channel for raw CAN (`ato5`, a pass filter for 700-7FF, as `optest`'s raw listen did on 2026-12-07),

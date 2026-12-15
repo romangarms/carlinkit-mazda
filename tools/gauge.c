@@ -280,10 +280,33 @@ static void set_status(void){
 }
 
 // ---------------------------------------------------------------- trouble codes (OBD thread)
+static void scan_end_iso(void){ if(op_ok){ op_can_close(); fmods_n=0; if(op_iso_open()){ LOG("the ISO 15765 channel would not open again"); lost(); } } }
 static void dtc_txt(uint16_t c,char*o){ sprintf(o,"%c%d%03X","PCBU"[c>>14],(c>>12)&3,c&0xFFF); }
 static void dtc_done(int ok){ E.dtc_state=ok?DTC_DONE:DTC_FAILED; E.dtc_seq++; publish(); }
 // r = 1: read; 2: clear (mode 04) on the engine computer and the transmission module, then read.
 // A clear answer can take seconds (the module says 7F 78 "wait" meanwhile; obd_to waits through it).
+static int can_ask(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int an);
+// Every other module's codes (UDS 19 02 0D: report the codes whose status has test failed, pending or confirmed),
+// which a generic OBD reader never asks. The modules are the last SCAN's, else the 26 that answered it in car90.
+// Over raw CAN like the scan (the ISO 15765 channel has a filter for only a few modules), about 2-5 s; then ISO
+// 15765 again. An answer is 59 02 <mask it can report> and 4 bytes a code: 3 of code (the first two as in OBD-II, the
+// third the failure type) and its status (1 failing now, 4 pending, 8 confirmed). Returns the modules that answered.
+static int dtc_modules(void){ static const uint16_t CAR90[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,
+    0x750,0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7F1};
+  uint16_t tx[SCAN_MAX],rx[SCAN_MAX]; int nm=0,ok=0; uint8_t a[256]; char s[8];
+  if(E.scan_state==SCAN_DONE&&E.scan_n>0){ for(int i=0;i<E.scan_n;i++)if(E.scan[i].tx!=0x7E0&&E.scan[i].tx!=0x7E1){ tx[nm]=E.scan[i].tx; rx[nm++]=E.scan[i].rx; } }
+  else for(int i=0;i<(int)(sizeof CAR90/sizeof*CAR90);i++){ tx[nm]=CAR90[i]; rx[nm++]=CAR90[i]+8; }
+  int r=op_can_open(); if(r){ LOG("trouble codes, modules: the raw CAN channel would not open (%d)",r); E.dtc_mods=0; scan_end_iso(); return op_ok?0:-9; }
+  for(int i=0;i<nm;i++){ const uint8_t q[3]={0x19,0x02,0x0D}; int n=can_ask(tx[i],rx[i],q,3,a,sizeof a);
+    if(n==-9){ lost(); return -9; }
+    if(n==-3){ LOG("trouble codes, %03x: refused (code %02x)",tx[i],a[0]); continue; }
+    if(n<3){ LOG("trouble codes, %03x: no answer",tx[i]); continue; }
+    ok++; int c=(n-3)/4; LOG("trouble codes, %03x: %d",tx[i],c);
+    for(int j=0;j<c;j++){ const uint8_t*d=a+3+4*j; uint16_t code=d[0]<<8|d[1]; if(!code&&!d[2])continue; dtc_txt(code,s);
+      LOG("  %s-%02X status %02x",s,d[2],d[3]);
+      if(E.dtc_n<DTC_MAX)E.dtc[E.dtc_n++]=(Dtc){code,(uint8_t)(d[3]&8?DTC_STORED:DTC_PENDING),2,tx[i],d[2]}; } }
+  E.dtc_mods=ok; LOG("trouble codes, modules: %d of %d answered",ok,nm);
+  scan_end_iso(); return op_ok?ok:-9; }
 static void dtc_run(int r){ uint8_t a[64]; char s[8]; int n,eng=0; static const uint32_t tx[2]={0x7E0,0x7E1}; static const char*nm[2]={"engine","transmission"};
   static const uint8_t modes[3]={0x03,0x07,0x0A}; static const char*kn[3]={"stored","pending","permanent"};
   E.dtc_state=DTC_BUSY; publish();
@@ -301,8 +324,9 @@ static void dtc_run(int r){ uint8_t a[64]; char s[8]; int n,eng=0; static const 
     if(!e)eng=1;
     int c=n>=2?a[1]:0; LOG("trouble codes, %s, %s (%02x): %d",nm[e],kn[k],modes[k],c);    // CAN: <mode|40> <count> <hi> <lo> ...
     for(int i=0;i<c&&3+2*i<n;i++){ uint16_t code=a[2+2*i]<<8|a[3+2*i]; if(!code)continue; dtc_txt(code,s); LOG("  %s",s);
-      if(E.dtc_n<DTC_MAX)E.dtc[E.dtc_n++]=(Dtc){code,(uint8_t)k,(uint8_t)e}; } }
-  dtc_done(eng);
+      if(E.dtc_n<DTC_MAX)E.dtc[E.dtc_n++]=(Dtc){code,(uint8_t)k,(uint8_t)e,0,0}; } }
+  int m=dtc_modules(); if(m==-9){ dtc_done(0); return; }
+  dtc_done(eng||m>0);
 }
 
 // ---------------------------------------------------------------- module scan (OBD thread): which modules this car has
@@ -456,8 +480,7 @@ static void hu_bg(int k){ uint8_t a[64];
       if(c!=0x31&&hb_logged++<5000)LOG("head unit: %02X %04X -> refused (code %02x)",svc,hb_next,c);
       hb_advance(); continue; }
     hb_hits[hb_stage]++; hu_log(svc,hb_next,a,n); hb_advance(); } }
-static void scan_end(int st){ E.scan_state=st; publish();
-  if(op_ok){ op_can_close(); fmods_n=0; if(op_iso_open()){ LOG("module scan: the ISO 15765 channel would not open again"); lost(); } } }
+static void scan_end(int st){ E.scan_state=st; publish(); scan_end_iso(); }
 static void scan_run(void){ uint8_t seen[256]={0};
   E.scan_state=SCAN_BUSY; E.scan_n=0; E.scan_at=0x700; publish();
   if(!op_ok){ LOG("module scan: no adapter"); E.scan_state=SCAN_FAILED; publish(); return; }
@@ -567,7 +590,8 @@ static void demo_step(void){ double t=now()-t0;
   demo_x(t); }
 static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?1500000:800000);   // the real thing takes a second or more
   E.dtc_clear=r==2?1:0; if(r==2)demo_cleared=1; E.dtc_n=0;
-  if(!demo_cleared){ E.dtc[0]=(Dtc){0x0301,DTC_STORED,0}; E.dtc[1]=(Dtc){0x0420,DTC_PENDING,0}; E.dtc_n=2; }
+  if(!demo_cleared){ E.dtc[0]=(Dtc){0x0301,DTC_STORED,0,0,0}; E.dtc[1]=(Dtc){0x0420,DTC_PENDING,0,0,0}; E.dtc_n=2; }
+  E.dtc[E.dtc_n++]=(Dtc){0x9D02,DTC_STORED,2,0x726,0x15}; E.dtc_mods=26;                     // a body code, which a clear of the engine leaves
   LOG("demo trouble codes: %s, %d codes",r==2?"cleared":"read",E.dtc_n); dtc_done(1); }
 
 // ---------------------------------------------------------------- the OBD thread

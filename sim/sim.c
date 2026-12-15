@@ -231,8 +231,11 @@ static void dtc_step(void){ song_step(); if(eject_at>=0&&car.t-eject_at>2.5)car.
   if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs
   else car.dtc_clear=0;
-  car.dtc_n=0;
-  if(codes_now()){ static const Dtc D[]={{0x0301,DTC_STORED,0},{0x0420,DTC_PENDING,0},{0x0700,DTC_PENDING,1}}; memcpy(car.dtc,D,sizeof D); car.dtc_n=3; }
+  car.dtc_n=0; car.dtc_mods=26;
+  if(has_codes){ static const Dtc D[]={{0x0301,DTC_STORED,0,0,0},{0x0420,DTC_PENDING,0,0,0},{0x0700,DTC_PENDING,1,0,0},   // made up; the module ones
+      {0x9D02,DTC_STORED,2,0x726,0x15},{0xC121,DTC_STORED,2,0x760,0x87},{0xD100,DTC_PENDING,2,0x784,0x00},                    // stay after a clear, as on the car
+      {0x9A10,DTC_STORED,2,0x737,0x13},{0xC155,DTC_PENDING,2,0x720,0x00},{0x8A35,DTC_STORED,2,0x734,0x11}};
+    memcpy(car.dtc,D,sizeof D); car.dtc_n=(int)(sizeof D/sizeof*D); if(cleared){ memmove(car.dtc,car.dtc+3,sizeof D-3*sizeof*D); car.dtc_n-=3; } }
   car.dtc_state=DTC_DONE; car.dtc_seq++; dtc_job=0; }
 // ---- a stand-in for the doom process: gears, turning, walking and firing, drawn as a striped room
 static double d_ang, d_pos, d_flash, d_t; static int d_gear=1, d_fire, d_menu=1; static DoomOut dout;

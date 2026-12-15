@@ -18,11 +18,13 @@ enum { IN_LEFT=100, IN_RIGHT=101, IN_PRESS=104, IN_RELEASE=105, IN_BACK=106,
 // One standard OBD-II value (mode 01) as the engine computer last gave it: the data bytes after "41 <pid>", kept
 // raw so each screen decodes what it shows. n = 0: never read. t: when it arrived, on the same clock as Car.t.
 typedef struct { uint8_t n; uint8_t b[11]; double t; } Pid;
-// A trouble code: code is the two bytes as sent (top two bits P/C/B/U, then the digits), kind DTC_STORED.., ecu 0 engine, 1 transmission
-typedef struct { uint16_t code; uint8_t kind, ecu; } Dtc;
+// A trouble code: code is the two bytes as sent (top two bits P/C/B/U, then the digits), kind DTC_STORED.., ecu 0 engine, 1 transmission.
+// mod: 0 for the OBD-II codes of those two, else the address of the module it came from by UDS 19 (TROUBLE CODES asks
+// every module), with ft its failure type byte (what is wrong: 11 short to ground, 87 message missing, ..)
+typedef struct { uint16_t code; uint8_t kind, ecu; uint16_t mod; uint8_t ft; } Dtc;
 enum { DTC_STORED, DTC_PENDING, DTC_PERMANENT };                 // modes 03, 07, 0A
 enum { DTC_IDLE, DTC_BUSY, DTC_DONE, DTC_FAILED };               // Car.dtc_state
-#define DTC_MAX 32
+#define DTC_MAX 64
 
 // Car-specific values: mode 22 ("read data by identifier") from any module, asked for by index (X_...). XREQ[] in
 // screens.c says where each one is read; the answer's data bytes (after "62 <did>") are kept raw in Car.x[] like
@@ -69,6 +71,7 @@ typedef struct {
   int dtc_state, dtc_seq;             // trouble codes: state of the last read; dtc_seq counts finished reads
   int dtc_clear;                      // result of the last clear: 0 none since the last plain read, 1 accepted, -1 no answer, else -(refusal code)
   int dtc_n; Dtc dtc[DTC_MAX];
+  int dtc_mods;                       // modules that answered the last read's UDS 19 (besides engine and transmission)
   uint64_t xdead;                     // bit i: XREQ[i] was refused 3 times and is not asked again this run
   uint32_t xkey[X_COUNT];             // tx<<16|did of the request that x[i] and xno[i] belong to (XREQ[i] can change)
   uint8_t xno[X_COUNT];               // the last ask of XREQ[i]: 0 answered (or not asked yet), 1 refused, 2 no answer
