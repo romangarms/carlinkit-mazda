@@ -1289,8 +1289,8 @@ static int ckey(Col c){ return c.y<<16|c.u<<8|c.v; }
 static void line(int x0,int y0,int x1,int y1,int t,Col c){ int dx=x1-x0,dy=y1-y0,n=abs(dx)>abs(dy)?abs(dx):abs(dy); if(!n)n=1;
   for(int i=0;i<=n;i++)rect(x0+dx*i/n-t/2,y0+dy*i/n-t/2,t,t,c); }
 // a value on a coloured badge (text only touches luma, so the colour is the badge's); dark text on it
-static int badge(const Font*f,int x,int yb,const char*s,Col c,int right){ int med=f==&FONT_MED, w=text_w(f,s)+(med?24:16), h=med?44:28, x0=right?x-w:x;
-  rrect(x0,yb-(med?36:21),w,h,8,c); text(f,x0+(med?12:8),yb,s,c.y>120?16:235); return x0; }   // dark on light colours, white on red, grey and blue
+static int badge(const Font*f,int x,int yb,const char*s,Col c,int right){ int med=f==&FONT_MED, w=text_w(f,s)+(med?36:20), h=med?48:30, x0=right?x-w:x;
+  rrect(x0,yb-(med?40:23),w,h,8,c); text(f,x0+(med?18:10),yb,s,c.y>120?16:235); return x0; }   // dark on light colours, white on red, grey and blue
 // a shaft w x h (vertical when h > w) with dashes moving along it: dir +1 right/down, -1 left/up; on 0 still and dim
 static void shaft(int x,int y,int w,int h,int dir,int on,Col c){ int len=w>h?w:h, ph=(int)fmod(T*80,24); if(dir<0)ph=23-ph;
   rect(x,y,w,h,on?PANEL:OFF); if(!on)return;
@@ -1518,7 +1518,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
   if(!isnan(bp))snprintf(b,sizeof b,"%.1f PSI",bp); else strcpy(b,"-- PSI");
   Col bc=isnan(bp)?OFF:bp>21?WHT:bp>18?AMB:boosting?LIVE:VAC;                          // stock peaks about 17 psi, this tune 21
   snprintf(k,sizeof k,"%s|%d",b,ckey(bc));
-  if(pw_changed(1,k)){ rect(460,220,426,48,BG);           // wide enough for the label beside the widest badge
+  if(pw_changed(1,k)){ rect(460,216,426,54,BG);           // wide enough for the label beside the widest badge
     int x0=badge(&FONT_MED,880,258,b,bc,1); text_r(&FONT_SML,x0-10,252,boosting?"BOOST":"VACUUM",150); }
   // charge air on its way to the intercooler (the compressor outlet)
   if(!isnan(t_comp))snprintf(b,sizeof b,"%.0f~F",t_comp); else strcpy(b,"--");
