@@ -638,14 +638,13 @@ static double en_eff, en_rpm, en_nm, en_dt; static int en_ok, en_gear;   // en_g
 static double em_w[EM_R][EM_C], em_f[EM_R][EM_C];
 static const double GR[6]={3.552,2.022,1.452,1.000,0.708,0.599};   // the 6-speed's ratios, 1st to 6th
 // SHIFT POINTS (BOOST's third page): crank hp and boost at full throttle per gear, in SH_RPM bins from SH_R0, learned on
-// every drive (sh_update, beside the drivetrain's values) and kept on the stick. sh_k: mph per rpm at a 1:1 ratio
-// (the final drive and the tires), learned in a locked gear; sh_pmax: the pedal (01 49) floored, learned too.
+// every drive (sh_update, beside the drivetrain's values) and kept on the stick. sh_pmax: the pedal (01 49) floored,
+// learned too.
 #define SH_N 26
 #define SH_R0 1000.0
 #define SH_RPM 250.0
 #define SH_CAP 8.0             /* readings a bin keeps: past it old ones count less, so it follows the season or a tune */
-#define SH_K0 0.02109          /* 75 mph in 6th is about 2130 rpm, until it is learned */
-static double sh_hp[6][SH_N], sh_psi[6][SH_N], sh_n[6][SH_N], sh_k=SH_K0, sh_pmax;
+static double sh_hp[6][SH_N], sh_psi[6][SH_N], sh_n[6][SH_N], sh_pmax;
 static int sh_seq;             // goes up with each reading taken
 static void engine_update(const Car*c);
 static int tb_of(double mph){ return mph<40?-1:mph<50?TB_40:mph<60?TB_50:mph<70?TB_60:mph<80?TB_70:TB_UP; }
@@ -703,7 +702,7 @@ int screen_save(char*buf,int max){ if(!f_dirty&&!sp_dirty)return 0; f_dirty=sp_d
   if(lvl_saved>=0&&k<max)k+=snprintf(buf+k,max-k,"level %.1f\n",lvl_saved);
   if(k<max)k+=snprintf(buf+k,max-k,"# engine map (FUEL): row (40 lb-ft) column (500 rpm) kJ-at-the-crank kJ-of-fuel\n");
   for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)if(em_f[i][j]>0&&k<max)k+=snprintf(buf+k,max-k,"em %d %d %.0f %.0f\n",i,j,em_w[i][j],em_f[i][j]);
-  if(k<max)k+=snprintf(buf+k,max-k,"# shift points (BOOST): mph-per-rpm-at-1:1 pedal-floored-%%, then gear bin (250 rpm from 1000) hp psi readings\nshk %.6f %.1f\n",sh_k,sh_pmax);
+  if(k<max)k+=snprintf(buf+k,max-k,"# shift points (BOOST): pedal-floored-%%, then gear bin (250 rpm from 1000) hp psi readings\nshp %.1f\n",sh_pmax);
   for(int g=0;g<6;g++)for(int j=0;j<SH_N;j++)if(sh_n[g][j]>0&&k<max)k+=snprintf(buf+k,max-k,"sh %d %d %.1f %.1f %.1f\n",g+1,j,sh_hp[g][j],sh_psi[g][j],sh_n[g][j]);
   for(int i=0;i<NWALKS;i++)if(WALKS[i].found&&k<max)k+=snprintf(buf+k,max-k,"found %s %03x %04x\n",WALKS[i].key,XREQ[WALKS[i].x].tx,XREQ[WALKS[i].x].did);
   if(sp_n&&k<max)k+=snprintf(buf+k,max-k,"# RADAR places: latitude longitude band GHz times-seen locked-out highest-risk\n");
@@ -715,7 +714,8 @@ void screen_load(const char*s){
       if(!strcmp(nm,"last"))trip[TR_LAST]=t; else if(!strcmp(nm,"tank"))trip[TR_TANK]=t; else if(!strcmp(nm,"recent"))trip[TR_RECENT]=t; }
     else if(sscanf(s,"level %lf",&l)==1)lvl_saved=l;
     else if(!strncmp(s,"em ",3)){ int i,j; double w,f; if(sscanf(s+3,"%d %d %lf %lf",&i,&j,&w,&f)==4&&i>=0&&i<EM_R&&j>=0&&j<EM_C){ em_w[i][j]=w; em_f[i][j]=f; } }
-    else if(!strncmp(s,"shk ",4)){ double a,b; if(sscanf(s+4,"%lf %lf",&a,&b)==2&&a>0.01&&a<0.04){ sh_k=a; sh_pmax=b; } }
+    else if(!strncmp(s,"shp ",4)){ double b; if(sscanf(s+4,"%lf",&b)==1)sh_pmax=b; }
+    else if(!strncmp(s,"shk ",4)){ double a,b; if(sscanf(s+4,"%lf %lf",&a,&b)==2)sh_pmax=b; }        // older: mph per rpm before it
     else if(!strncmp(s,"sh ",3)){ int g,j; double h,p,n; if(sscanf(s+3,"%d %d %lf %lf %lf",&g,&j,&h,&p,&n)==5&&g>=1&&g<=6&&j>=0&&j<SH_N){ sh_hp[g-1][j]=h; sh_psi[g-1][j]=p; sh_n[g-1][j]=n; } }
     else if(!strncmp(s,"spot ",5)&&sp_n<SP_N){ Spot*q=&sp[sp_n]; memset(q,0,sizeof*q); q->seen=-1e9;
       if(sscanf(s+5,"%lf %lf %7s %f %d %d %d",&q->lat,&q->lon,q->band,&q->ghz,&q->n,&q->locked,&q->maxr)>=6)sp_n++; }                 // an old "steer" line (WHEEL FINDER, removed) is ignored
@@ -1392,28 +1392,31 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
 // same road speed the wheels' pull is the engine's power over that speed whatever the gear, so the best gear is the
 // one with the most power: shift from g to g+1 where g+1, at the rpm it would land on, makes as much power as g.
 // A boost cut in a low gear shows as a lower curve and peak psi there, and moves its shift point.
-// The chart: power against mph (rpm x sh_k / ratio), a line per gear; a white line down from each shift. Right: per
-// gear the shift rpm ("+": still ahead at the highest rpm the next gear was seen at, so at least that) and its peak
-// boost, amber when 3 psi under the best gear's. The car's mph is a mark under the chart in its gear's colour.
+// The chart, after a dyno sheet: the engine's hp (red) and lb-ft (blue) against rpm, the best any gear made at each
+// rpm; a gear more than SH_UNDER hp under it (a boost cut) gets a thin line of its own in its colour. Each shift is a
+// white line from where it leaves gear g to where it lands in g+1, a tick down to its label. Peaks in the header.
+// Right: per gear the shift rpm ("+": still ahead at the highest rpm the next gear was seen at, so at least that) and
+// its peak boost, amber when 3 psi under the best gear's. The engine's rpm is a mark under the chart in its gear's colour.
 #define SH_PED 4.0             /* pedal points under its floored reading that still count as floored */
 #define SH_PFLOOR 75.0         /* the floored reading must reach this before anything is learned (part-throttle stays out; the owner expects about 93) */
 #define SH_SETTLE 0.6
-#define SH_X0 110              /* the chart: mph 0-140 at SH_PX px each from x SH_X0; hp 0-320 up from y SH_Y0 */
-#define SH_PX 5.5
-#define SH_MPH 140
+#define SH_X0 110              /* the chart: rpm SH_RLO-SH_RHI over SH_W px from x SH_X0; hp and lb-ft 0-SH_MAX over SH_H px up from y SH_Y0 */
+#define SH_W 760
+#define SH_RLO 1000.0
+#define SH_RHI 7000.0
 #define SH_Y0 400
-#define SH_HP 320
+#define SH_H 320
+#define SH_MAX 400.0
+#define SH_UNDER 8.0
 #define SH_GAP 3               /* bins a line may bridge */
-static int sh_full; static double sh_full_t=-9, sh_mph=-1; static int sh_gear;
+static int sh_full; static double sh_full_t=-9, sh_rpm=-1; static int sh_gear;
 static double sh_boost(const Car*c){ double baro=pok(c,0x33,1)?c->pid[0x33].b[0]:101;          // psi; 01 87 reads past 01 0B's 255 kPa
   if(pok(c,0x87,3)&&(c->pid[0x87].b[0]&1))return ((c->pid[0x87].b[1]*256+c->pid[0x87].b[2])/32.0-baro)*0.145038;
   return tp_psi; }
 static void sh_update(const Car*c){ static double t62=-1, gt=-9; static int lg=-1;
   Dv d; dv_read(c,&d); int g=d.gear>=1&&d.gear<=6?d.gear:0;
   if(g!=lg){ lg=g; gt=c->t; }
-  sh_gear=g; sh_mph=isnan(d.mph)?-1:d.mph;
-  if(g&&!isnan(d.mph)&&d.mph>25&&!isnan(d.rpm)&&d.rpm>1000&&c->t-gt>2&&(d.tcc==1||(d.tcc<0&&g>=3))){
-    double k=d.mph*GR[g-1]/d.rpm; if(fabs(k/sh_k-1)<0.3)sh_k+=(k-sh_k)*0.002; }                   // locked: rpm and speed agree
+  sh_gear=g; sh_rpm=isnan(d.rpm)?-1:d.rpm;
   if(pok(c,0x49,1)){ double p=c->pid[0x49].b[0]*100/255.0;
     if(p>sh_pmax+0.5){ sh_pmax=p; f_dirty=1; if(!*f_event)snprintf(f_event,sizeof f_event,"shift points: pedal (01 49) highest seen %.1f%%",p); }
     sh_full=sh_pmax>=SH_PFLOOR&&p>=sh_pmax-SH_PED; } else sh_full=0;
@@ -1447,25 +1450,46 @@ static int sh_shift(int g,int*atleast){ int last=0; *atleast=0;
     if(b<0)continue; if(b>=a)return r; last=r; }
   *atleast=last>0; return last; }
 static double sh_peak(int g){ double m=NOVAL; for(int j=0;j<SH_N;j++)if(sh_ok(g,j)&&(m==NOVAL||sh_psi[g][j]>m))m=sh_psi[g][j]; return m; }
-static int sh_x(double mph){ return SH_X0+(int)(fmin(fmax(mph,0),SH_MPH)*SH_PX); }
-static int sh_y(double hp){ return SH_Y0-(int)(fmin(fmax(hp,0),SH_HP)); }
-static Col sh_col(int g){ static const int C[6][3]={{255,90,80},{255,170,40},{230,220,70},{50,215,105},{70,170,255},{190,110,255}};
+static int sh_x(double r){ return SH_X0+(int)((fmin(fmax(r,SH_RLO),SH_RHI)-SH_RLO)*SH_W/(SH_RHI-SH_RLO)); }
+static int sh_y(double v){ return SH_Y0-(int)(fmin(fmax(v,0),SH_MAX)*SH_H/SH_MAX); }
+static Col sh_col(int g){ static const int C[6][3]={{255,120,200},{255,170,40},{230,220,70},{50,215,105},{60,215,215},{190,110,255}};   // clear of hp red and torque blue
   return rgb(C[g][0],C[g][1],C[g][2]); }
+static Col SH_HPC, SH_TQC;
 static int sh_drawn=-1, sh_mk=-1; static double sh_drawn_t=-9; static char sh_tk[6][48];
-static void sh_chart(void){ int w=(int)(SH_MPH*SH_PX)+1;
-  rect(SH_X0,SH_Y0-SH_HP,w,SH_HP+1,PANEL);
-  for(int h=100;h<=300;h+=100)rect(SH_X0,sh_y(h),w,1,OFF);
-  for(int m=20;m<=SH_MPH;m+=20)rect(sh_x(m),SH_Y0-SH_HP,1,SH_HP+1,OFF);
-  for(int g=0;g<5;g++){ int al, r=sh_shift(g,&al); if(!r||al)continue; double h=sh_at(g,r); if(h<0)continue;   // shifts under the curves
-    int x=sh_x(r*sh_k/GR[g]), y=sh_y(h); rect(x-1,y,2,SH_Y0-y,WHT); }
-  for(int g=0;g<6;g++){ Col cl=sh_col(g); int px=-1,py=0,lx=-1,ly=0;
-    for(double r=SH_R0;r<=SH_R0+(SH_N-1)*SH_RPM;r+=SH_RPM/2){ double h=sh_at(g,r); if(h<0){ px=-1; continue; }
-      int x=sh_x(r*sh_k/GR[g]), y=sh_y(h); if(px>=0)line(px,py,x,y,3,cl); else rect(x-1,y-1,3,3,cl); px=x; py=y; lx=x; ly=y; }
-    if(lx>=0){ char t[4]; snprintf(t,sizeof t,"%d",g+1); badge(&FONT_SML,lx+6>SH_X0+(int)(SH_MPH*SH_PX)-30?lx-34:lx+6,ly+10,t,cl,0); } } }
-static void sh_enter(void){
-  for(int h=100;h<=300;h+=100){ char v[8]; snprintf(v,sizeof v,h==300?"%d HP":"%d",h); text_r(&FONT_SML,SH_X0-10,sh_y(h)+8,v,130); }
-  for(int m=20;m<=SH_MPH;m+=20){ char v[8]; snprintf(v,sizeof v,"%d",m); text_c(&FONT_SML,sh_x(m),438,v,130); }
-  text_r(&FONT_SML,SH_X0-10,438,"MPH",130);
+// the best hp any gear made at rpm r, -1 where none was seen
+static double sh_best(double r){ double m=-1; for(int g=0;g<6;g++){ double h=sh_at(g,r); if(h>m)m=h; } return m; }
+static void sh_chart(void){ int w=SH_W+1, top=SH_Y0-SH_H;
+  rect(SH_X0,top,w,SH_H+1,PANEL);
+  for(int v=100;v<=SH_MAX;v+=100)rect(SH_X0,sh_y(v),w,1,OFF);
+  for(int r=2000;r<=SH_RHI;r+=1000)rect(sh_x(r),top,1,SH_H+1,OFF);
+  // a gear well under the best: its own thin line where it is
+  for(int g=0;g<6;g++){ int px=-1,py=0; Col cl=sh_col(g);
+    for(double r=SH_RLO;r<=SH_RHI;r+=SH_RPM/2){ double h=sh_at(g,r), b=sh_best(r); if(h<0||h>b-SH_UNDER){ px=-1; continue; }
+      int x=sh_x(r), y=sh_y(h); if(px>=0)line(px,py,x,y,2,cl); px=x; py=y; } }
+  // the engine: torque under, power over
+  double pk_h=0, pk_t=0; int hx=-1,hy=0,tx=-1,ty=0;
+  for(double r=SH_RLO;r<=SH_RHI;r+=SH_RPM/2){ double h=sh_best(r); if(h<0){ hx=tx=-1; continue; }
+    double t=h*5252/r; int x=sh_x(r), yh=sh_y(h), yt=sh_y(t); if(h>pk_h)pk_h=h; if(t>pk_t)pk_t=t;
+    if(tx>=0)line(tx,ty,x,yt,3,SH_TQC); tx=x; ty=yt;
+    if(hx>=0)line(hx,hy,x,yh,3,SH_HPC); hx=x; hy=yh; }
+  // the shifts: out of g at r, into g+1 at r x its ratio; labels along the bottom, stacked where they would touch
+  int lx[5], ln=0;
+  for(int g=0;g<5;g++){ int al, r=sh_shift(g,&al); if(!r)continue; double r2=r*GR[g+1]/GR[g], a=sh_at(g,r), b=sh_at(g+1,r2);
+    if(a<0)continue; if(b<0)b=sh_best(r2); int x=sh_x(r), y=sh_y(a);
+    char t[8]; snprintf(t,sizeof t,"%d-%d",g+1,g+2); int bw=text_w(&FONT_SML,t)+16, lv=0;
+    for(int k=0;k<ln;k++)if(abs(lx[k]-x)<bw+4)lv++; lx[ln++]=x;
+    int yb=SH_Y0-8-lv*32;
+    if(b>=0){ int x2=sh_x(r2), y2=sh_y(b); line(x,y,x2,y2,1,GRY); disc(x2,y2,4,sh_col(g+1)); }   // where it lands
+    rect(x-1,y,2,yb-21-y,WHT);
+    badge(&FONT_SML,x-bw/2,yb,t,sh_col(g),0); }
+  // the peaks, bottom right of the chart
+  rect(500,448,SH_X0+SH_W-500+1,32,BG);
+  if(pk_h>0){ char t[24]; snprintf(t,sizeof t,"%.0f LB-FT",pk_t); int x=badge(&FONT_SML,SH_X0+SH_W,472,t,SH_TQC,1);
+    snprintf(t,sizeof t,"%.0f HP",pk_h); badge(&FONT_SML,x-10,472,t,SH_HPC,1); } }
+static void sh_enter(void){ SH_HPC=rgb(255,70,60); SH_TQC=rgb(70,150,255);
+  for(int v=100;v<=SH_MAX;v+=100){ char t[8]; snprintf(t,sizeof t,"%d",v); text_r(&FONT_SML,SH_X0-10,sh_y(v)+8,t,130); text(&FONT_SML,SH_X0+SH_W+8,sh_y(v)+8,t,130); }
+  for(int r=2000;r<=SH_RHI;r+=1000){ char t[8]; snprintf(t,sizeof t,"%d",r); text_c(&FONT_SML,sh_x(r),438,t,130); }
+  text(&FONT_SML,SH_X0,438,"RPM",130);
   text_r(&FONT_SML,1126,100,"SHIFT AT",150); text_r(&FONT_SML,1206,100,"PSI",150);
   text(&FONT_SML,60,472,"TURN LEFT: HP AND TORQUE",110);
   sh_drawn=-1; sh_mk=-1; memset(sh_tk,0,sizeof sh_tk); }
@@ -1479,8 +1503,8 @@ static void sh_draw(const Car*c){ char k[64];
     char t[4]; snprintf(t,sizeof t,"%d",g+1); text(&FONT_MED,954,yb,t,235);
     if(*s){ text_r(&FONT_MED,1126,yb,s,r?235:110); if(al)text(&FONT_SML,1130,yb-14,"+",235); }
     if(cut)badge(&FONT_SML,1210,yb-5,ps,AMB,1); else text_r(&FONT_SML,1206,yb-5,ps,p!=NOVAL?220:110); }
-  int x=sh_mph>=1&&sh_gear?sh_x(sh_mph):-1, mk=x<0?-1:x*8+sh_gear;
-  if(mk!=sh_mk){ if(sh_mk>=0)rect(sh_mk/8-6,404,13,10,BG); if(x>=0)rect(x-6,404,13,10,sh_col(sh_gear-1)); sh_mk=mk; }
+  int x=sh_rpm>=300?sh_x(sh_rpm):-1, mk=x<0?-1:x*8+sh_gear;
+  if(mk!=sh_mk){ if(sh_mk>=0)rect(sh_mk/8-6,404,13,10,BG); if(x>=0)rect(x-6,404,13,10,sh_gear?sh_col(sh_gear-1):GRY); sh_mk=mk; }
   header(c); }
 
 static void power_enter(void){ header_static(pw_page?"POWERTRAIN":"DRIVETRAIN"); for(int i=0;i<24;i++)strcpy(pw_k[i],"\1");

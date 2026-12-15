@@ -160,8 +160,9 @@ Kept because the dead ends save time.
 44. **SHIFT POINTS (2026-12-14)**: the owner asked for a 3D graph of rpm, hp and boost on POWER. Those three are tied
     (hp = torque x rpm), and what they wanted was where to shift: power falls off at the top and 1st and 2nd seem to have
     a boost cut. BOOST's third page (first put on POWER, moved there the same day) learns full-throttle hp per gear
-    and rpm, plots it against mph, and gives the shift rpm where the next gear makes as much power, with each gear's
-    peak boost.
+    and rpm and gives the shift rpm where the next gear makes as much power, with each gear's peak boost. Its chart
+    first showed a line per gear against mph; the same day it became an hp and torque curve against rpm, red and blue
+    like MazdaEdit's virtual dyno, with the shifts marked on it.
 
 ## Open questions
 

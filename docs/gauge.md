@@ -105,9 +105,15 @@ at a known speed and radius, or the two lateral g candidates against yaw x speed
 
 Turn right from HP AND TORQUE. Where to shift for the most pull, learned from the car's own full-throttle runs. At the same road
 speed the wheels' pull is the engine's power over that speed, whatever the gear, so the best gear is the one making the
-most power there. The chart plots crank hp against mph with one line per gear. A white line drops from where one gear's
-line meets the next one's, which is the speed to shift at. The car's speed shows as a mark under the chart, in its gear's
-colour. The table on the right gives each gear's shift rpm and its peak boost. A shift rpm with a `+` means the gear was
+most power there. So shift from one gear to the next where the next gear, at the rpm it lands on (rpm x the ratio of
+the two), makes as much power as this one does now.
+
+The chart is drawn like a MazdaEdit virtual dyno: crank hp in red and lb-ft in blue against rpm, both on one 0-400
+scale, from the best any gear made at each rpm. Their peaks sit on badges at the bottom right. A gear more than 8 hp
+under that curve (a boost cut) gets a thin line of its own in its colour. Each shift is a white line down from the
+curve at its rpm to a label (`2-3`), and a grey line to a dot in the next gear's colour where it lands. The
+engine's rpm shows as a mark under the chart, in its gear's colour (from 2026-12-14; the first version plotted one
+line per gear against mph). The table on the right gives each gear's shift rpm and its peak boost. A shift rpm with a `+` means the gear was
 still ahead at the highest rpm the next gear has been seen at, so shift at that rpm or later (usually: hold it to the
 limiter). `--` means the two gears have not yet been seen at the same speed. A peak boost on amber is 3 psi or more under
 the best gear's, which is how a boost cut in 1st or 2nd shows. A cut also lowers that gear's line and moves its shift.
@@ -122,11 +128,10 @@ the best gear's, which is how a boost cut in 1st or 2nd shows. A cut also lowers
   tune or the season. Lines bridge up to 3 empty bins.
 - While the pedal is floored, and for 3 s after, rpm and torque are asked for as often as the link allows, and boost,
   speed and gear 5 times a second. The pedal itself is read 5 times a second all the time.
-- mph comes from rpm, the gear ratios (3.552, 2.022, 1.452, 1.000, 0.708, 0.599) and a mph-per-rpm factor learned
-  while the converter is locked. It starts at 75 mph in 6th = 2130 rpm.
-- The bins, the factor and the floored pedal are kept in `trips.txt` on the stick (`sh` and `shk` lines).
+- Gear ratios: 3.552, 2.022, 1.452, 1.000, 0.708, 0.599. Torque on the chart is hp x 5252 / rpm.
+- The bins and the floored pedal are kept in `trips.txt` on the stick (`sh` and `shp` lines).
 - Converter slip is not modelled. In 1st from a standstill the converter multiplies torque, so the low end of 1st's
-  line understates its pull. That does not affect the shift points, which are all above 3000 rpm.
+  hp understates its pull. That does not affect the shift points, which are all above 3000 rpm.
 - Shift rpm is the engine rpm before the shift. To use it, hold the gear in M mode (paddles) until that rpm. In D at
   full throttle the transmission picks its own points.
 
