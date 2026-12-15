@@ -53,7 +53,7 @@ moment instead. Fixing it would make this dongle usable full time.
 - [x] FUEL: compare trip mpg with the car's own figure: 25.1 against 22.8, gallons now times 1.10 (`FUEL_CAL`, 2026-12-08)
 - [ ] FUEL: check the corrected trip mpg against the car over a few more drives
 - [x] FUEL: fewer numbers: LAST column, engine time, average mph and idle gallons dropped (2026-12-08)
-- [x] FUEL: WHERE IT GOES page (turn the knob): this drive's fuel by cruising, boost, idling and drivetrain losses, mpg by speed, what the car does now lit up, and the engine's efficiency now on a map of rpm and torque that fills in over drives (2026-12-14; replaced the tips)
+- [x] FUEL: WHERE IT GOES page (turn the knob): this drive's fuel by cruising, boost, idling and drivetrain losses, mpg by speed, what the car does now lit up, and the engine's efficiency now on a map of rpm and torque that fills in over drives, with where each gear would put the engine (2026-12-14; replaced the tips)
 - [ ] FUEL: check the `engine:` log lines: is `01 62` net of friction (standing in P, is it near `01 8E`?)
 - [ ] FUEL: check on the car that 7E0 `22 099B` reads the A/C (gauge log: first answer), and the 36 psi door sticker
 - [x] POWER: DRIVETRAIN (torque, gear, converter lock-up and slip, rear coupling, four wheel speeds, front/rear split) and POWERTRAIN (air path temperatures and pressures, radiator fan) pages (2026-12-08, simulator; car test pending, requests from OBDb)

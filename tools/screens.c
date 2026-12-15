@@ -621,7 +621,7 @@ static double tp_psi=NOVAL;                             // boost psi now, or unk
 static double tp_gal, tp_boost_gal, tp_cruise_gal, tp_idle_gal, tp_dt_gal, tp_bmi[TB_N], tp_bgal[TB_N];   // this drive's fuel by what it went to; per speed band
 // The engine now. en_ok: 1 known, 0 no data, -1 no fuel (coasting in gear). en_eff: work at the crank over the fuel's
 // energy, smoothed; en_dt: the share of the fuel the converter and the rear drive lose.
-static double en_eff, en_rpm, en_nm, en_dt; static int en_ok;
+static double en_eff, en_rpm, en_nm, en_dt; static int en_ok, en_gear;   // en_gear: 1-6 while driving in it, else 0
 // The efficiency map: kJ of work at the crank and kJ of fuel in each cell, EM_RPM rpm by EM_NM Nm (40 lb-ft) from 0.
 #define EM_C 13
 #define EM_R 8
@@ -733,7 +733,10 @@ static int em_y(double nm){ return EM_Y-(int)(fmin(fmax(nm,0),EM_R*EM_NM)/EM_NM*
 // efficiency, coloured: red under 12%, amber, yellow, light green, green from 30% (the best this engine does is ~38%)
 static Col eff_col(double e){ return e<0.12?rgb(200,60,50):e<0.18?rgb(255,150,40):e<0.24?rgb(230,210,60):e<0.30?rgb(140,210,80):rgb(50,215,105); }
 static int eff_lv(double e){ return e<0.12?0:e<0.18?1:e<0.24?2:e<0.30?3:4; }
-static int em_k[EM_R][EM_C], em_dx=-1, em_dy, em_dc;   // each cell's colour as drawn (-1 none, -2 not drawn); the dot as drawn
+static Col lv_col(int l){ static const double E[5]={0.10,0.15,0.21,0.27,0.33}; return eff_col(E[l<0?0:l>4?4:l]); }
+static double em_eff_at(double rpm,double nm){ int i=(int)(nm/EM_NM), j=(int)(rpm/EM_RPM); if(i<0||j<0)return -1; if(i>=EM_R)i=EM_R-1; if(j>=EM_C)j=EM_C-1;
+  return em_f[i][j]>=60?em_w[i][j]/em_f[i][j]:-1; }
+static int em_k[EM_R][EM_C], em_n, em_mx[7], em_my[7]; static char em_key[64];   // each cell's colour as drawn (-1 none, -2 not drawn); the markers as drawn
 static Col go_col(int i){ static const int R[4][3]={{50,215,105},{70,140,255},{255,180,40},{190,110,255}}; return rgb(R[i][0],R[i][1],R[i][2]); }
 static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel=fu_bar=fu_hist=-1;
   if(fu_page){ header_static("FUEL  WHERE IT GOES");
@@ -741,7 +744,7 @@ static void fuel_enter(void){ for(int i=0;i<32;i++)strcpy(fu_k[i],"\1"); fu_dsel
     for(int i=0;i<4;i++){ rect(GO_X(i),GO_Y(i)-15,16,16,go_col(i)); text(&FONT_SML,GO_X(i)+28,GO_Y(i),GO_NAME[i],170); }
     for(int b=0;b<TB_N;b++)text_c(&FONT_SML,TP_BX+b*110+TP_BW/2,442,TB_SHORT[b],130);
     rect(630,70,610,376,PANEL); text(&FONT_SML,650,104,"ENGINE EFFICIENCY",150);
-    for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)em_k[i][j]=-2; em_dx=-1;
+    for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)em_k[i][j]=-2; em_n=0; em_key[0]=1;
     text(&FONT_SML,646,EM_Y-EM_R*EM_H-6,"LB-FT",130);
     for(int t=100;t<=300;t+=100){ char v[8]; snprintf(v,sizeof v,"%d",t); text_r(&FONT_SML,EM_X-10,em_y(t/0.737562)+8,v,130); }
     text(&FONT_SML,646,436,"RPM",130); for(int k=2;k<=6;k+=2){ char t[8]; snprintf(t,sizeof t,"%d000",k); text_c(&FONT_SML,em_x(k*1000),436,t,130); }
@@ -795,12 +798,30 @@ static void split_draw(const Car*c){ char b[96];
   if(en_ok>0)snprintf(b,sizeof b,"%.0f%%",en_eff*100); else strcpy(b,en_ok<0?"NO FUEL":"--");
   if(fu_changed(10,b)){ rect(940,70,300,52,PANEL); if(en_ok>0)badge(&FONT_MED,1224,114,b,eff_col(en_eff),1); else text_r(&FONT_SML,1222,104,b,en_ok<0?220:110); }
   int redrawn=0; for(int i=0;i<EM_R;i++)for(int j=0;j<EM_C;j++)redrawn|=em_cell(i,j,0);
-  int dx=en_ok?em_x(en_rpm):-1, dy=em_y(en_nm), dc=en_ok>0;                     // kept inside the grid
-  if(dx<0||en_rpm<300)dx=-1; else { dx=dx<EM_X+12?EM_X+12:dx>EM_X+EM_C*EM_W-13?EM_X+EM_C*EM_W-13:dx; dy=dy>EM_Y-12?EM_Y-12:dy<EM_Y-EM_R*EM_H+12?EM_Y-EM_R*EM_H+12:dy; }
-  if(redrawn||dx!=em_dx||dy!=em_dy||dc!=em_dc){
-    if(em_dx>=0&&(dx!=em_dx||dy!=em_dy))em_cells_at(em_dx-12,em_dy-12,em_dx+13,em_dy+13);
-    if(dx>=0){ disc(dx,dy,11,DARK0); disc(dx,dy,8,dc?WHT:GRY); }
-    em_dx=dx; em_dy=dy; em_dc=dc; }
+  // Where each gear would put the engine at this speed and power: rpm by the gear ratios, torque by the same power over
+  // that rpm. A numbered disc per gear, coloured by the map there (grey: not measured yet); the gear the car is in white,
+  // the best measured one ringed in white when it beats it by 2 points. Gears under 1000 or over 6300 rpm, or past the
+  // map's torque, are left out. Without the gear, a plain dot where the engine is.
+  static const double GR[6]={3.552,2.022,1.452,1.000,0.708,0.599};
+  int mx[7],my[7],mg[7],ml[7],n=0,bg=-1,cu=-1; double be=-1,ce=-1;      // ml: colour level, -1 grey, 5 white
+  if(en_ok&&en_rpm>=300){
+    if(en_ok>0&&en_gear&&en_nm>0){ double p=en_nm*en_rpm;
+      for(int g=1;g<=6;g++){ double rp=en_rpm*GR[g-1]/GR[en_gear-1], t=p/rp; if(g!=en_gear&&(rp<1000||rp>6300||t>EM_R*EM_NM))continue;
+        double e=em_eff_at(rp,t); mx[n]=em_x(rp); my[n]=em_y(t); mg[n]=g; ml[n]=g==en_gear?5:e<0?-1:eff_lv(e);
+        if(g==en_gear){ cu=n; ce=e; } else if(e>be){ be=e; bg=n; } n++; }
+      if(bg>=0&&ce>=0&&be<ce+0.02)bg=-1; }
+    else { mx[0]=em_x(en_rpm); my[0]=em_y(fmax(0,en_nm)); mg[0]=0; ml[0]=en_ok>0?5:-1; n=1; } }
+  int k=0; for(int m=0;m<n;m++){ mx[m]=mx[m]<EM_X+15?EM_X+15:mx[m]>EM_X+EM_C*EM_W-16?EM_X+EM_C*EM_W-16:mx[m];
+    my[m]=my[m]>EM_Y-15?EM_Y-15:my[m]<EM_Y-EM_R*EM_H+15?EM_Y-EM_R*EM_H+15:my[m];
+    k+=snprintf(b+k,sizeof b-k,"%d,%d,%d,%d%s;",mx[m]/3,my[m]/3,mg[m],ml[m],m==bg?"*":""); }
+  if(!n)strcpy(b,"-"); (void)cu;
+  if(redrawn||strcmp(b,em_key)){ snprintf(em_key,sizeof em_key,"%s",b);
+    for(int m=0;m<em_n;m++)em_cells_at(em_mx[m]-15,em_my[m]-15,em_mx[m]+16,em_my[m]+16);
+    for(int m=0;m<n;m++){ int x=mx[m],y=my[m];
+      if(!mg[m]){ disc(x,y,11,DARK0); disc(x,y,8,ml[m]==5?WHT:GRY); continue; }
+      disc(x,y,15,m==bg?WHT:DARK0); disc(x,y,12,ml[m]==5?WHT:ml[m]<0?GRY:lv_col(ml[m]));
+      char t[4]; snprintf(t,sizeof t,"%d",mg[m]); text_c(&FONT_SML,x,y+8,t,16); }
+    em_n=n; memcpy(em_mx,mx,sizeof mx); memcpy(em_my,my,sizeof my); }
   header(c); }
 static void fuel_draw(const Car*c){ char b[96],u[8],sub[48];
   if(fu_flip){ fu_flip=0; fuel_enter(); }
@@ -1146,7 +1167,7 @@ static void engine_update(const Car*c){ static double st=-1, lt=-1;
   double share=isnan(d.cpl)||d.cpl<COUPLING_ON?0:fmin(1,d.cpl/100.0)*COUPLING_SHARE, awd=roll?(pb-conv)*share*EN_AWD_LOSS:0;
   double dts=pb+pf>0?(conv+awd)/(pb+pf):0;
   double a=en_ok<=0?1:1-exp(-dt/EN_TAU);
-  en_eff+=(e-en_eff)*a; en_dt+=(dts-en_dt)*a; en_ok=1;
+  en_eff+=(e-en_eff)*a; en_dt+=(dts-en_dt)*a; en_ok=1; en_gear=roll&&d.gear>=1&&d.gear<=6?d.gear:0;
   if(dt>0&&d.nm>0){ int i=(int)(d.nm/EM_NM), j=(int)(d.rpm/EM_RPM); if(i>=EM_R)i=EM_R-1; if(j>=EM_C)j=EM_C-1;
     em_w[i][j]+=pb*dt; em_f[i][j]+=fk*dt; }
   if((lt<0||c->t-lt>=60)&&!*f_event){ lt=c->t;

@@ -145,6 +145,12 @@ engine's best is about 38%). Under it a map of rpm (500 a column, to 6500) and t
 cell is coloured by the efficiency measured there, dark until it has 60 kJ of fuel (a few seconds), and a dot shows
 where the engine is. The map is kept on the stick (`em` lines in `trips.txt`), so it fills in over drives. Idling
 reads 0% (no work at the crank); light throttle in town reads low; a steady 2000 rpm with some load reads best.
+Gears: while driving in a known gear (7E1 `22 1E12`), each gear is a numbered disc on the map where it would put
+the engine at this speed and power: rpm by the ratios (3.552, 2.022, 1.452, 1.000, 0.708, 0.599), torque by the same
+power over that rpm. Each disc is coloured by the map there (grey: not measured yet), the current gear white, and
+the best measured one ringed in white when it beats the current one by 2 points. Gears under 1000 or over 6300 rpm,
+or past the map's torque, are left out. It shows when a higher gear with more boost beats a lower one with less, for
+the paddles or M mode. Without the gear it is a plain dot.
 NO FUEL while the engine computer cuts fuel coasting in gear. Until 2026-12-14 this side was a pie, then a ring, of
 where the fuel goes (wheels, friction, enrichment, alternator, A/C, ...): too many estimates, too much to read.
 
