@@ -1398,7 +1398,7 @@ static void pt_draw(const Car*c){ char b[48],s[64],k[128];
 // rpm; a gear more than SH_UNDER hp under it (a boost cut) gets a thin line of its own in its colour. Each shift is a
 // white line from where it leaves gear g to where it lands in g+1, a tick down to its label. Peaks in the header.
 // Right: per gear the shift rpm ("+": still ahead at the highest rpm the next gear was seen at, so at least that) and
-// its peak boost, amber when 3 psi under the best gear's. The engine now: a dotted line at its rpm in its gear's colour,
+// its peak boost, amber when 3 psi under the best gear's. The engine now: a grey dotted line at its rpm,
 // up to the learned curve, with a red dot at its hp and a blue one at its lb-ft (live, any throttle).
 #define SH_PED 4.0             /* pedal points under its floored reading that still count as floored */
 #define SH_PFLOOR 75.0         /* the floored reading must reach this before anything is learned (part-throttle stays out; the owner expects about 93) */
@@ -1524,7 +1524,7 @@ static void sh_draw(const Car*c){ char k[64];
     char t[4]; snprintf(t,sizeof t,"%d",g+1); text(&FONT_MED,954,yb,t,235);
     if(*s){ text_r(&FONT_MED,1126,yb,s,r?235:110); if(al)text(&FONT_SML,1130,yb-14,"+",235); }
     if(cut)badge(&FONT_SML,1210,yb-5,ps,AMB,1); else text_r(&FONT_SML,1206,yb-5,ps,p!=NOVAL?220:110); }
-  // the engine now: a dotted line at its rpm, in its gear's colour, a dot on it for hp and one for lb-ft
+  // the engine now: a grey dotted line at its rpm, a dot on it for hp and one for lb-ft
   double rpm=pok(c,0x0C,2)?(c->pid[0x0C].b[0]*256+c->pid[0x0C].b[1])/4.0:NAN, nm=engine_nm(c,1), dt=c->t-sh_lt, kl=dt>0&&dt<1?fmin(1,dt/0.25):1;   // smoothed as HP AND TORQUE's dials
   int ok=c->have&&!isnan(rpm)&&rpm>=300; sh_lt=c->t;
   if(ok&&!isnan(nm)){ double v[2]={fmax(0,nm*rpm/7121),fmax(0,nm*0.737562)}; for(int d=0;d<2;d++)sh_lv[d]=sh_lhave?sh_lv[d]+(v[d]-sh_lv[d])*kl:v[d]; sh_lhave=1; }
@@ -1535,10 +1535,10 @@ static void sh_draw(const Car*c){ char k[64];
   int ytop=SH_Y0;                                    // the line reaches up to the learned curve (hp or lb-ft, the higher), or the dots
   if(x>=0){ double b=sh_best(rpm); if(b>=0){ int y=sh_y(fmax(b,b*5252/rpm)); if(y<ytop)ytop=y; }
     if(yh>=0){ if(yh<ytop)ytop=yh; if(yt<ytop)ytop=yt; } }
-  char mk[48]; snprintf(mk,sizeof mk,"%d|%d|%d|%d|%d",x,yh,yt,ytop,sh_gear);
+  char mk[48]; snprintf(mk,sizeof mk,"%d|%d|%d|%d",x,yh,yt,ytop);
   if(strcmp(mk,sh_mk)){ snprintf(sh_mk,sizeof sh_mk,"%s",mk);
     if(sh_cx>=0)sh_restore(sh_cx-SH_DOT,SH_Y0-SH_H,sh_cx+SH_DOT+1,SH_Y0+1); sh_cx=x;
-    if(x>=0){ Col gc=sh_gear?sh_col(sh_gear-1):GRY;
+    if(x>=0){ Col gc=GRY;
       for(int y=SH_Y0-6;y>ytop-6;y-=12){ int t=y<ytop?ytop:y; rect(x-1,t,3,y+6-t,gc); }    // dashes from the bottom up
       if(yh>=0){ disc(x,yt,SH_DOT,WHT); disc(x,yt,SH_DOT-2,SH_TQC); disc(x,yh,SH_DOT,WHT); disc(x,yh,SH_DOT-2,SH_HPC); } } }
   header(c); }

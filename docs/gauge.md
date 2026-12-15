@@ -112,7 +112,7 @@ The chart is drawn like a MazdaEdit virtual dyno: crank hp in red and lb-ft in b
 scale, from the best any gear made at each rpm. Their peaks sit on badges at the bottom right. A gear more than 8 hp
 under that curve (a boost cut) gets a thin line of its own in its colour. Each shift is a white line down from the
 curve at its rpm to a label (`2-3`), and a grey line to a dot in the next gear's colour where it lands. The
-engine now shows as a dotted line at its rpm, in its gear's colour, from the bottom up to the learned curve, with a
+engine now shows as a grey dotted line at its rpm, from the bottom up to the learned curve, with a
 red dot at its hp and a blue one at its lb-ft (live at any throttle, smoothed over 0.25 s like HP AND TORQUE). The
 page asks for rpm and torque as fast as the link allows while it shows. (Named SHIFT POINTS until 2026-12-15, when
 the rpm was only a mark under the chart; the first version plotted one line per gear against mph.) The table on the right gives each gear's shift rpm and its peak boost. A shift rpm with a `+` means the gear was
