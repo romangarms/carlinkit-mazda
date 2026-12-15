@@ -260,6 +260,7 @@ static int last_action; static void took(int a){ if(a){ act(a); last_action=a; }
 EXPORT(sim_input) void sim_input(int code){ screen_input(code); took(screen_action()); }
 EXPORT(sim_action) int sim_action(void){ int a=last_action; last_action=0; return a; }      // what the screen asked the platform to do, if anything
 EXPORT(sim_name) const char*sim_name(void){ return screen_name(); }
+EXPORT(sim_fps) int sim_fps(void){ int f=screen_setting("fps"); return f>=10&&f<=30?f:20; }   // the page runs at the dongle's frame rate (gauge.c fps_apply)
 
 // what the screen asks the car for, as text for the page: "BOOST SET, 0C 0D 10 ABOUT 5/S, 01 ABOUT 1/S"
 static char wants[900]; EXPORT(sim_wants) const char*sim_wants(void){ return wants; }

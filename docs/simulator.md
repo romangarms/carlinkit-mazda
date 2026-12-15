@@ -107,9 +107,10 @@ heavy boost, with friction on top, so FUEL's engine map shows a spread of colour
 
 ## What differs from the car
 
-- **Speed.** The dongle encodes about 10 frames a second and a full-screen change costs far more than a
-  small one (docs/testing.md). The simulator runs at 10 by default; anything that redraws the whole screen
-  every frame will look fine here and crawl in the car.
+- **Speed.** The simulator runs at the frame rate set in SETTINGS > FRAME RATE (20 by default), as the dongle
+  does. The dongle holds that only while few blocks change: a still frame costs it 13 ms to encode, a full-screen
+  change far more (docs/gauge.md). Anything that redraws the whole screen every frame will look fine here and
+  crawl in the car.
 - **Inputs.** Screens get the knob, press, Back, tilt, Home, NAV and MEDIA. Call answer/decline, track skip
   and the talk button always go to the phone; holding call-decline toggles CarPlay. Tilt right and tilt up (112, 113) are assumed codes: only left (111) and down (114)
   have been seen in a log. The menus work with the knob alone (turn, press, Back), so they do not depend on them.
