@@ -30,7 +30,7 @@ the top right for OBD readings per second, shown only in developer mode; why the
 about every 2 s while a screen other than BOOST shows (`W_TEMPS`). Colours, F, with 3 F of give so a value on a
 limit does not flicker (`TLIM` in `tools/screens.c`):
 
-| | Blue (too cold for a full-boost pull) | Grey (ready; all grey = go) | Amber (getting warm) | Red (stop) |
+| | Blue on BOOST, dim in the header (too cold for a full-boost pull) | Grey (ready; all grey = go) | Amber (getting warm; red in the header) | Red (stop) |
 |---|---|---|---|---|
 | Coolant | under 160 (the thermostat opens about 180-195) | | from 220 (the cluster's needle starts to move) | from 235 |
 | Oil | under 170 | | from 250 | from 270 |
@@ -176,7 +176,7 @@ bands (40-50, 50-60, 60-70, 70-80, 80+ mph; under 40 is not counted). What the c
 round its legend square (DRIVETRAIN too while it costs 3% or more) and a white bar under the speed band.
 
 Right, now: ENGINE EFFICIENCY, the crank's power (`01 62` x `01 63` x rpm) over the fuel's (`01 9D` with `FUEL_CAL`,
-x 43.4 kJ/g), smoothed over 1 s, on a badge. Colours run in whole points from red at 8% through amber (16%), yellow (22%) and
+x 43.4 kJ/g), smoothed over 1 s, on a badge. Colours run in whole points from red at 8% through amber (16%), olive (22%) and
 light green (28%) to green from 34% (this engine's best is about 38%); until 2026-12-14 they were five 6-point bands,
 which painted most cruising cells the same. Under it a map of rpm (500 a column, to 6500) and torque (40 lb-ft a row, to 320): each
 cell is coloured by the efficiency measured there, dark until it has 60 kJ of fuel (a few seconds), and a dot shows
@@ -262,7 +262,7 @@ ahead of the rear diff decides how much torque goes back. Shafts move as on an e
 transmission whenever the engine runs (a fresh rpm over 300; the engine-off rpm is not kept); down to the prop shaft,
 forward to the front wheels and back to the coupling whenever the car moves in gear (not in N or P); past the coupling to the rear wheels only while it is at 10% or more (`COUPLING_ON`; below that
 the rear counts as not driven: i-ACTIV keeps a small preload, 3% cruising in logs/car57).
-Green driving, blue and backwards when engine braking. Icons: engine, a gear for the transmission, the converter
+Mazda red driving (green until 2026-12-15), blue and backwards when engine braking. Icons, as outlines: engine, a gear for the transmission, the converter
 (a cross through it when locked), the coupling's clutch plates (pressed together from 10%), both diffs.
 
 | Box | Value | Request |
@@ -298,8 +298,8 @@ The real 2.5T intake, which the picture simplifies: air filter and MAF/IAT No.1 
 sensor and boost air temperature (compressor outlet, `0520`) -> throttle -> intake manifold
 with the water-cooled intercooler built in -> IAT No.2 (`01 68` sensor 2, intercooler out) -> engine. The picture
 keeps a front intercooler ahead of the throttle because that fits the screen; the order of the readings is what matters.
-- The turbo's wheel turns green while there is boost (`01 87` minus `01 33`); in vacuum it stands still. The boost badge is green to 18 psi,
-  amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), red above.
+- The turbo's wheel turns red while there is boost (`01 87` minus `01 33`); in vacuum it stands still. The boost badge is red to 18 psi,
+  amber from 18 to 21 (stock peaks about 17; this car's tune reaches 21), white above. BOOST's bar is red to 18, amber, white past 22.
 - Throttle: opening `01 11` (the plate turns with it, the % beside it). PRE-THROTTLE (7E0 `22 0496`, the pressure
   before the throttle) was removed on 2026-12-14: it read like boost plus a little and told the owner nothing.
 - Engine torque and hp, catalyst `01 3C`, coolant `01 05`, fan duty `22 03B9` (answers on the CX-5).

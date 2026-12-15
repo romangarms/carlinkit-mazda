@@ -172,6 +172,11 @@ Kept because the dead ends save time.
     arc; the pane shows a live preview of the selected app. SETTINGS and RADAR's detector page drill down, each setting
     with a picture that follows its value (Mazda draws a sun for headlight sensitivity) and one sentence of at most
     two lines. A new screen dips through black; new pane content fades in. The data screens keep their own look for now.
+46. **The apps in the same skin (2026-12-15)**: the owner liked the apps' layouts, so they kept them and changed only the
+    look: Source Sans in place of DejaVu Bold at the same cap height, sentence case through `mz()` as text is drawn,
+    corners of 4 px, the menus' header, outline icons on Drivetrain. All-white for "normal" was tried first and lost
+    cues the screens need (the drivetrain's flow, tire colours), so green stayed for good states and Mazda red marks
+    what is working now (drivetrain flow, boost); blue is left for cold and vacuum.
 
 ## Open questions
 
