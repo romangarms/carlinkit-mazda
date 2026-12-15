@@ -179,43 +179,8 @@ static void hdr_icons(int k,int cx,int cy,Col c,Col bg){   // bg: what the holes
   else if(k==T_TRANS){ for(int i=0;i<8;i++){ double a=i*M_PI/4; rect(cx+(int)(11*cos(a))-3,cy+(int)(11*sin(a))-3,7,7,c); } disc(cx,cy,10,c); disc(cx,cy,4,bg); }
   else { rect(cx-13,cy-9,26,19,c); for(int i=0;i<4;i++)rect(cx-9+i*6,cy-6,2,13,bg); } }
 
-// ---------------------------------------------------------------- fades
-// A new screen (another app, or another level of a menu) dips through black: the old picture at half brightness, then
-// black, then the new at 35% and 70%, one frame each. When a list's selection moves to another row in view, the
-// two rows cross-fade over two frames (the old picture is kept at the turn, by screen_input); a scroll, the arc and
-// the pane just change. The screens keep drawing their true picture: screen_draw puts it back (from FD_NEW) before they draw and
-// writes the dimmed copy over it after. Only blocks lit in either picture are marked, so black costs the encoder
-// nothing. Any input jumps to the end.
-#define FD_SZ (W*H*3/2)
 #define PANE_X 716                     /* the menus' pane (see the list below) */
 #define PANE_Y 70
-static uint8_t FD_OLD[FD_SZ], FD_NEW[FD_SZ];
-static int fd_on, fd_full, fd_i, fd_n, fd_req, fd_from, fd_old, fd_y0, fd_y1;   // fd_req: asked for this frame, 1 a selection, 2 the whole screen; fd_old: FD_OLD holds the picture before this input
-static const double FD_KF[]={.5,0,.35,.7,1}, FD_KS[]={.33,.67,1};
-static void planes_get(uint8_t*b){ memcpy(b,Y,W*H); memcpy(b+W*H,U,W*H/4); memcpy(b+W*H*5/4,V,W*H/4); }
-static void planes_put(const uint8_t*b){ memcpy(Y,b,W*H); memcpy(U,b+W*H,W*H/4); memcpy(V,b+W*H*5/4,W*H/4); }
-static void fade_full(void){ if(fd_req==2)return; planes_get(FD_OLD); fd_from=fd_on&&fd_full?1:0; fd_req=2; }   // during a dip: straight to black
-static void fade_snap(void){ planes_get(FD_OLD); fd_old=1; }          // before an input that may move a selection
-static void fade_sel(int y0,int y1){ if(fd_old&&!fd_req&&!(fd_on&&fd_full)){ fd_req=1; fd_y0=y0/16*16; fd_y1=(y1+15)/16*16; } }
-static int fd_lit(const uint8_t*b,int bx,int by){                // a 16x16 block not plain black
-  for(int j=0;j<16;j++){ const uint8_t*p=b+(by*16+j)*W+bx*16; for(int i=0;i<16;i++)if(p[i]>18)return 1; }
-  for(int j=0;j<8;j++){ const uint8_t*u=b+W*H+(by*8+j)*(W/2)+bx*8,*v=b+W*H*5/4+(by*8+j)*(W/2)+bx*8;
-    for(int i=0;i<8;i++)if(u[i]<126||u[i]>130||v[i]<126||v[i]>130)return 1; }
-  return 0; }
-static void fade_after(void){ int x0=0,y0=0,x1=W,y1=H;
-  if(fd_req==2){ fd_on=1; fd_full=1; fd_n=5; fd_i=fd_from; } else if(fd_req==1){ fd_on=1; fd_full=0; fd_n=3; fd_i=0; }
-  fd_req=0; fd_old=0; if(!fd_on)return;
-  planes_get(FD_NEW);
-  if(fd_full){ double k=FD_KF[fd_i]; const uint8_t*src=fd_i<2?FD_OLD:FD_NEW;     // a dip: one picture, dimmed
-    if(k<1){ for(int i=0;i<W*H;i++)Y[i]=(uint8_t)(16+(src[i]-16)*k);
-      for(int i=0;i<W*H/4;i++){ U[i]=(uint8_t)(128+(src[W*H+i]-128)*k); V[i]=(uint8_t)(128+(src[W*H*5/4+i]-128)*k); } }
-    for(int by=0;by<H/16;by++)for(int bx=0;bx<W/16;bx++)if(fd_lit(FD_NEW,bx,by)||fd_lit(FD_OLD,bx,by))dirty[by*(W/16)+bx]=1; }
-  else { double k=FD_KS[fd_i]; x0=128; x1=704; y0=fd_y0; y1=fd_y1;            // a selection: the old rows into the new, the list only
-    if(k<1){ for(int y=y0;y<y1;y++)for(int x=x0;x<x1;x++){ int o=y*W+x; Y[o]=(uint8_t)(FD_OLD[o]+(FD_NEW[o]-FD_OLD[o])*k); }
-      for(int y=y0/2;y<y1/2;y++)for(int x=x0/2;x<x1/2;x++){ int o=y*(W/2)+x, u=W*H+o, v=W*H*5/4+o;
-        U[o]=(uint8_t)(FD_OLD[u]+(FD_NEW[u]-FD_OLD[u])*k); V[o]=(uint8_t)(FD_OLD[v]+(FD_NEW[v]-FD_OLD[v])*k); } }
-    for(int by=y0/16;by<y1/16;by++)for(int bx=x0/16;bx<x1/16;bx++)dirty[by*(W/16)+bx]=1; }
-  if(++fd_i>=fd_n)fd_on=0; }
 
 // ---------------------------------------------------------------- the menus' look: Home, folders, SETTINGS, RADAR's detector page
 // Mazda Connect's look: black, white and grey text in Source Sans 3 (font_ui.h), red for accents, a list on the left in
@@ -325,7 +290,7 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
 typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum; } LsRow;   // vlum: the value's luma (0: grey, white when selected)
 static double ls_arcx(double y){ double d=y-LS_CY; return LS_X+sqrt((double)LS_R*LS_R-d*d); }
-static void ls_frame(const char*title){ fade_full(); rect(0,0,W,H,BLK); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
+static void ls_frame(const char*title){ rect(0,0,W,H,BLK); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
   int x1=(int)ls_arcx(86)-4; for(int x=LS_X-10;x<x1;x+=4)rect(x,86,4,2,grey(106-(106*(x-LS_X+10))/(x1-LS_X+10))); }
 static void ls_arc(int top,int n){ aa_arc(LS_X,LS_CY,LS_R,7,-LS_A,LS_A,BLK); aa_arc(LS_X,LS_CY,LS_R,2,-LS_A,LS_A,MGRY);
   if(n>LS_VIS){ double f0=(double)top/n, f1=(double)(top+LS_VIS)/n; aa_arc(LS_X,LS_CY,LS_R,4,-LS_A+2*LS_A*f0,-LS_A+2*LS_A*f1,MRED); } }
@@ -341,7 +306,6 @@ static void ls_band(int y,int x1,int edit){ int x0=LS_X-14, w=x1-x0;
   for(int x=x0;x<x1;x+=6){ double t=(double)(x-x0)/w, u=t<.65?t/.65:(t-.65)/.35;
     Col c=t<.65?rgb((int)(224-28*u),(int)(69-19*u),(int)(60-17*u)):rgb((int)(196*(1-u)),(int)(50*(1-u)),(int)(43*(1-u)));
     rect(x,y+LS_RH-8,x+6>x1?x1-x:6,2,c); } }
-static void ls_moved(int va,int vb){ if(va<0||vb<0||va==vb)return; int a=va<vb?va:vb, b=va<vb?vb:va; fade_sel(LS_TOP+a*LS_RH,LS_TOP+(b+1)*LS_RH); }   // the selection went from row va to vb
 static int ls_right(int v){ int y=LS_TOP+v*LS_RH; return (int)fmin(ls_arcx(y),ls_arcx(y+LS_RH))-8; }   // row v's right end, clear of the arc
 static void ls_row(int v,const LsRow*r,int sel,int edit){ int y=LS_TOP+v*LS_RH, xr=ls_right(v), cy=y+LS_RH/2-3;
   rect(LS_X-14,y,xr+3-(LS_X-14),LS_RH,BLK);
@@ -1978,7 +1942,7 @@ static const char*const ST_SAY[]={"What our screens show, and how smoothly they 
                                   "Remote access and developer tools.","The Radenso DS1 radar detector."};
 #define ST_NT (set_dev()?4:3)                                  // the Radar section only in developer mode
 static int st_lvl, st_tab, st_sel, st_top, st_edit;            // st_lvl 0: the sections, 1: a section's settings
-static char st_k[LS_VIS][64], st_kp[64], st_kf[32]; static int st_kfr=-1, st_vs=-1;   // what each row, the pane and the frame (level, section) show; st_kfr: the top row drawn, -1 all
+static char st_k[LS_VIS][64], st_kp[64], st_kf[32]; static int st_kfr=-1;   // what each row, the pane and the frame (level, section) show; st_kfr: the top row drawn, -1 all
 static int st_rows(int t,int*o){ int n=0; for(int i=0;i<NSET;i++)if(SET[i].shown==t+1)o[n++]=i; return n; }
 static void st_follow(void){ if(st_sel<st_top)st_top=st_sel; if(st_sel>=st_top+LS_VIS)st_top=st_sel-LS_VIS+1; }
 static void settings_enter(void){ set_defaults(); st_edit=0; if(st_tab>=ST_NT){ st_tab=ST_NT-1; st_sel=st_top=0; } st_kfr=-1; }
@@ -2028,21 +1992,19 @@ static void set_pic(int i){ const char*k=SET[i].key; int on=set_val[i]; char b[3
   else line_icon(ST_IC[SET[i].shown-1],PX,210,130,2.6,grey(230)); }
 static void settings_draw(const Car*c){ int o[NSET], n=st_rows(st_tab,o); char k[64];
   if(st_lvl==0){ snprintf(k,sizeof k,"0|%d",ST_NT);
-    if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame("Settings"); ls_arc(0,ST_NT); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; strcpy(st_kf,k); st_kfr=0; st_kp[0]=0; st_vs=-1; }
+    if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame("Settings"); ls_arc(0,ST_NT); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; strcpy(st_kf,k); st_kfr=0; st_kp[0]=0; }
     for(int v=0;v<LS_VIS;v++){ snprintf(k,sizeof k,"%d|%d",v<ST_NT,v==st_tab); if(!strcmp(k,st_k[v]))continue; strcpy(st_k[v],k);
       if(v>=ST_NT){ ls_row(v,0,0,0); continue; } LsRow r={ST_TABS[v],ST_IC[v],LR_MORE}; ls_row(v,&r,v==st_tab,0); }
-    ls_moved(st_vs,st_tab); st_vs=st_tab;
     snprintf(k,sizeof k,"S%d",st_tab); if(strcmp(k,st_kp)){ strcpy(st_kp,k); pane_clear(); line_icon(ST_IC[st_tab],PX,210,130,2.6,grey(230)); pane_say(ST_SAY[st_tab],372,176); }
     hdr_ui(c); return; }
   snprintf(k,sizeof k,"1|%d|%d",st_tab,n);
-  if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame(ST_TABS[st_tab]); strcpy(st_kf,k); st_kfr=-2; st_kp[0]=0; st_vs=-1; }
-  if(st_kfr!=st_top){ st_vs=-1; st_kfr=st_top; ls_arc(st_top,n); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; }                      // a scroll: every row again
+  if(st_kfr==-1||strcmp(k,st_kf)){ ls_frame(ST_TABS[st_tab]); strcpy(st_kf,k); st_kfr=-2; st_kp[0]=0; }
+  if(st_kfr!=st_top){ st_kfr=st_top; ls_arc(st_top,n); for(int v=0;v<LS_VIS;v++)st_k[v][0]=0; }                      // a scroll: every row again
   for(int v=0;v<LS_VIS;v++){ int r=st_top+v;
     if(r>=n){ if(st_k[v][0]!='-'){ strcpy(st_k[v],"-"); ls_row(v,0,0,0); } continue; }
     int i=o[r], sel=r==st_sel, ed=sel&&st_edit; snprintf(k,sizeof k,"%d|%d|%d|%d",i,set_val[i],sel,ed); if(!strcmp(k,st_k[v]))continue; strcpy(st_k[v],k);
     LsRow w={SET[i].label,LI_NONE,SET[i].ch?LR_VALUE:LR_CHECK,set_val[i]}; if(SET[i].ch)snprintf(w.val,sizeof w.val,"%d",set_val[i]);
     ls_row(v,&w,sel,ed); }
-  ls_moved(st_vs,st_sel-st_top); st_vs=st_sel-st_top;
   if(n){ int i=o[st_sel], nx=!SET[i].live&&set_val[i]!=set_boot[i];
     snprintf(k,sizeof k,"P%d|%d|%d|%d",i,set_val[i],st_edit,nx);
     if(strcmp(k,st_kp)){ strcpy(st_kp,k); pane_clear(); set_pic(i); pane_say(SET[i].desc,388,176);
@@ -2175,7 +2137,7 @@ static const char*const DS_TSAY[]={"How loud the DS1 is, and when it quiets itse
 static const int DS_T0[]={0,6,12,15,20,DS_N};                                   // section t is DSS[DS_T0[t]] .. DSS[DS_T0[t+1]-1]
 #define DS_NT 5
 static int ds_lvl, ds_tab, ds_sel, ds_top, ds_edit, ds_ev, ds_armed=-1, ds_req_n, ds_req_v, ds_want[DS_N]; static double ds_want_t[DS_N];
-static char ds_k[LS_VIS][96], ds_kp[128], ds_kf[32]; static int ds_vs=-1;                             // what each row, the pane and the frame show
+static char ds_k[LS_VIS][96], ds_kp[128], ds_kf[32];                             // what each row, the pane and the frame show
 static int ra_page;                                                // 0 ALERTS, 1 DETECTOR
 void screen_radar_setting(int*num,int*val){ *num=ds_req_n; *val=ds_req_v; }
 static int ds_val(const Car*c,int i){ int n=DSS[i].num; return n>=0&&n<c->ds1_set_n?c->ds1_set[n]:-1; }
@@ -2260,18 +2222,17 @@ static void ds_draw(const Car*c){ char v[32], k[128]; int on=c->ds1==DS1_CONNECT
   if(ds_edit==-1){ const DsSet*d=&DSS[ds_sel]; int cur=ds_val(c,ds_sel); ds_edit=0;
     if(on&&cur>=0){ if(d->kind==DK_BOOL)ds_write(ds_sel,!cur); else { ds_edit=1; ds_ev=cur<d->lo?d->lo:cur>d->hi?d->hi:cur; } } }
   if(ds_lvl==0){
-    if(strcmp(ds_kf,"0")){ strcpy(ds_kf,"0"); ls_frame("Detector"); ls_arc(0,DS_NT); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; ds_kp[0]=0; ds_vs=-1; }
+    if(strcmp(ds_kf,"0")){ strcpy(ds_kf,"0"); ls_frame("Detector"); ls_arc(0,DS_NT); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; ds_kp[0]=0; }
     for(int r=0;r<LS_VIS;r++){ snprintf(k,sizeof k,"%d|%d",r<DS_NT,r==ds_tab); if(!strcmp(k,ds_k[r]))continue; strcpy(ds_k[r],k);
       if(r>=DS_NT){ ls_row(r,0,0,0); continue; } LsRow w={DS_TABS[r],DS_IC[r],LR_MORE}; ls_row(r,&w,r==ds_tab,0); }
-    ls_moved(ds_vs,ds_tab); ds_vs=ds_tab;
     snprintf(k,sizeof k,"S%d|%d",ds_tab,on);
     if(strcmp(k,ds_kp)){ strcpy(ds_kp,k); pane_clear(); line_icon(DS_IC[ds_tab],PX,210,130,2.6,grey(230)); pane_say(DS_TSAY[ds_tab],372,176);
       if(!on){ rect(PX-112,446,8,8,MRED); text_c(&FONT_TXT,PX,458,"DS1 not connected",230); } }
     return; }
   int t0=DS_T0[ds_tab], n=DS_T0[ds_tab+1]-t0; ds_follow();
   static int ds_topdrawn=-1; snprintf(k,sizeof k,"1|%d",ds_tab);
-  if(strcmp(k,ds_kf)){ strcpy(ds_kf,k); ls_frame(DS_TABS[ds_tab]); ds_topdrawn=-1; ds_kp[0]=0; ds_vs=-1; }
-  if(ds_topdrawn!=ds_top){ ds_vs=-1; ds_topdrawn=ds_top; ls_arc(ds_top,n); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; }                 // a scroll: every row again
+  if(strcmp(k,ds_kf)){ strcpy(ds_kf,k); ls_frame(DS_TABS[ds_tab]); ds_topdrawn=-1; ds_kp[0]=0; }
+  if(ds_topdrawn!=ds_top){ ds_topdrawn=ds_top; ls_arc(ds_top,n); for(int r=0;r<LS_VIS;r++)ds_k[r][0]=0; }                 // a scroll: every row again
   int shown_sel=-1, pend_sel=0;
   for(int r=0;r<LS_VIS;r++){ int i=t0+ds_top+r;
     if(ds_top+r>=n){ if(ds_k[r][0]!='-'){ strcpy(ds_k[r],"-"); ls_row(r,0,0,0); } continue; }
@@ -2284,7 +2245,6 @@ static void ds_draw(const Car*c){ char v[32], k[128]; int on=c->ds1==DS1_CONNECT
     else ds_show(d,val,w.val,sizeof w.val);
     snprintf(k,sizeof k,"%d|%d|%d|%d|%d|%s",i,sel,ed,w.kind,w.on,w.val); if(!strcmp(k,ds_k[r]))continue; strcpy(ds_k[r],k);
     ls_row(r,&w,sel,ed); }
-  ls_moved(ds_vs,ds_sel-t0-ds_top); ds_vs=ds_sel-t0-ds_top;
   const DsSet*d=&DSS[ds_sel]; int nl=0; for(int j=0;j<sp_n;j++)nl+=sp[j].locked;
   snprintf(k,sizeof k,"P%d|%d|%d|%d|%d|%d|%d|%d",ds_sel,shown_sel,ds_edit,pend_sel,on,ds_armed==ds_sel,sp_n,nl);
   if(strcmp(k,ds_kp)){ strcpy(ds_kp,k); pane_clear(); ds_pic(ds_sel,shown_sel);
@@ -2632,7 +2592,7 @@ static void menu_enter(void){ ls_frame(APPS[cur].label); mn_sel=mn_top=mn_n=mn_p
 static void menu_draw(const Car*c){ int k[NAPPS],n=kids(cur,k), s=slot(cur,msel[cur]), top=mtop[cur];
   if(s<top)top=s; if(s>=top+LS_VIS)top=s-LS_VIS+1; if(top>n-LS_VIS)top=n-LS_VIS; if(top<0)top=0; mtop[cur]=top;
   if(top!=mn_top||n!=mn_n){ for(int i=top;i<top+LS_VIS;i++)menu_row(k,n,i,s,top); ls_arc(top,n); }
-  else if(s!=mn_sel){ menu_row(k,n,mn_sel,s,top); menu_row(k,n,s,s,top); ls_moved(mn_sel-top,s-top); }
+  else if(s!=mn_sel){ menu_row(k,n,mn_sel,s,top); menu_row(k,n,s,s,top); }
   mn_sel=s; mn_top=top; mn_n=n;
   int a=n?k[s]:-1;
   if(a!=mn_pane){ mn_pane=a; pane_clear();
@@ -2669,9 +2629,6 @@ int screen_doom_in(DoomIn*in,int shown){ int on=shown&&cur==A_DOOM;
 const char*screen_name(void){ return APPS[cur].name; }
 int screen_select(const char*name){ for(int i=0;i<NAPPS;i++)if(!strcmp(APPS[i].name,name)&&APPS[i].kind!=ACTION){ go(i); return 1; } return 0; }
 void screen_input(int code){
-  if(fd_on&&code!=IN_RELEASE)fd_i=fd_n-1;                                // a fade ends at once: the next frame is the true picture
-  if((code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN)&&(APPS[cur].kind==MENU||cur==A_SETTINGS||(cur==A_RADAR&&ra_page==1)))
-    fade_snap();                                                         // the picture before a list's selection may move
   if(code==IN_EJECT){ if(cur!=A_EJECT)go(A_EJECT); else { ej_on=1; pending_action=ACT_EJECT; } return; }   // Back held 5 s
   if(code==IN_RELEASE&&eat_release){ eat_release=0; return; }       // the release of the press that opened this screen
   if(code==IN_PRESS)eat_release=0;
@@ -2731,9 +2688,7 @@ static void sb_after(const Car*c){ int start=0;
   else sb_copy(sb_over,1); }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   hdr_temps=cur!=A_BOOST||bs_page;
-  if(fd_on)planes_put(FD_NEW);                                           // a fade: the true picture back to draw on
   sb_before();
-  if(!entered){ fade_full(); if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
+  if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car);
-  sb_after(car);
-  fade_after(); }
+  sb_after(car); }

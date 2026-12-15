@@ -177,6 +177,9 @@ Kept because the dead ends save time.
     corners of 4 px, the menus' header, outline icons on Drivetrain. All-white for "normal" was tried first and lost
     cues the screens need (the drivetrain's flow, tire colours), so green stayed for good states and Mazda red marks
     what is working now (drivetrain flow, boost); blue is left for cold and vacuum.
+47. **No fades (2026-12-15)**: screen changes dipped through black and the list's selection cross-faded, a few frames
+    each, done once in `screen_draw` with two frame copies (1.8 MB). At 20 fps on the dongle they looked slow and
+    stuttery in the car, so they were taken out; everything changes at once.
 
 ## Open questions
 
