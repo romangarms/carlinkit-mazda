@@ -2479,25 +2479,59 @@ static void accel_draw(const Car*c){ char b[48];
 static char pv_k[64];
 static double pv_ang(double v,double lo,double hi){ if(v<lo)v=lo; if(v>hi)v=hi; return .75*M_PI+1.5*M_PI*(v-lo)/(hi-lo); }   // a 270 degree dial
 // BOOST: a ring as on Mazda's cluster: the value lit along it with a dot at its end, the number alone in the middle.
-// -10 to 25 psi (the tune reaches 24); red from 17, this car's stock peak; a long white mark at 0
+// -10 to 25 psi (the tune reaches 24); red from 17, this car's stock peak; a long white mark at 0.
+// The ring's pixels are worked out once (rg_build): where each lies along the dial, 0-65535, and how much of it the
+// 8 px stroke covers. A new value repaints only the pixels between the old value and the new (and round the dot),
+// with no trig, and only their blocks go to the encoder; a full ring of anti-aliased arcs cost ~1 ms a frame even
+// on a PC, far more on the dongle.
+#define BR_CX PX
+#define BR_CY 250
+#define BR_R 128
+#define BR_LO (-10.0)
+#define BR_HI 25.0
+#define BR_WARN 17.0
+#define RG_MAX 20000
+typedef struct { int o; uint16_t pos; uint8_t cov; } RingPx;            // o: y*W+x
+static RingPx rg[RG_MAX]; static int rg_n=-1;
+static int rg_cmp(const void*a,const void*b){ return (int)((const RingPx*)a)->pos-(int)((const RingPx*)b)->pos; }
+static int rg_pos(double v){ return (int)((pv_ang(v,BR_LO,BR_HI)-.75*M_PI)/(1.5*M_PI)*65535+.5); }
+static void rg_build(void){ rg_n=0;                                     // every pixel within 13 px of the circle, on the dial's 270 degrees
+  for(int y=BR_CY-BR_R-14;y<=BR_CY+BR_R+14;y++)for(int x=BR_CX-BR_R-14;x<=BR_CX+BR_R+14;x++){
+    double dx=x+.5-BR_CX, dy=y+.5-BR_CY, d=fabs(sqrt(dx*dx+dy*dy)-BR_R); if(d>13.5||rg_n>=RG_MAX)continue;
+    double a=atan2(dy,dx); while(a<.75*M_PI)a+=2*M_PI; if(a>2.25*M_PI)continue;
+    rg[rg_n].o=y*W+x; rg[rg_n].pos=(uint16_t)((a-.75*M_PI)/(1.5*M_PI)*65535+.5); rg[rg_n].cov=(uint8_t)cov(4.5-d); rg_n++; }
+  qsort(rg,rg_n,sizeof*rg,rg_cmp); }
+static double br_v; static int br_have;                                 // the value the ring shows
+// repaint the ring's pixels from pos p0 to p1: lit from 0 to the value (white, red from 17; grey below 0), else the
+// track (dark grey, dark red from 17); black off the stroke
+static void rg_paint(int p0,int p1){ if(p0<0)p0=0; if(p1>65535)p1=65535; if(p1<p0)return;
+  int pz=rg_pos(0), pv=rg_pos(br_v), pw=rg_pos(BR_WARN), lo=br_v>=0?pz:pv, hi=br_v>=0?pv:pz;
+  Col fill=br_v>=BR_WARN?MRED:br_v>=0?grey(232):grey(138), track=rgb(38,38,40), warn=rgb(74,28,26);
+  int i=0, j=rg_n; while(i<j){ int m=(i+j)/2; if(rg[m].pos<p0)i=m+1; else j=m; }        // the first at p0
+  for(;i<rg_n&&rg[i].pos<=p1;i++){ const RingPx*q=&rg[i]; int x=q->o%W, y=q->o/W;
+    Col c=br_have&&q->pos>=lo&&q->pos<=hi?fill:q->pos>=pw?warn:track;
+    uint8_t yv=(uint8_t)(16+(c.y-16)*q->cov/255); Y[q->o]=yv; BGY[q->o]=yv; dirty[(y/16)*(W/16)+x/16]=1;
+    if(!(x&1)&&!(y&1)){ int o=(y/2)*(W/2)+x/2; U[o]=(uint8_t)(128+(c.u-128)*q->cov/255); V[o]=(uint8_t)(128+(c.v-128)*q->cov/255); } }
+  if(pz>=p0-1400&&pz<=p1+1400){ double z=pv_ang(0,BR_LO,BR_HI); aa_line(BR_CX+(BR_R-11)*cos(z),BR_CY+(BR_R-11)*sin(z),BR_CX+(BR_R+11)*cos(z),BR_CY+(BR_R+11)*sin(z),3,grey(230)); } }   // 0: boost from here
 static int pw_boost(uint8_t*want,uint8_t*xw){ (void)want; (void)xw; return W_BOOST; }
-static void pv_boost(const Car*c,int full){ const double cx=PX,cy=250,r=128,lo=-10,hi=25,warn=17; char b[16],k[32];
-  if(full){ pv_k[0]=0;
-    for(int p=-10;p<=25;p+=5){ double a=pv_ang(p,lo,hi); aa_line(cx+(r+17)*cos(a),cy+(r+17)*sin(a),cx+(r+23)*cos(a),cy+(r+23)*sin(a),2,grey(106)); }
+static void pv_boost(const Car*c,int full){ const double cx=BR_CX,cy=BR_CY,r=BR_R; char b[16],k[32];
+  #define DOTW 1400                                                    /* the dot's half width (12 px) in pos units */
+  double v=round(c->boost_psi*10)/10; int have=c->have, ov=rg_pos(br_v), ohave=br_have, ofill=br_v>=BR_WARN?2:br_v>=0;
+  if(full){ pv_k[0]=0; if(rg_n<0)rg_build();
+    for(int p=-10;p<=25;p+=5){ double a=pv_ang(p,BR_LO,BR_HI); aa_line(cx+(r+17)*cos(a),cy+(r+17)*sin(a),cx+(r+23)*cos(a),cy+(r+23)*sin(a),2,grey(106)); }
     static const int LB[]={-10,0,10,17,25};
-    for(int i=0;i<5;i++){ double a=pv_ang(LB[i],lo,hi); snprintf(b,sizeof b,"%d",LB[i]); text_c(&FONT_TXT,(int)(cx+(r+46)*cos(a)),(int)(cy+(r+46)*sin(a))+9,b,LB[i]==17?190:122); }
-    { double a=pv_ang(warn,lo,hi); aa_line(cx+(r+16)*cos(a),cy+(r+16)*sin(a),cx+(r+26)*cos(a),cy+(r+26)*sin(a),3,MRED); }
+    for(int i=0;i<5;i++){ double a=pv_ang(LB[i],BR_LO,BR_HI); snprintf(b,sizeof b,"%d",LB[i]); text_c(&FONT_TXT,(int)(cx+(r+46)*cos(a)),(int)(cy+(r+46)*sin(a))+9,b,LB[i]==17?190:122); }
+    { double a=pv_ang(BR_WARN,BR_LO,BR_HI); aa_line(cx+(r+16)*cos(a),cy+(r+16)*sin(a),cx+(r+26)*cos(a),cy+(r+26)*sin(a),3,MRED); }
     text_c(&FONT_TXT,(int)cx,(int)cy+52,"psi boost",154); }
-  double v=round(c->boost_psi*10)/10; snprintf(k,sizeof k,"%.1f",c->have?v:-99);
-  if(!strcmp(k,pv_k))return; strcpy(pv_k,k);
-  aa_arc(cx,cy,r,26,.75*M_PI,2.25*M_PI,BLK);
-  aa_arc(cx,cy,r,8,.75*M_PI,2.25*M_PI,rgb(38,38,40)); aa_arc(cx,cy,r,8,pv_ang(warn,lo,hi),2.25*M_PI,rgb(74,28,26));
-  { double z=pv_ang(0,lo,hi); aa_line(cx+(r-11)*cos(z),cy+(r-11)*sin(z),cx+(r+11)*cos(z),cy+(r+11)*sin(z),3,grey(230)); }   // 0: boost from here
-  if(c->have){ double z=pv_ang(0,lo,hi), a=pv_ang(v,lo,hi); Col col=v>=warn?MRED:grey(232);
-    if(v>=0)aa_arc(cx,cy,r,8,z,a,col); else aa_arc(cx,cy,r,8,a,z,grey(138));
-    aa_dot(cx+r*cos(a),cy+r*sin(a),11,BLK); aa_dot(cx+r*cos(a),cy+r*sin(a),8,v>=warn?MREDH:grey(255)); }
-  if(c->have)snprintf(b,sizeof b,"%.1f",v); else strcpy(b,"--");
-  rect((int)cx-98,(int)cy-48,196,68,BLK); text_c(&FONT_N64,(int)cx,(int)cy+16,b,244); }
+  snprintf(k,sizeof k,"%.1f",have?v:-99); if(!full&&!strcmp(k,pv_k))return; strcpy(pv_k,k);
+  br_v=v; br_have=have; int nv=rg_pos(v), nfill=v>=BR_WARN?2:v>=0;
+  if(full||have!=ohave||nfill!=ofill)rg_paint(0,65535);                // everything: the lit part changed colour, or appeared
+  else rg_paint((ov<nv?ov:nv)-DOTW,(ov>nv?ov:nv)+DOTW);                 // only what moved, and round the old dot
+  if(have){ double a=pv_ang(v,BR_LO,BR_HI); aa_dot(cx+r*cos(a),cy+r*sin(a),11,BLK); aa_dot(cx+r*cos(a),cy+r*sin(a),8,v>=BR_WARN?MREDH:grey(255)); }
+  if(have)snprintf(b,sizeof b,"%.1f",v); else strcpy(b,"--");
+  rect((int)cx-98,(int)cy-48,196,68,BLK); text_c(&FONT_N64,(int)cx,(int)cy+16,b,244);
+  #undef DOTW
+}
 // FUEL: this trip's mpg, and a bar for each of the last ten minutes (the newest red)
 static void pv_fuel(const Car*c,int full){ char b[16],k[48]; (void)c;
   if(full){ pv_k[0]=0; text_c(&FONT_TXT,PX,275,"mpg this trip",154); rect(PX-206,412,412,2,grey(68)); }
