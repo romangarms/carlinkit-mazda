@@ -147,7 +147,8 @@ static void colors(void){ BG=rgb(0,0,0); PANEL=rgb(26,26,28); OFF=rgb(52,52,55);
 // top row shared by every screen: title left, clock centre, status right
 static int hdr_temps=1;           // the header shows the four temperatures (all but BOOST's first page)
 static char hu_k[96];                                                  // what hdr_ui last drew
-static void header_static(const char*title){ rect(0,0,W,H,BG); text(&FONT_TXT,60,44,title,200); hu_k[0]=0; }
+static void ls_forget(void);                                     // the lists' fades: a new screen has none
+static void header_static(const char*title){ rect(0,0,W,H,BG); ls_forget(); text(&FONT_TXT,60,44,title,200); hu_k[0]=0; }
 static void hdr_icons(int k,int cx,int cy,Col c,Col bg);       // further down, with the other shapes
 // Four temperatures, F: below the first figure too cold for a full-boost pull (blue; all grey = go), from the second getting warm (amber), from
 // the third stop (red); grey between. Coolant: the cluster's needle moves from about 220. Oil: grey from 170 means
@@ -290,7 +291,7 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
 typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum, big; } LsRow;   // vlum: the value's luma (0: grey, white when selected); big: selected larger (Home only, as Mazda's)
 static double ls_arcx(double y){ double d=y-LS_CY; return LS_X+sqrt((double)LS_R*LS_R-d*d); }
-static void ls_frame(const char*title){ rect(0,0,W,H,BLK); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
+static void ls_frame(const char*title){ rect(0,0,W,H,BLK); ls_forget(); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
   int x1=(int)ls_arcx(86)-4; for(int x=LS_X-10;x<x1;x+=4)rect(x,86,4,2,grey(106-(106*(x-LS_X+10))/(x1-LS_X+10))); }
 static void ls_arc(int top,int n){ aa_arc(LS_X,LS_CY,LS_R,7,-LS_A,LS_A,BLK); aa_arc(LS_X,LS_CY,LS_R,2,-LS_A,LS_A,MGRY);
   if(n>LS_VIS){ double f0=(double)top/n, f1=(double)(top+LS_VIS)/n; aa_arc(LS_X,LS_CY,LS_R,4,-LS_A+2*LS_A*f0,-LS_A+2*LS_A*f1,MRED); } }
@@ -299,25 +300,49 @@ static void checkbox(int x,int y,int s,int on){
   if(on){ rect(x,y,s,s,grey(240)); aa_line(x+s*.22,y+s*.52,x+s*.42,y+s*.72,s/8.0,BLK); aa_line(x+s*.42,y+s*.72,x+s*.80,y+s*.30,s/8.0,BLK); }
   else { int t=s>40?4:2; Col g=grey(138); rect(x,y,s,s,BLK); rect(x,y,s,t,g); rect(x,y+s-t,s,t,g); rect(x,y,t,s,g); rect(x+s-t,y,t,s,g); } }
 // the selected row: a grey band fading out to the right (red-brown while a value is being changed), a red rule under it
-static void ls_band(int y,int x1,int edit){ int x0=LS_X-14, w=x1-x0;
+// e: how selected, 0 to 1 (the band fades in from black)
+static void ls_band(int y,int x1,int edit,double e){ int x0=LS_X-14, w=x1-x0;
   static const int G[2][3][3]={{{59,59,62},{34,34,36},{10,10,10}},{{76,36,34},{42,21,20},{10,10,10}}};
   for(int x=x0;x<x1;x+=6){ double t=(double)(x-x0)/w; int s=t<.55?0:1; double u=s?(t-.55)/.45:t/.55; const int*a=G[edit][s],*b=G[edit][s+1];
-    rect(x,y,x+6>x1?x1-x:6,LS_RH-6,rgb((int)(a[0]+(b[0]-a[0])*u),(int)(a[1]+(b[1]-a[1])*u),(int)(a[2]+(b[2]-a[2])*u))); }
+    rect(x,y,x+6>x1?x1-x:6,LS_RH-6,rgb((int)(e*(a[0]+(b[0]-a[0])*u)),(int)(e*(a[1]+(b[1]-a[1])*u)),(int)(e*(a[2]+(b[2]-a[2])*u)))); }
   for(int x=x0;x<x1;x+=6){ double t=(double)(x-x0)/w, u=t<.65?t/.65:(t-.65)/.35;
-    Col c=t<.65?rgb((int)(224-28*u),(int)(69-19*u),(int)(60-17*u)):rgb((int)(196*(1-u)),(int)(50*(1-u)),(int)(43*(1-u)));
+    Col c=t<.65?rgb((int)(e*(224-28*u)),(int)(e*(69-19*u)),(int)(e*(60-17*u))):rgb((int)(e*196*(1-u)),(int)(e*50*(1-u)),(int)(e*43*(1-u)));
     rect(x,y+LS_RH-8,x+6>x1?x1-x:6,2,c); } }
 static int ls_right(int v){ int y=LS_TOP+v*LS_RH; return (int)fmin(ls_arcx(y),ls_arcx(y+LS_RH))-8; }   // row v's right end, clear of the arc
-static void ls_row(int v,const LsRow*r,int sel,int edit){ int y=LS_TOP+v*LS_RH, xr=ls_right(v), cy=y+LS_RH/2-3;
+// The selection fades: when it moves to the next row, the old row's band, text and icon fade out and the new row's in
+// over LS_FADE s, rather than jumping in one frame. Only those two rows are redrawn while they fade (~8% of the
+// blocks a frame), so it costs the encoder little. ls_row keeps what each visible row shows and how selected it is
+// (lk); ls_fade, after every screen's draw, steps rows that are still fading. A row whose label changes (a scroll, a
+// new list) takes its new state at once.
+#ifndef LS_FADE
+#define LS_FADE 0.16
+#endif
+typedef struct { int set, sel, edit; double lv; LsRow r; char lab[48]; } LsKeep;
+static LsKeep lk[LS_VIS]; static double lk_t=-1;
+static void ls_forget(void){ memset(lk,0,sizeof lk); }
+static int lerp(int a,int b,double e){ return (int)lround(a+(b-a)*e); }
+static void ls_paint(int v){ const LsKeep*k=&lk[v]; const LsRow*r=&k->r; int y=LS_TOP+v*LS_RH, xr=ls_right(v), cy=y+LS_RH/2-3;
+  double e=k->lv*k->lv*(3-2*k->lv);                                                     // eased
   rect(LS_X-14,y,xr+3-(LS_X-14),LS_RH,BLK);
-  if(!r)return;
-  if(sel)ls_band(y,xr,edit);
-  int tx=LS_X; if(r->ic){ int g=sel&&r->big; line_icon(r->ic,LS_X+19,cy,g?46:40,g?2.8:2.5,sel?grey(242):grey(168)); tx=LS_X+(g?66:60); }
+  if(!k->set)return;
+  if(e>0)ls_band(y,xr,k->edit,e);
+  double g=r->big?e:0;                                                                  // Home's selected row is larger, as Mazda's
+  int tx=LS_X; if(r->ic){ line_icon(r->ic,LS_X+19,cy,40+6*g,2.5+.3*g,grey(lerp(168,242,e))); tx=LS_X+lerp(60,66,g); }
   int xe=xr-20, room=xe-tx-16-(r->kind==LR_CHECK?34:r->kind==LR_VALUE?text_w(&FONT_LST,r->val):r->kind==LR_MORE?12:0);
-  if(sel&&r->big&&text_w(&FONT_SEL,r->label)<=room)text(&FONT_SEL,tx,cy+18,r->label,255);    // Home's selected row larger, as Mazda's, when it fits
-  else text(&FONT_LST,tx,cy+14,r->label,sel?255:207);
+  if(g>=.5&&text_w(&FONT_SEL,r->label)<=room)text(&FONT_SEL,tx,cy+18,r->label,lerp(207,255,e));   // when it fits
+  else text(&FONT_LST,tx,cy+14,r->label,lerp(207,255,e));
   if(r->kind==LR_CHECK)checkbox(xe-34,cy-17,34,r->on);
-  else if(r->kind==LR_VALUE)text_r(&FONT_LST,xe,cy+14,r->val,r->vlum?r->vlum:sel?242:168);
-  else if(r->kind==LR_MORE){ Col c=sel?grey(224):grey(106); aa_line(xe-12,cy-12,xe,cy,3,c); aa_line(xe,cy,xe-12,cy+12,3,c); } }
+  else if(r->kind==LR_VALUE)text_r(&FONT_LST,xe,cy+14,r->val,r->vlum?r->vlum:lerp(168,242,e));
+  else if(r->kind==LR_MORE){ Col c=grey(lerp(106,224,e)); aa_line(xe-12,cy-12,xe,cy,3,c); aa_line(xe,cy,xe-12,cy+12,3,c); } }
+static void ls_row(int v,const LsRow*r,int sel,int edit){ LsKeep*k=&lk[v];
+  int same=r&&k->set&&k->r.ic==r->ic&&!strcmp(k->lab,r->label);
+  if(!r){ k->set=0; ls_paint(v); return; }
+  k->r=*r; snprintf(k->lab,sizeof k->lab,"%s",r->label); k->r.label=k->lab; k->set=1; k->sel=sel; k->edit=edit;
+  if(!same)k->lv=sel;
+  if(k->lv==sel)ls_paint(v); }                                                          // else ls_fade draws it this frame
+static void ls_fade(double t){ double dt=t-lk_t; lk_t=t; if(dt<0||dt>.1)dt=.1;          // a stall: no slower than 10 frames a second
+  for(int v=0;v<LS_VIS;v++){ LsKeep*k=&lk[v]; if(!k->set||k->lv==k->sel)continue;
+    double s=dt/LS_FADE; k->lv=k->sel?fmin(1,k->lv+s):fmax(0,k->lv-s); ls_paint(v); } }
 // one or two lines centred on the pane from baseline y. A third line is a mistake: it is not drawn, and a red bar
 // under the second says so (look for it in the simulator).
 static void pane_say(const char*s,int y,int luma){ char ln[2][128]; int n=0, over=0; const char*p=s;
@@ -2731,6 +2756,7 @@ static void sb_after(const Car*c){ int start=0;
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
   hdr_temps=cur!=A_BOOST||bs_page;
   sb_before();
-  if(!entered){ if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
+  if(!entered){ ls_forget(); if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car);
+  ls_fade(car->t);
   sb_after(car); }

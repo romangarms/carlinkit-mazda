@@ -190,6 +190,11 @@ Kept because the dead ends save time.
     changed, then compared it all back (4 ms drawing, 5 ms comparing). It now keeps what it last drew and repaints
     the parts that differ, each bar segment on its own: 5% marked, 1 ms. Pixel for pixel the same as before over
     600 simulator frames. `gauge -o` now also prints draw time and the share of blocks marked, to find the next one.
+50. **Lists fade their selection (2026-12-15)**: with frames cheaper there was room for some motion. Moving the
+    selection now fades the old row's band, text and icon out and the new row's in over 0.16 s; only those two rows
+    are redrawn. On the dongle, turning 4 times a second on HOME: 19.0 frames/s at the 20 setting with or without
+    the fade, 25.6 against 25.8 at 30. A fading frame costs ~6 ms of drawing and ~32 ms of encoding against ~2 and
+    ~20 for a plain step. The pane still cuts over: a step that changes it already costs ~60 ms, and a fade repeats that.
 
 ## Open questions
 
