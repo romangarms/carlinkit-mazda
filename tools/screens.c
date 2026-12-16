@@ -338,7 +338,7 @@ static void ls_row(int v,const LsRow*r,int sel,int edit){ LsKeep*k=&lk[v];
   int same=r&&k->set&&k->r.ic==r->ic&&!strcmp(k->lab,r->label);
   if(!r){ k->set=0; ls_paint(v); return; }
   k->r=*r; snprintf(k->lab,sizeof k->lab,"%s",r->label); k->r.label=k->lab; k->set=1; k->sel=sel; k->edit=edit;
-  if(!same)k->lv=sel;
+  if(!same||screen_setting("fades")==0)k->lv=sel;
   if(k->lv==sel)ls_paint(v); }                                                          // else ls_fade draws it this frame
 static void ls_fade(double t){ double dt=t-lk_t; lk_t=t; if(dt<0||dt>.1)dt=.1;          // a stall: no slower than 10 frames a second
   for(int v=0;v<LS_VIS;v++){ LsKeep*k=&lk[v]; if(!k->set||k->lv==k->sel)continue;
@@ -1922,6 +1922,7 @@ static const Setting SET[]={
   { "clock",           "Clock",                     "The time at the top of every screen.",                                  "The time at the top of every screen",                                     1, 1, 1 },
   { "fps",             "Frame rate",                "Frames a second on our screens. Lower it if CarPlay audio stutters.",   "Frames a second on our screens: 10, 15, 20, 25, 30, 40, 50 or 60", 20, 1, 1, FPS_CH },
   { "song_banner",     "Song pop-up",               "The new song's title and artist, top right, for 4 seconds.",           "The phone's song title and artist for 4 s when it changes",              1, 1, 1 },
+  { "fades",           "Fades",                     "Screens and the selected row blend in rather than jump.",               "Blend into a new screen, page, selected row or song pop-up instead of cutting", 1, 1, 1 },
   { "nav_fix",         "Navigation fix",            "Keeps CarPlay directions running when the car tries to take over.",     "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AirPlay receiver",          "Shows up as Mazda Mirror on the phone, for the Mirror app.",            "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
   { "fuel_background", "Fuel while CarPlay shows",  "Keeps counting trip and tank fuel while CarPlay is on screen.",         "Read fuel use while CarPlay shows, for FUEL's trip and tank totals",      1, 2, 1 },
@@ -2011,6 +2012,8 @@ static void set_pic(int i){ const char*k=SET[i].key; int on=set_val[i]; char b[3
     snprintf(b,sizeof b,"%d a second",on); text_c(&FONT_TXT,PX,306,b,230); }
   else if(!strcmp(k,"song_banner")){ mini_screen(PX-170,130,340,180);
     if(on){ aa_rbox(PX-10,142,168,52,6,2,MRED); aa_dot(PX+10,176,5,grey(230)); aa_line(PX+14,176,PX+14,156,2.5,grey(230)); rect(PX+32,154,100,6,grey(200)); rect(PX+32,172,64,6,grey(122)); } }
+  else if(!strcmp(k,"fades")){ for(int f=0;f<3;f++){ int v=on?(f==0?70:f==1?140:230):(f<2?0:230);   // on: an old picture blending into a new one
+      if(v)aa_rbox(PX-170+f*50,140+f*25,240,150,8,2,grey(v)); } }
   else if(!strcmp(k,"nav_fix")){ aa_line(PX-120,330,PX-40,140,3,grey(106)); aa_line(PX+120,330,PX+40,140,3,grey(106));
     Col c=on?grey(240):grey(80); aa_line(PX,300,PX,210,8,c); aa_line(PX,206,PX-26,232,8,c); aa_line(PX,206,PX+26,232,8,c); }
   else if(!strcmp(k,"airplay")){ aa_rbox(PX-170,150,70,130,12,3,grey(208)); Col c=on?MRED:grey(80);
@@ -2757,7 +2760,7 @@ static void sb_after(const Car*c){ int start=0;
   if(!sb_on&&!start)return;
   sb_copy(sb_under,0);
   if(start){ sb_on=1; sb_t=fmax(T_prev,c->t-.1); sb_paint(c); sb_copy(sb_over,0); sb_k=-1; }   // from the last frame: this one already shows it
-  double a=c->t-sb_t, e=fmin(1,fmin(a,SB_SECS-a)/SB_FADE);
+  double a=c->t-sb_t, e=fmin(1,fmin(a,SB_SECS-a)/(screen_setting("fades")==0?1e-6:SB_FADE));
   if(e<=0){ sb_on=0; dirt(SB_X,SB_Y,SB_W,SB_H); return; }                          // gone: the screen's own pixels are back
   e=e*e*(3-2*e); int k=(int)(e*256);
   if(k>=256)sb_copy(sb_over,1); else sb_mix(k);
@@ -2779,7 +2782,7 @@ static int xf_same(const uint8_t*a,const uint8_t*b,int st,int w,int h){   // a w
   for(int j=0;j<h;j++){ const uint32_t*p=(const uint32_t*)(a+j*st),*q=(const uint32_t*)(b+j*st); for(int i=0;i<w/4;i++)if(p[i]!=q[i])return 0; } return 1; }
 static void xf_mix(uint8_t*d,const uint8_t*a,const uint8_t*b,int st,int w,int h,int k){
   for(int j=0;j<h;j++){ uint8_t*o=d+j*st; const uint8_t*p=a+j*st,*q=b+j*st; for(int i=0;i<w;i++)o[i]=(uint8_t)(p[i]+(((q[i]-p[i])*k)>>8)); } }
-static void xf_begin(void){ if(XF_T<=0||!xf_have||(xf_on&&xf_fr==T))return;   // once a frame
+static void xf_begin(void){ if(XF_T<=0||!xf_have||screen_setting("fades")==0||(xf_on&&xf_fr==T))return;   // once a frame
   xf_copy(xf_old,0); xf_on=1; xf_fr=T; xf_t0=fmax(T_prev,T-.1); memset(xf_was,0,sizeof xf_was); }   // from the last frame: this one already moves
 static void xf_step(double t){ double e=(t-xf_t0)/XF_T; int n=W*H, m=W*H/4, k;
   if(e>=1){ xf_on=0; for(int b=0;b<(W/16)*(H/16);b++)if(xf_was[b])dirt(b%(W/16)*16,b/(W/16)*16,16,16); return; }   // the new screen's own pixels are back

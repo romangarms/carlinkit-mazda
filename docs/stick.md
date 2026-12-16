@@ -54,6 +54,7 @@ proper section, on by default, once proved. None is in beta now (the song pop-up
 | `radar` | Off by default, and off whatever the file says unless `developer` is on. On: `gauge` runs `ds1test` for the RADAR app, connecting to the Radenso DS1 with `ds1key.txt` (`docs/radar.md`) and retrying about every 45 s while it is not in the car | At once |
 | `radar_show` | Off by default, and off unless `developer` is on. On: a loud Ka or laser alert switches from CarPlay to RADAR, and back 4 s after the last alert unless the knob was touched | At once |
 | `song_banner` | No box with the phone's song title and artist at the top right for 4 s when the song changes while our screens show (`docs/gauge.md`) | At once |
+| `fades` | No fades: a new screen or page, the selected row in a list and the song pop-up cut in at once instead of blending over 0.16-0.24 s (`docs/history.md` 50-51). Blending costs frames: ~13 a second for the 2-3 frames of a screen change | At once |
 | `gauge` | No gauge program; the toggle shows the test clip instead. File only: off, SETTINGS is gone too | Next start |
 
 `stick/once.sh` and `tools/desk.sh` read the file with the same small `setting` function; `gauge` reads it at start

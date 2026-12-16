@@ -35,5 +35,8 @@ radar_show = off
 # The phone's song title and artist for 4 s when it changes
 song_banner = on
 
+# Blend into a new screen, page, selected row or song pop-up instead of cutting
+fades = on
+
 # Our screens and the gauges (off: call decline shows a test clip instead)
 gauge = on
