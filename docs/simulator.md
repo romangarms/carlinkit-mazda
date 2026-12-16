@@ -36,7 +36,7 @@ needed). Run it after `sim/build.sh` when a pictured screen changes.
 The car starts on BOOST. **Home** opens HOME, a list in Mazda Connect's look: five rows, 74 px apart, show at a time in front of
 a thin arc (on Home only, as on Mazda's, the selected row's label is larger, 54 px against 42, when it fits; other lists only highlight it), and a red piece on the arc shows which part of the list is in view. Turning the knob or tilting up/down
 moves the selection and stops at the ends; the highlight fades from row to row over 0.16 s (3 frames at 20 frames/s)
-rather than jumping, in every list. Press opens the row. The pane right of the arc shows the selected app:
+rather than jumping, in every list. Press opens the row; a new screen or page cross-fades in over 0.24 s. The pane right of the arc shows the selected app:
 a small live preview where the app has one (the Boost ring, trip mpg, tire pressures, gear and torque, the best
 0-60, the radar, the stick), else its icon and one sentence. A row is one of:
 

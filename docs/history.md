@@ -195,6 +195,14 @@ Kept because the dead ends save time.
     are redrawn. On the dongle, turning 4 times a second on HOME: 19.0 frames/s at the 20 setting with or without
     the fade, 25.6 against 25.8 at 30. A fading frame costs ~6 ms of drawing and ~32 ms of encoding against ~2 and
     ~20 for a plain step. The pane still cuts over: a step that changes it already costs ~60 ms, and a fade repeats that.
+51. **Screens cross-fade (2026-12-15)**: H.264's own fade (weighted prediction) is off in the phone's PPS, which we
+    must match, so each in-between frame is coded for real. But both screens are mostly black, and a block that is the
+    same in both stays the same while they blend, so the encoder skips it. Opening an app, a page flip (anything that
+    clears the screen) now blends old into new over 0.24 s, only the blocks that differ. On the dongle a blended frame
+    costs ~75 ms (11 drawing, 12 marking, 53 encoding; ~30% of blocks), so the fade plays as 2-3 frames at ~13
+    frames/s, then back to normal; with a screen change every second at the 20 setting, 16.6 frames/s against 18.4.
+    Still screens cost the same as before. The song pop-up fades in and out over 0.2 s (its box is 5% of the screen).
+    `gauge -o -hop n` opens an app from HOME and goes back every n frames, to time it.
 
 ## Open questions
 

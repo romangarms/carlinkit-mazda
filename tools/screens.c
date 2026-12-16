@@ -147,8 +147,8 @@ static void colors(void){ BG=rgb(0,0,0); PANEL=rgb(26,26,28); OFF=rgb(52,52,55);
 // top row shared by every screen: title left, clock centre, status right
 static int hdr_temps=1;           // the header shows the four temperatures (all but BOOST's first page)
 static char hu_k[96];                                                  // what hdr_ui last drew
-static void ls_forget(void);                                     // the lists' fades: a new screen has none
-static void header_static(const char*title){ rect(0,0,W,H,BG); ls_forget(); text(&FONT_TXT,60,44,title,200); hu_k[0]=0; }
+static void ls_forget(void), xf_begin(void);                     // the lists' fades: a new screen has none; the cross-fade into it
+static void header_static(const char*title){ xf_begin(); rect(0,0,W,H,BG); ls_forget(); text(&FONT_TXT,60,44,title,200); hu_k[0]=0; }
 static void hdr_icons(int k,int cx,int cy,Col c,Col bg);       // further down, with the other shapes
 // Four temperatures, F: below the first figure too cold for a full-boost pull (blue; all grey = go), from the second getting warm (amber), from
 // the third stop (red); grey between. Coolant: the cluster's needle moves from about 220. Oil: grey from 170 means
@@ -291,7 +291,7 @@ static void hdr_ui(const Car*c){ char k[96],b[32],ck[16]=""; int n, lv[T_COUNT]=
 enum { LR_PLAIN, LR_CHECK, LR_VALUE, LR_MORE };
 typedef struct { const char*label; int ic, kind, on; char val[24]; int vlum, big; } LsRow;   // vlum: the value's luma (0: grey, white when selected); big: selected larger (Home only, as Mazda's)
 static double ls_arcx(double y){ double d=y-LS_CY; return LS_X+sqrt((double)LS_R*LS_R-d*d); }
-static void ls_frame(const char*title){ rect(0,0,W,H,BLK); ls_forget(); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
+static void ls_frame(const char*title){ xf_begin(); rect(0,0,W,H,BLK); ls_forget(); hu_k[0]=0; text(&FONT_ROW,LS_X,72,title,230);
   int x1=(int)ls_arcx(86)-4; for(int x=LS_X-10;x<x1;x+=4)rect(x,86,4,2,grey(106-(106*(x-LS_X+10))/(x1-LS_X+10))); }
 static void ls_arc(int top,int n){ aa_arc(LS_X,LS_CY,LS_R,7,-LS_A,LS_A,BLK); aa_arc(LS_X,LS_CY,LS_R,2,-LS_A,LS_A,MGRY);
   if(n>LS_VIS){ double f0=(double)top/n, f1=(double)(top+LS_VIS)/n; aa_arc(LS_X,LS_CY,LS_R,4,-LS_A+2*LS_A*f0,-LS_A+2*LS_A*f1,MRED); } }
@@ -318,7 +318,7 @@ static int ls_right(int v){ int y=LS_TOP+v*LS_RH; return (int)fmin(ls_arcx(y),ls
 #define LS_FADE 0.16
 #endif
 typedef struct { int set, sel, edit; double lv; LsRow r; char lab[48]; } LsKeep;
-static LsKeep lk[LS_VIS]; static double lk_t=-1;
+static LsKeep lk[LS_VIS]; static double lk_t=-1, T_prev=-1;   // T_prev: the last frame's time (screen_draw), where a fade begun now starts
 static void ls_forget(void){ memset(lk,0,sizeof lk); }
 static int lerp(int a,int b,double e){ return (int)lround(a+(b-a)*e); }
 static void ls_paint(int v){ const LsKeep*k=&lk[v]; const LsRow*r=&k->r; int y=LS_TOP+v*LS_RH, xr=ls_right(v), cy=y+LS_RH/2-3;
@@ -2744,19 +2744,57 @@ static void sb_paint(const Car*c){ char t[72], a[72]; int x=SB_X+56, cx=SB_X+28,
   if(*a){ text(&FONT_SML,x,SB_Y+29,t,235); text(&FONT_SML,x,SB_Y+53,a,150); }
   else text(&FONT_SML,x,SB_Y+41,t,235); }
 static void sb_before(void){ if(sb_on)sb_copy(sb_under,1); }
+// the box faded in and out over SB_FADE s: k/256 of the way from the screen beneath to the box
+#define SB_FADE 0.2
+static int sb_k;
+static void sb_mix(int k){ uint8_t*pl[3]={Y,U,V}; int o=0;
+  for(int p=0;p<3;p++){ int s=p?2:1, w=SB_W/s, st=W/s; uint8_t*q=pl[p]+(SB_Y/s)*st+SB_X/s;
+    for(int j=0;j<SB_H/s;j++,o+=w){ uint8_t*d=q+j*st; for(int i=0;i<w;i++)d[i]=(uint8_t)(sb_under[o+i]+(((sb_over[o+i]-sb_under[o+i])*k)>>8)); } } }
 // a song that changed within the last 2 s, while we were drawing (not one from while CarPlay showed), starts it
 static void sb_after(const Car*c){ int start=0;
   if(c->np_seq!=sb_seq){ sb_seq=c->np_seq; start=screen_setting("song_banner")==1&&c->np_title[0]&&c->np_t>=0&&c->t-c->np_t<2&&c->t-sb_last<2; }
   sb_last=c->t;
   if(!sb_on&&!start)return;
   sb_copy(sb_under,0);
-  if(start){ sb_on=1; sb_t=c->t; sb_paint(c); sb_copy(sb_over,0); }
-  else if(c->t-sb_t>=SB_SECS){ sb_on=0; dirt(SB_X,SB_Y,SB_W,SB_H); }               // gone: the screen's own pixels are back
-  else sb_copy(sb_over,1); }
+  if(start){ sb_on=1; sb_t=fmax(T_prev,c->t-.1); sb_paint(c); sb_copy(sb_over,0); sb_k=-1; }   // from the last frame: this one already shows it
+  double a=c->t-sb_t, e=fmin(1,fmin(a,SB_SECS-a)/SB_FADE);
+  if(e<=0){ sb_on=0; dirt(SB_X,SB_Y,SB_W,SB_H); return; }                          // gone: the screen's own pixels are back
+  e=e*e*(3-2*e); int k=(int)(e*256);
+  if(k>=256)sb_copy(sb_over,1); else sb_mix(k);
+  if(k!=sb_k){ sb_k=k; dirt(SB_X,SB_Y,SB_W,SB_H); } }
+// ---------------------------------------------------------------- the cross-fade between screens
+// A new screen or page (anything that clears the whole screen: header_static, ls_frame, or opening an app) blends the
+// last picture of the old one into the new one over XF_T s. The new screen draws as always, into the real planes; after its draw that picture is kept (xf_cur) and the planes get the blend; before the
+// next draw they get xf_cur back. Only blocks where the two screens differ are blended and marked: both screens are
+// mostly black, and black on both sides stays the same block, which the encoder skips.
+#ifndef XF_T
+#define XF_T 0.24
+#endif
+#define XF_N (W*H*3/2)
+static _Alignas(16) uint8_t xf_old[XF_N], xf_cur[XF_N];
+static uint8_t xf_was[(W/16)*(H/16)]; static int xf_on, xf_have; static double xf_t0, xf_fr=-1;
+static void xf_copy(uint8_t*b,int to_screen){ int n=W*H, m=W*H/4;
+  if(to_screen){ memcpy(Y,b,n); memcpy(U,b+n,m); memcpy(V,b+n+m,m); } else { memcpy(b,Y,n); memcpy(b+n,U,m); memcpy(b+n+m,V,m); } }
+static int xf_same(const uint8_t*a,const uint8_t*b,int st,int w,int h){   // a w x h box, 4 bytes at a time
+  for(int j=0;j<h;j++){ const uint32_t*p=(const uint32_t*)(a+j*st),*q=(const uint32_t*)(b+j*st); for(int i=0;i<w/4;i++)if(p[i]!=q[i])return 0; } return 1; }
+static void xf_mix(uint8_t*d,const uint8_t*a,const uint8_t*b,int st,int w,int h,int k){
+  for(int j=0;j<h;j++){ uint8_t*o=d+j*st; const uint8_t*p=a+j*st,*q=b+j*st; for(int i=0;i<w;i++)o[i]=(uint8_t)(p[i]+(((q[i]-p[i])*k)>>8)); } }
+static void xf_begin(void){ if(XF_T<=0||!xf_have||(xf_on&&xf_fr==T))return;   // once a frame
+  xf_copy(xf_old,0); xf_on=1; xf_fr=T; xf_t0=fmax(T_prev,T-.1); memset(xf_was,0,sizeof xf_was); }   // from the last frame: this one already moves
+static void xf_step(double t){ double e=(t-xf_t0)/XF_T; int n=W*H, m=W*H/4, k;
+  if(e>=1){ xf_on=0; for(int b=0;b<(W/16)*(H/16);b++)if(xf_was[b])dirt(b%(W/16)*16,b/(W/16)*16,16,16); return; }   // the new screen's own pixels are back
+  xf_copy(xf_cur,0); e=e<0?0:e; e=e*e*(3-2*e); k=(int)(e*256);
+  for(int b=0;b<(W/16)*(H/16);b++){ int x=b%(W/16)*16, y=b/(W/16)*16, oy=y*W+x, oc=(y/2)*(W/2)+x/2;
+    int d=!xf_same(xf_old+oy,xf_cur+oy,W,16,16)||!xf_same(xf_old+n+oc,xf_cur+n+oc,W/2,8,8)||!xf_same(xf_old+n+m+oc,xf_cur+n+m+oc,W/2,8,8);
+    if(d){ xf_mix(Y+oy,xf_old+oy,xf_cur+oy,W,16,16,k); xf_mix(U+oc,xf_old+n+oc,xf_cur+n+oc,W/2,8,8,k); xf_mix(V+oc,xf_old+n+m+oc,xf_cur+n+m+oc,W/2,8,8,k); }
+    if(d||xf_was[b])dirt(x,y,16,16); xf_was[b]=(uint8_t)d; } }
 void screen_draw(const Car*car){ const App*a=&APPS[cur];                 // screen_update has run with this Car
+  if(xf_on)xf_copy(xf_cur,1);
   hdr_temps=cur!=A_BOOST||bs_page;
   sb_before();
-  if(!entered){ ls_forget(); if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
+  if(!entered){ xf_begin(); ls_forget(); if(a->kind==MENU)menu_enter(); else a->enter(); entered=1; }
   if(a->kind==MENU)menu_draw(car); else a->draw(car);
   ls_fade(car->t);
-  sb_after(car); }
+  sb_after(car);
+  if(xf_on)xf_step(car->t);
+  xf_have=1; T_prev=car->t; }
