@@ -1889,13 +1889,13 @@ static void pw_stop_wants(uint8_t*want,uint8_t*xw){ if(!pw_moved||pw_stop_at<0||
 // it can at once (ACT_SETTINGS); it gets the new text from screen_settings_save. Lines this code does not know are
 // kept as they are, so notes written into the file on a computer survive.
 typedef struct { const char*key,*label,*desc,*note; int def, shown, live; const int*ch; } Setting;   // ch: values, 0-ended
-static const int FPS_CH[]={10,15,20,25,30,0};
+static const int FPS_CH[]={10,15,20,25,30,40,50,60,0};
 static const Setting SET[]={
   // shown: 0 not on the screen, else its tab (ST_TABS). Rows show in this order.
   //  name             on the screen                description under it                                                   note written above it in the file                         default tab live
   { "temps",           "Temperatures at the top",   "Coolant, oil, transmission and intake air, top right on every screen.", "Coolant, oil, trans and IAT2 at the top of every screen but BOOST",       1, 1, 1 },
   { "clock",           "Clock",                     "The time at the top of every screen.",                                  "The time at the top of every screen",                                     1, 1, 1 },
-  { "fps",             "Frame rate",                "Frames a second on our screens. Lower it if CarPlay audio stutters.",   "Frames a second on our screens: 10, 15, 20, 25 or 30", 20, 1, 1, FPS_CH },
+  { "fps",             "Frame rate",                "Frames a second on our screens. Lower it if CarPlay audio stutters.",   "Frames a second on our screens: 10, 15, 20, 25, 30, 40, 50 or 60", 20, 1, 1, FPS_CH },
   { "song_banner",     "Song pop-up",               "The new song's title and artist, top right, for 4 seconds.",           "The phone's song title and artist for 4 s when it changes",              1, 1, 1 },
   { "nav_fix",         "Navigation fix",            "Keeps CarPlay directions running when the car tries to take over.",     "Hold back the car's turn-by-turn claim (docs/protocol.md)",               1, 2, 0 },
   { "airplay",         "AirPlay receiver",          "Shows up as Mazda Mirror on the phone, for the Mirror app.",            "AirPlay receiver \"Mazda Mirror\" for the MIRROR app",                    1, 2, 1 },
@@ -1981,7 +1981,8 @@ static void set_pic(int i){ const char*k=SET[i].key; int on=set_val[i]; char b[3
   if(!strcmp(k,"temps")){ mini_screen(PX-170,130,340,180); if(on)text_r(&FONT_TXT,PX+150,168,"194~  212~  186~  104~",224); }
   else if(!strcmp(k,"clock")){ mini_screen(PX-170,130,340,180); if(on)text_c(&FONT_TXT,PX,168,"6:42 pm",240); }
   else if(!strcmp(k,"fps")){ int n=on/5; if(n<1)n=1; double w=340.0/n;
-    for(int f=0;f<n;f++){ double x=PX-170+f*w; aa_rbox(x+4,150,w-8,110,4,2,grey(106)); aa_dot(x+w/2-20+40.0*f/(n>1?n-1:1),205,11,f==n-1?MRED:grey(208)); }
+    double bw=w-8, r=fmin(11,bw/2-4), sw=fmin(40,bw-2*r-8);          // the dot and its travel shrink with the boxes, so it stays inside
+    for(int f=0;f<n;f++){ double x=PX-170+f*w; aa_rbox(x+4,150,bw,110,4,2,grey(106)); aa_dot(x+w/2-sw/2+sw*f/(n>1?n-1:1),205,r,f==n-1?MRED:grey(208)); }
     snprintf(b,sizeof b,"%d a second",on); text_c(&FONT_TXT,PX,306,b,230); }
   else if(!strcmp(k,"song_banner")){ mini_screen(PX-170,130,340,180);
     if(on){ aa_rbox(PX-10,142,168,52,6,2,MRED); aa_dot(PX+10,176,5,grey(230)); aa_line(PX+14,176,PX+14,156,2.5,grey(230)); rect(PX+32,154,100,6,grey(200)); rect(PX+32,172,64,6,grey(122)); } }

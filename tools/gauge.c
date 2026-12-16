@@ -712,9 +712,9 @@ static int stick_open(void){ int i; for(i=0;i<20&&mkdir("/tmp/stick.lock",0755);
 static void stick_close(int was){ if(was==-2)return; sync(); if(was==1&&system("mount -o remount,ro /mnt/UPAN 2>/dev/null"))LOG("stick could not be made read-only again"); rmdir("/tmp/stick.lock"); }
 // settings.txt on the stick: read once at start, rewritten (the same safe way) when the SETTINGS screen changes one
 static const char*settings="/mnt/UPAN/settings.txt", *desk_sh; static int keep_settings;
-// frames a second: the fps setting (10-30, SETTINGS > FRAME RATE, applied at once), unless -f gave one
+// frames a second: the fps setting (10-60, SETTINGS > FRAME RATE, applied at once), unless -f gave one
 static double fps=20; static int fps_arg;
-static void fps_apply(void){ int f=screen_setting("fps"); if(fps_arg||f<10||f>30||f==fps)return; fps=f; LOG("frame rate: %d frames a second (settings.txt fps)",f); }
+static void fps_apply(void){ int f=screen_setting("fps"); if(fps_arg||f<10||f>60||f==fps)return; fps=f; LOG("frame rate: %d frames a second (settings.txt fps)",f); }
 static void settings_load(void){ char b[4096]; size_t n=0; FILE*f=fopen(settings,"r");
   if(f){ n=fread(b,1,sizeof b-1,f); fclose(f); LOG("settings read from %s",settings); } else LOG("no settings at %s; everything on",settings);
   b[n]=0; screen_settings_load(b); fps_apply(); nobg=nobg_arg||!screen_setting("fuel_background"); if(nobg&&!nobg_arg)LOG("fuel_background = off: nothing read while hidden"); }
@@ -959,7 +959,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
   { const char*sl=strrchr(argv[0],'/'); static char dp[512], ds[512];   // doom and desk.sh: next to gauge
     if(sl){ snprintf(dp,sizeof dp,"%.*s/doom",(int)(sl-argv[0]),argv[0]); snprintf(ds,sizeof ds,"%.*s/desk.sh",(int)(sl-argv[0]),argv[0]); } else { strcpy(dp,"/tmp/doom"); strcpy(ds,"/tmp/desk.sh"); }
     if(!doom_prog)doom_prog=dp; desk_sh=ds; }
-  if(fps<1)fps=1; if(fps>30)fps=30;
+  if(fps<1)fps=1; if(fps>60)fps=60;
   for(int k=0;k<T_COUNT;k++)E.tile[k]=NOVAL; strcpy(E.status,demo?"DEMO VALUES":"NO OBD ADAPTER"); pub=E;
   LOG("gauge starting: %g frames/s%s%s",fps,demo?", demo values":"",nobg?", nothing read while hidden":"");
   if(!demo&&!out){ totals_load(); keep_totals=1; settings_load(); keep_settings=1; ds1_set(screen_setting("radar")==1); }   // demo and -o runs neither read nor write them

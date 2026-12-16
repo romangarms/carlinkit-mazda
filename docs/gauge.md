@@ -464,7 +464,7 @@ shows, a small box with the title and artist sits at the top right, over the hea
   BOOST goes from 22 to 39 frames/s, HOME from 29 to 71. `-nofast` turns it off. What is left on a still frame:
   copying our picture into x264 (~3.5 ms), the run copies (~3 ms), the per-block bookkeeping.
 - **Frame rate.** 20 frames/s by default since 2026-12-10 (was 10), set by `fps` in `settings.txt` (SETTINGS > FRAME
-  RATE: 10, 15, 20, 25, 30, applied at once; `-f` or `GAUGE_FPS` override it), run at
+  RATE: 10, 15, 20, 25, 30, 40, 50, 60 since 2026-12-15, applied at once; `-f` or `GAUGE_FPS` override it), run at
   `nice 10` so CarPlay's audio keeps its CPU. At the desk with music playing through the stand-in head unit
   (docs/testing.md), every screen held 20 (BOOST 18-19, the others 19-20); asked for 25-30, BOOST got 19-21, POWER
   23-27, HOME 23-29. Alone, BOOST and POWER top out near 23, the rest near 30. The audio frames (one every 60 ms)
