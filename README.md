@@ -25,11 +25,11 @@ its own; CarPlay works as before. Pull the stick and power-cycle, and the dongle
 | Live boost gauge, peak hold, coolant / oil / transmission / charge-air temperatures and a clock, read through a Tactrix OpenPort 2.0 on the OBD port | Working in the car; 20 frames/s at the desk since the encoder speed-up (2026-12-10) |
 | FUEL (instant and average mpg, trip and tank, range), CAR (tires, oil, battery, mileage, check-engine light), POWER (torque, gear, lock-up, AWD split), trouble codes read and clear | Working in the car |
 | Commander knob, Back, Home, NAV and MEDIA drive our screens while they show; calls and track skip still reach the phone | Working in the car |
-| 0-60, 60 ft, 1/8 and 1/4 mile timer from OBD speed (`docs/gauge.md`) | Simulator and desk test; **not yet run in the car** |
+| 0-60, 60 ft, 1/8 and 1/4 mile timer from OBD speed (`docs/gauge.md`) | Working in the car |
 | Desktop simulator for writing screens (`sim/index.html`) | Working |
 | DOOM, parked: commander knob, plus the steering wheel to turn and the brake to fire (`docs/doom.md`) | Runs in the car at about 9 frames/s; steering wheel and brake work |
 | AirPlay screen mirroring: pick "Mazda Mirror" on the phone, see the phone on the car's display | Working in the car (2026-12-09) |
-| Fix for "navigation quits two seconds after it starts" on this dongle | Cause found (the car claims turn-by-turn); fix is on by default, **not yet confirmed** |
+| Fix for "navigation quits two seconds after it starts" on this dongle | Cause found (the car claims turn-by-turn); fix is on by default |
 | Root shell over SSH, flash backup, protocol notes | Done |
 
 Open items and ideas are in [`GOALS.md`](GOALS.md).
