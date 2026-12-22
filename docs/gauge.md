@@ -17,6 +17,16 @@ the gauges. `gauge = off` in `settings.txt` on the stick disables the gauge (the
 Logs on the stick: `logs/carN.log` (injector) and `logs/carN.gauge.log` (adapter, engine computer,
 frame rate, readings).
 
+**Parked (since 2026-12-21).** The car keeps the dongle powered after it is switched off, and `gauge` used to go on
+asking: one `01 00` probe every 0.2 s while the engine computer was silent, and full reading plus the head unit sweep
+whenever it answered. Requests on the OBD port can wake the car's modules, and the car went flat overnight (too dead to
+unlock). Now the car counts as on while the engine turns (`01 0C` rpm > 0 or `01 0D` speed > 0; rpm is read every 5 s if
+no screen asks for it) or the head unit sends anything through `mitm` (its GPS about once a second, commander input,
+hang-up, now playing). After 2 min of neither, nothing goes to the car: one `01 0C` probe every 30 s for the first
+10 min (a quick restart), then silence until the head unit speaks again or a screen asks for codes or a scan. The
+status reads `CAR OFF: OBD QUIET`. Log lines: `car looks off ...` and `car is on again (...)`. The Tactrix itself has
+no sleep mode and still draws its idle current from pin 16; measure it before trusting a week parked.
+
 ## What it shows
 
 Boost in psi (manifold pressure minus barometric), peak hold, a bar from -10 to +25 psi, the time (the
@@ -482,6 +492,9 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 
 ## Not yet tested in the car
 
+- Parked: the `car looks off` line about 2 min after switching off, no OBD lines after it, `car is on again` on the
+  next start, and fuel totals still counting on that drive. Then the parasitic draw with the car asleep, with and
+  without the Tactrix plugged in
 - VIRTUAL DYNO: whether `01 49` reads near its top when floored (the gauge log's `shk` line has it), whether readings
   land during pulls in 1st and 2nd, and whether a boost cut shows in the amber psi
 

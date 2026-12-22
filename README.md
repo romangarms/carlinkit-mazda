@@ -3,7 +3,7 @@
 ---
 ### WIP - use with caution!
 
-This project is still under development. I've had issues where the Tactrix OBD cable keeps the car ECU on all night, and drains your battery. For now, unplug the Tactrix OBD cable when the car is off. I'll work out a solution soon.
+This project is still under development. The gauge used to keep asking the car for data all night, which kept the car awake and drained the battery. Since 2026-12-21 it goes quiet 2 minutes after the car is switched off (not yet tested in the car), but the Tactrix still draws a little power from the OBD port while plugged in. Until that is measured, unplug the Tactrix if the car will sit for more than a day or two.
 
 ---
 

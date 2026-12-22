@@ -202,6 +202,10 @@ Kept because the dead ends save time.
     costs ~75 ms (11 drawing, 12 marking, 53 encoding; ~30% of blocks), so the fade plays as 2-3 frames at ~13
     frames/s, then back to normal; with a screen change every second at the 20 setting, 16.6 frames/s against 18.4.
     Still screens cost the same as before. The song pop-up fades in and out over 0.2 s (its box is 5% of the screen).
+52. **Parked: no OBD traffic with the car off (2026-12-21)**: the battery went flat overnight, too dead to unlock. The
+    dongle stays powered with the car off, and `gauge` probed the engine computer 5 times a second all night (and read
+    everything whenever it answered), which can keep the car's modules awake. Now it stops asking 2 min after the engine
+    stops and the head unit goes quiet (`docs/gauge.md` Using it). The Tactrix's own idle draw on pin 16 is not measured yet.
     `gauge -o -hop n` opens an app from HOME and goes back every n frames, to time it.
 
 ## Open questions

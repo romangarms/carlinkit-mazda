@@ -89,6 +89,13 @@ static Car E;                                         // the thread's own Car; c
 static uint8_t want[256], xwant[X_COUNT]; static int wflags; static double due[256], xdue[X_COUNT];   // this pass's wants; when each value is next due
 static int ext_pid, ext_bad, surveyed, survey_n; static double map_ext=-1, survey_at;
 static int op_ok, ecu_ok, misses, baro=101, map_kpa=101; static double next_try, rate_t0; static long samples, rate_n; static double obd_rate;
+// Parked (park_step): the car keeps the dongle powered after it is switched off, and every request on the OBD port
+// can wake the car's modules, so asking all night flattened the battery (2026-12-21: too dead to unlock). The car
+// counts as on while the engine turns (01 0C rpm > 0 or 01 0D speed > 0) or the head unit sends anything through mitm
+// (its GPS about once a second, commander input, the hang-up button, now playing). After 2 min of neither, the thread
+// asks the car nothing: one rpm probe every 30 s for the first 10 min (a quick restart), then silence until the head
+// unit speaks again or a screen asks for codes or a scan.
+static volatile double hu_act; static double eng_t, rpm_t, alive_t, parked_t, probe_t; static int parked;
 static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; return r<E.sup_n&&((E.sup[r][k/8]>>(7-k%8))&1); }
 // R_FAST is "as often as possible", capped at 20 a second: one request takes 10-30 ms, and the thread must leave
 // time for the other wanted values and for CarPlay's share of the one CPU.
@@ -107,7 +114,8 @@ static void lost(void){ LOG("lost the adapter (USB); will look for it again"); c
 // count as misses. Every mode 01 answer from the engine computer is kept in E.pid, whoever asked for it.
 static void spd_note(int kmh,double t){ int i=E.spd_n%SPD_N; E.spd_t[i]=t; E.spd_kmh[i]=(uint8_t)kmh; E.spd_n++; }
 static void pid_got(int p,const uint8_t*b,int n){ Pid*d=&E.pid[p]; d->n=n>(int)sizeof d->b?(int)sizeof d->b:n; memcpy(d->b,b,d->n); d->t=now()-t0;
-  if(p==0x0D)spd_note(d->b[0],d->t); if(want[p])due[p]=now()+interval(want[p]); }
+  if(p==0x0D)spd_note(d->b[0],d->t); if(want[p])due[p]=now()+interval(want[p]);
+  if(p==0x0C){ rpm_t=now(); if(n>=2&&(b[0]|b[1]))eng_t=rpm_t; } else if(p==0x0D&&n>=1&&b[0])eng_t=now(); }
 static int req(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int ms){
   if(!op_ok)return -9;
   int n=obd_to(tx,rx,q,qn,a,ms);
@@ -277,6 +285,7 @@ static void poll_xwanted(void){ uint8_t a[64]; static uint32_t key[X_COUNT];
 static void set_status(void){
   for(int k=0;k<4;k++)if(E.tile[k]!=NOVAL&&now()-tile_t[k]>6)E.tile[k]=NOVAL;          // stale -> "--"
   if(!op_ok){ E.have=0; strcpy(E.status,"NO OBD ADAPTER"); return; }
+  if(parked){ strcpy(E.status,"CAR OFF: OBD QUIET"); return; }
   if(!ecu_ok){ strcpy(E.status,"ENGINE COMPUTER SILENT"); return; }
   if(now()-rate_t0>=2){ obd_rate=rate_n/(now()-rate_t0); rate_t0=now(); rate_n=0; }
   snprintf(E.status,sizeof E.status,"OBD %.0f/s%s",obd_rate,(wflags&W_BOOST)&&map_ext<0&&map_kpa>=254?"  SENSOR AT LIMIT":"");
@@ -598,6 +607,20 @@ static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?150000
   LOG("demo trouble codes: %s, %d codes",r==2?"cleared":"read",E.dtc_n); dtc_done(1); }
 
 // ---------------------------------------------------------------- the OBD thread
+// 1 while parked: ask the car nothing this pass. user: a screen asked for codes or a scan (someone is in the car).
+static int park_step(int user){ double t=now(); uint8_t a[16];
+  if(alive_t==0)alive_t=t;                                                                   // 2 min of grace at start
+  if(hu_act>alive_t)alive_t=hu_act; if(eng_t>alive_t)alive_t=eng_t; if(user)alive_t=t;
+  if(parked){
+    if(alive_t<=parked_t&&op_ok&&t-parked_t<600&&t-probe_t>=30){ const uint8_t q[]={0x01,0x0C}; probe_t=t; req(0x7E0,0x7E8,q,2,a,200); if(eng_t>alive_t)alive_t=eng_t; }
+    if(alive_t<=parked_t)return 1;
+    parked=0; misses=0; LOG("car is on again (%s): asking the car again",user?"a screen asked":eng_t>=alive_t?"engine running":"head unit messages"); return 0; }
+  if(op_ok&&ecu_ok&&t-rpm_t>5){ const uint8_t q[]={0x01,0x0C}; rpm_t=t; req(0x7E0,0x7E8,q,2,a,200); if(eng_t>alive_t)alive_t=eng_t; }   // is the engine turning?
+  if(t-alive_t<120)return 0;
+  parked=1; parked_t=probe_t=t; ecu_ok=E.have=0;
+  LOG("car looks off (no engine and no head unit messages for 2 min): asking the car nothing until it is back");
+  publish(); return 1; }
+
 static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
   for(;;){ double ps=now(), pass=0.05; int dr, sr, any, shown;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
     pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; sr=scan_req; scan_req=0; shown=sh_shown; pthread_mutex_unlock(&mu);
@@ -606,7 +629,8 @@ static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
     if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
     if(demo){ if(dr)demo_dtc(dr); if(sr)demo_scan(); demo_step(); publish(); }
     else { obd_connect();
-      if(dr)dtc_run(dr);
+      if(park_step(dr||sr)){ pass=0.5; rate_t0=now(); rate_n=0; }                       // parked: nothing goes to the car
+      else if(dr)dtc_run(dr);
       else if(sr)scan_run();
       else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; if(op_ok&&ecu_ok)hu_bg(3); }   // no adapter, or nothing wanted: only the head unit sweep
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
@@ -978,6 +1002,7 @@ int main(int argc,char**argv){ const char*sp="/tmp/gauge.sock",*out=0,*start_scr
         LOG("connected to the injector at %s; waiting to be shown",sp); running=0; r_flag=-1; }
       struct pollfd p={sock,POLLIN,0}; int pr=poll(&p,1,running?0:200);
       if(pr>0){ uint8_t c; if(read(sock,&c,1)!=1){ LOG("injector went away"); close(sock); sock=-1; running=0; continue; }
+        if(c&&strchr("RIGHLT",c))hu_act=now();                                        // from the head unit (or the phone through it): the car is on
         if(c=='R'){ uint8_t b[2]; if(read(sock,b,2)!=2){ close(sock); sock=-1; running=0; continue; }
           if(!enc||b[0]!=fn_bits||b[1]!=poc_bits){ if(enc_open(b[0],b[1])){ sleep(1); continue; } }
           // shown again means mirroring is over (or never started): MIRROR must not still say "stopping CarPlay"
