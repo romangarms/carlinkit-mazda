@@ -1,6 +1,13 @@
 # carlinkit-mazda
 
-Our own screens, a live boost gauge and iPhone screen mirroring on a 4th-gen Mazda 3 display, through a
+---
+### WIP - use with caution!
+
+This project is still under development. I've had issues where the Tactrix OBD cable keeps the car ECU on all night, and drains your battery. For now, unplug the Tactrix OBD cable when the car is off. I'll work out a solution soon.
+
+---
+
+Custom screens, a live boost gauge, fuel economy monitor and iPhone screen mirroring on a 4th-gen Mazda 3 display, through a
 **Carlinkit 3.0 wireless CarPlay dongle**. The car is not modified and nothing is written to the
 dongle's flash.
 
