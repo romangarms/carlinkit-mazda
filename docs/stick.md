@@ -50,7 +50,7 @@ proper section, on by default, once proved. None is in beta now (the song pop-up
 | `temps` | No coolant/oil/trans/IAT2 at the top of the screens (BOOST still shows them) | At once |
 | `clock` | No time at the top of the screens | At once |
 | `fps` | A number, not on/off: frames a second on our screens, 10, 15, 20 (default), 25 or 30. In SETTINGS a press selects it, turning changes it (in effect at once, stopping at 10 and 30) and a press or Back stores it. BOOST and POWER top out near 20-23 (docs/gauge.md); lower it if CarPlay audio stutters. `GAUGE_FPS` in `desk.sh`'s environment overrides it | At once |
-| `developer` | Off by default. On: RADAR and the TESTS folder (KNOB, DATA, SCAN) on Home, the Radar section in SETTINGS, and OBD readings per second at the top right where the temperatures are not shown | At once |
+| `developer` | Off by default. On: RADAR and the TESTS folder (KNOB, DATA) on Home, the Radar section in SETTINGS, and OBD readings per second at the top right where the temperatures are not shown | At once |
 | `radar` | Off by default, and off whatever the file says unless `developer` is on. On: `gauge` runs `ds1test` for the RADAR app, connecting to the Radenso DS1 with `ds1key.txt` (`docs/radar.md`) and retrying about every 45 s while it is not in the car | At once |
 | `radar_show` | Off by default, and off unless `developer` is on. On: a loud Ka or laser alert switches from CarPlay to RADAR, and back 4 s after the last alert unless the knob was touched | At once |
 | `song_banner` | No box with the phone's song title and artist at the top right for 4 s when the song changes while our screens show (`docs/gauge.md`) | At once |

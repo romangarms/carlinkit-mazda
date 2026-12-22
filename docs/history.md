@@ -206,6 +206,11 @@ Kept because the dead ends save time.
     dongle stays powered with the car off, and `gauge` probed the engine computer 5 times a second all night (and read
     everything whenever it answered), which can keep the car's modules awake. Now it stops asking 2 min after the engine
     stops and the head unit goes quiet (`docs/gauge.md` Using it). The Tactrix's own idle draw on pin 16 is not measured yet.
+53. **SCAN and the head unit sweep out (2026-12-22)**: a friend asked a module on his CX-5 something during a sweep of
+    every module and identifier, and it kept sending on the bus with the car off, through ignition cycles and a start.
+    So TESTS > SCAN (Tester Present to 700-7FF, naming, the head unit's sessions, services and seed levels) and the
+    background sweep of the head unit's `31 03` and `22` ids while driving are gone. What they found is in
+    `docs/gauge.md` (How the pieces fit). Old `husweep` lines in trips.txt are dropped on the next save.
     `gauge -o -hop n` opens an app from HOME and goes back every n frames, to time it.
 
 ## Open questions

@@ -173,7 +173,6 @@ static void fill(double t){
 static int doom_on;                                       // the doom stand-in has started (further down)
 static int dtc_job; static double dtc_at;                 // 0 none, ACT_READ_DTC or ACT_CLEAR_DTC; when it finishes
 static double eject_at=-1;                                // EJECT: the stick goes read-only a moment after it is asked, like on the car
-static double scan_t0=-1;                                // SCAN: a made-up scan started then, 20 s like on the car, then 0.4 s a module naming them, then 3 s a module reading three
 static double ds1_at=-1, ds1_set_at=-1; static int ds1_muted, ds1_set_n, ds1_set_v;   // ...; a setting written then (it "takes" 0.3 s later)
 // the settings bytes of our DS1 as read on 2026-12-11 (logs/car77)
 static const uint8_t DS1_SET[81]={1,0,1,40,0,1,1,0,0,0,0,0,5,0,1,2,1,0,1,0,1,1,1,1,1,0,0,1,1,0,0,1,0,5,7,6,1,3,0,2,4,3,1,1,1,1,0,0,1,1,1,0,0,0,0,0,4,0,0,0,1,1,2,1,0,3,0,3,0,0,0,0,40,0,0,1,40,0,1,0,0};            // RADAR: radar switched on then (finds the "DS1" after 3 s); a press muted the alert now
@@ -181,7 +180,6 @@ static void act(int a){
   if(a==ACT_RADAR_MUTE){ if(car.ds1_n)ds1_muted=1; return; }
   if(a==ACT_RADAR_LOCK){ if(car.ds1_n)ds1_muted=1; return; }                 // the DS1's mute memory: in the sim it only mutes
   if(a==ACT_RADAR_SET){ int n,v; screen_radar_setting(&n,&v); if(n>=0&&n<car.ds1_set_n&&n!=54)ds1_set_at=car.t, ds1_set_n=n, ds1_set_v=v; return; }
-  if(a==ACT_SCAN){ scan_t0=car.t; car.scan_state=SCAN_BUSY; car.scan_n=0; car.scan_at=0x700; return; }
   if(a==ACT_EJECT){ if(eject_at<0){ eject_at=car.t; car.stick=STICK_WAIT; } return; }
   if(a==ACT_EJECT_CANCEL){ eject_at=-1; car.stick=STICK_IN_USE; return; }
   if(a==ACT_DOOM_START){ doom_on=0; return; }
@@ -212,21 +210,7 @@ static void radar_step(void){ static int had;
 static void song_step(void){ static const char*S[][2]={{"Don't Stop (Night Drive) - Extended Mix","The Placeholders & Friends"},{"Long Title That Does Not Fit On The Banner At All, Part Two","Somebody, Somebody Else, And A Third Person"},{"Untitled",""}};
   int k=(int)(car.t/15); if(k==car.np_seq)return; car.np_seq=k; car.np_t=car.t;
   snprintf(car.np_title,sizeof car.np_title,"%s",S[k%3][0]); snprintf(car.np_artist,sizeof car.np_artist,"%s",S[k%3][1]); }
-static void dtc_step(void){ song_step(); if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE; car.hu_sweep=(int)fmod(car.t*2,1100);   // the driving sweep, made up
-  if(scan_t0>=0){ static const uint16_t A[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,0x750,   // the 28 of car73
-      0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7E0,0x7E1,0x7F1};
-    static const char*ID[]={"DFR5-67XCX-","DN4J-67560-D","BFWM-55430-","BGDP-67890-","DN4J-67560-D","BCKA-6788Z-","BDGF-61590-",   // car78's F113
-      "BGDP-5102X-","BGDP-67890-","B0J9-67UU0-","BHAA-57K30-","BCKA-675L0-G","BCKA-675M0-G","DN4J-67560-D","BGMC-67CM0-","BCKA-437A0-B",
-      "B0N2-67XA0-E","BGMC-669C0-F","BGKP-55HU0-","D42A-675Z0-","DHB4-66UU0-C","DFR5-675U0-","B0J9-67Y30-D","B0J9-67Y30-D","BGED-61190-",
-      "PX4L-18881-","FZ21-21EM1-G",""};
-    int na=(int)(sizeof A/sizeof*A); double e=car.t-scan_t0; int at=0x700+(int)(e/20*256); car.scan_n=0;
-    for(int i=0;i<na;i++)if(A[i]<at){ ScanHit*h=&car.scan[car.scan_n++]; *h=(ScanHit){A[i],(uint16_t)(A[i]+8),A[i]==0x7E1?0x11:0,""};
-      if(e>=20&&(e-20)/0.4>i+1)snprintf(h->id,sizeof h->id,"%s",ID[i]); }
-    static const int P[]={17};                                                          // then 3 s probing the head unit (784)
-    double ep=e-20-0.4*na; int np=(int)(sizeof P/sizeof*P);
-    if(at<0x800)car.scan_at=at; else if(ep<0){ car.scan_state=SCAN_NAMING; car.scan_at=(int)((e-20)/0.4); }
-    else if(ep<3*np){ car.scan_state=SCAN_PROBING; car.scan_at=P[(int)(ep/3)]<<12|(int)(fmod(ep,3)/3*512); }
-    else { car.scan_at=0x800; car.scan_state=SCAN_DONE; scan_t0=-1; } }
+static void dtc_step(void){ song_step(); if(eject_at>=0&&car.t-eject_at>2.5)car.stick=STICK_SAFE;
   radar_step();
   if(!dtc_job||car.t<dtc_at)return;
   if(dtc_job==ACT_CLEAR_DTC){ if(rpm>0)car.dtc_clear=-0x22; else { cleared=1; car.dtc_clear=1; } }   // refused while the engine runs

@@ -14,7 +14,7 @@
 //         [-doom program, default `doom` next to gauge]  [-wad file, default doom1.wad on the stick]
 //
 // Two threads. The OBD thread owns the adapter: it connects, surveys what the car offers, asks for values and
-// reads or clears trouble codes, and scans for modules (TESTS > SCAN). It works on its own Car and copies it to a shared one after each answer, so a
+// reads or clears trouble codes, and does nothing else. It works on its own Car and copies it to a shared one after each answer, so a
 // slow or silent car never holds up a frame. The main thread talks to mitm, draws and encodes: each frame it
 // copies the shared Car and draws the copy. Only the main thread calls screen_*.
 // What is asked for comes from the screens: the main thread calls screen_wants() each frame (every 200 ms while
@@ -94,7 +94,7 @@ static int op_ok, ecu_ok, misses, baro=101, map_kpa=101; static double next_try,
 // counts as on while the engine turns (01 0C rpm > 0 or 01 0D speed > 0) or the head unit sends anything through mitm
 // (its GPS about once a second, commander input, the hang-up button, now playing). After 2 min of neither, the thread
 // asks the car nothing: one rpm probe every 30 s for the first 10 min (a quick restart), then silence until the head
-// unit speaks again or a screen asks for codes or a scan.
+// unit speaks again or a screen asks for codes.
 static volatile double hu_act; static double eng_t, rpm_t, alive_t, parked_t, probe_t; static int parked;
 static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; return r<E.sup_n&&((E.sup[r][k/8]>>(7-k%8))&1); }
 // R_FAST is "as often as possible", capped at 20 a second: one request takes 10-30 ms, and the thread must leave
@@ -102,8 +102,7 @@ static int has(int pid){ if(!pid)return 1; int r=(pid-1)/0x20, k=(pid-1)%0x20; r
 static double interval(int r){ return r>=R_FAST?0.05:r==R_MED?0.2:1.0; }
 static int oil_src, iat2_src, trans_src, trans_div; static double coolant_c=-100; static double tile_t[4];
 static void hexs(char*o,const uint8_t*b,int n){ o[0]=0; for(int i=0;i<n&&i<16;i++)sprintf(o+3*i,"%02x ",b[i]); }
-static int scan_req;                                  // under mu: the screen asked for a module scan (TESTS > SCAN)
-static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; if(scan_req)pub.scan_state=SCAN_BUSY; pthread_mutex_unlock(&mu); }
+static void publish(void){ pthread_mutex_lock(&mu); memcpy(&pub,&E,sizeof E); if(dtc_req)pub.dtc_state=DTC_BUSY; pthread_mutex_unlock(&mu); }
 static int fmods_n;                                   // extra modules with a filter on the open channel (xmodule)
 static void obd_connect(void){ char ver[200];
   if(op_ok||now()<next_try)return; next_try=now()+3;
@@ -299,15 +298,14 @@ static void dtc_done(int ok){ E.dtc_state=ok?DTC_DONE:DTC_FAILED; E.dtc_seq++; p
 // A clear answer can take seconds (the module says 7F 78 "wait" meanwhile; obd_to waits through it).
 static int can_ask(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int an);
 // Every other module's codes (UDS 19 02 0D: report the codes whose status has test failed, pending or confirmed),
-// which a generic OBD reader never asks. The modules are the last SCAN's, else the 26 that answered it in car90.
-// Over raw CAN like the scan (the ISO 15765 channel has a filter for only a few modules), about 2-5 s; then ISO
+// which a generic OBD reader never asks. The modules are the 26 that answered a module scan in car90 (SCAN is gone).
+// Over raw CAN (the ISO 15765 channel has a filter for only a few modules), about 2-5 s; then ISO
 // 15765 again. An answer is 59 02 <mask it can report> and 4 bytes a code: 3 of code (the first two as in OBD-II, the
 // third the failure type) and its status (1 failing now, 4 pending, 8 confirmed). Returns the modules that answered.
 static int dtc_modules(void){ static const uint16_t CAR90[]={0x706,0x707,0x720,0x721,0x726,0x730,0x733,0x734,0x735,0x736,0x737,0x740,0x741,
     0x750,0x754,0x760,0x764,0x784,0x7B2,0x7B7,0x7C1,0x7C2,0x7C4,0x7C5,0x7C7,0x7F1};
-  uint16_t tx[SCAN_MAX],rx[SCAN_MAX]; int nm=0,ok=0; uint8_t a[256]; char s[8];
-  if(E.scan_state==SCAN_DONE&&E.scan_n>0){ for(int i=0;i<E.scan_n;i++)if(E.scan[i].tx!=0x7E0&&E.scan[i].tx!=0x7E1){ tx[nm]=E.scan[i].tx; rx[nm++]=E.scan[i].rx; } }
-  else for(int i=0;i<(int)(sizeof CAR90/sizeof*CAR90);i++){ tx[nm]=CAR90[i]; rx[nm++]=CAR90[i]+8; }
+  uint16_t tx[32],rx[32]; int nm=0,ok=0; uint8_t a[256]; char s[8];
+  for(int i=0;i<(int)(sizeof CAR90/sizeof*CAR90);i++){ tx[nm]=CAR90[i]; rx[nm++]=CAR90[i]+8; }
   int r=op_can_open(); if(r){ LOG("trouble codes, modules: the raw CAN channel would not open (%d)",r); E.dtc_mods=0; scan_end_iso(); return op_ok?0:-9; }
   for(int i=0;i<nm;i++){ const uint8_t q[3]={0x19,0x02,0x0D}; int n=can_ask(tx[i],rx[i],q,3,a,sizeof a);
     if(n==-9){ lost(); return -9; }
@@ -341,15 +339,10 @@ static void dtc_run(int r){ uint8_t a[64]; char s[8]; int n,eng=0; static const 
   dtc_done(eng||m>0);
 }
 
-// ---------------------------------------------------------------- module scan (OBD thread): which modules this car has
-// For the length of the scan the adapter runs raw CAN instead of ISO 15765. Tester Present (02 3E 00) goes as a
-// single frame to every 11-bit address 700-7FF; any frame that comes back within SCAN_WAIT is an answer, a refusal
-// (7F 3E ..) as much as 7E 00. The OBD port is silent unless asked (the gateway), so a frame is taken as the answer
-// to the address just asked; the log has the raw bytes to check that. An address already seen answering is some
-// module's answer address and is not asked itself. 7DF, the address every engine-related module listens on, is
-// skipped: all of them answer it at once (car73). About 256 x 80 ms = 20 s. Then each module found is asked who it
-// is (scan_ident), still over raw CAN, and then ISO 15765 again.
-#define SCAN_WAIT 0.08
+// ---------------------------------------------------------------- raw CAN request (OBD thread), for CODES' other modules
+// The whole-car sweeps (SCAN: Tester Present to 700-7FF, then naming and probing what answered; the head unit sweep of
+// every routine and value while driving) were removed on 2026-12-21: a friend's CX-5 kept a module talking on the bus
+// with the car off after a sweep like it. Only known, read-only requests go to the car now.
 #define ID_WAIT 0.15
 // One mode 22 request over the raw CAN channel, with the ISO 15765 framing done here (the adapter's own ISO 15765
 // channel would need a filter per module): a single frame out; a single frame back, or a first frame, our flow
@@ -370,149 +363,6 @@ static int can_ask(uint32_t tx,uint32_t rx,const uint8_t*q,int qn,uint8_t*a,int 
       if(len>=0&&pci==2&&(x.d[0]&15)==(sn&15)){ for(int i=1;i<x.dn&&got<len;i++,got++)if(got<an)a[got]=x.d[i];   // consecutive frame
         sn++; end=now()+ID_WAIT; if(got>=len)return len<an?len:an; } }
     double left=end-now(); if(left<=0)return -1; fill((int)(left*1000)+1); } }
-// Who each module is: the identification values most modules of a CX-5 answered (ref/), asked in this order, about
-// 28 x 4 x 10-150 ms = 2-17 s. F113 and F111 are part numbers in Ford's scheme (Mazda uses its diagnostics), F188 the
-// software number, F197 the system name. The first answer that looks like a Mazda part number (4 letters or digits,
-// a dash or not, then the 2-digit group that names the part: 18 engine computer, 67 body electrics, ...) is kept in
-// ScanHit.id for the screen, else the first text. Every answer is logged raw and as text.
-static int part_like(const char*s){ for(int i=0;i<4;i++)if(!isalnum((unsigned char)s[i]))return 0; if(s[4]=='-')s++; return isdigit((unsigned char)s[4])&&isdigit((unsigned char)s[5]); }
-static int scan_ident(void){ static const uint16_t dids[]={0xF113,0xF111,0xF188,0xF197}; uint8_t a[64];
-  E.scan_state=SCAN_NAMING; E.scan_at=0; publish();
-  LOG("module id: asking %d module%s who %s",E.scan_n,E.scan_n==1?"":"s",E.scan_n==1?"it is":"they are");
-  for(int i=0;i<E.scan_n;i++){ ScanHit*h=&E.scan[i]; char best[16]=""; int bp=0; E.scan_at=i; publish();
-    for(int k=0;k<(int)(sizeof dids/sizeof*dids);k++){ const uint8_t q[3]={0x22,(uint8_t)(dids[k]>>8),(uint8_t)dids[k]};
-      int n=can_ask(h->tx,h->rx,q,3,a,sizeof a); if(n==-9)return -9;
-      if(n==-3){ LOG("module id: %03x %04X -> refused (code %02x)",h->tx,dids[k],a[0]); continue; }
-      if(n<3){ LOG("module id: %03x %04X -> no answer",h->tx,dids[k]); continue; }
-      char t[64],hx[200]; int tn=0,e=n; while(e>3&&(a[e-1]==0||a[e-1]==0xFF||a[e-1]==' '))e--;      // padding off the end
-      for(int j=3;j<e&&tn<(int)sizeof t-1;j++)t[tn++]=a[j]>=0x20&&a[j]<0x7F?(char)a[j]:'.'; t[tn]=0;
-      hx[0]=0; for(int j=0;j<n&&j<64;j++)sprintf(hx+3*j,"%02x ",a[j]);
-      LOG("module id: %03x %04X -> \"%s\" (raw %s)",h->tx,dids[k],t,hx);
-      char*p=t; while(*p==' '||*p=='.')p++; int pl=(int)strlen(p)>=6&&part_like(p);
-      if(*p&&(bp==0||(pl&&bp<2))){ snprintf(best,sizeof best,"%s",p); for(char*c=best;*c;c++)*c=(char)toupper((unsigned char)*c); bp=pl?2:1; } }
-    memcpy(h->id,best,sizeof h->id); publish(); }
-  return 0; }
-// The head unit's diagnostics (784, car78): what MDARS can reach in it, as a map for finding what its backup/restore
-// needs. Every step only asks; nothing is written, started, reset, erased or downloaded. Parked, after SCAN has
-// named the modules (scan_probe, ~10 s):
-//   1. sessions: 10 03 and every sub-function 04-7E (02, programming, is never asked: on a head unit it can mean the
-//      boot loader). One accepted goes back with 10 01 at once; a session also lapses by itself after 5 s.
-//   2. services: each ID with no parameters (a module that has the service answers "wrong length", 13, one that has
-//      not "not supported", 11), in the default session and in 10 03. That includes the flashing ones (34 36 37):
-//      with no parameters they cannot do anything. Reset, clear codes, communication control, DTC setting and
-//      write-memory are not asked.
-//   3. security levels: 27 <odd level> asks for a seed, 01-7D, in 10 03. A seed is logged; no key is ever sent (a
-//      wrong key counts toward a lock-out).
-// While driving (hu_bg, below): every routine and every value. Logged as `head unit: ...`.
-static const ScanHit*hu; static int hu_ext; static double hu_tp;
-static void hu_hex(char*hx,const uint8_t*a,int n){ hx[0]=0; for(int j=0;j<n&&j<64;j++)sprintf(hx+3*j,"%02x ",a[j]); }
-static void hu_log(int svc,int id,const uint8_t*a,int n){ char t[100],hx[200]; int tn=0,pr=n>3;
-  for(int j=3;j<n&&tn<(int)sizeof t-1;j++){ if(a[j]>=0x20&&a[j]<0x7F)t[tn++]=(char)a[j]; else if(a[j]&&a[j]!=0xFF)pr=0; } t[tn]=0; hu_hex(hx,a,n);
-  if(pr&&tn>=3)LOG("head unit: %02X %04X -> \"%s\" (raw %s)",svc,id,t,hx); else LOG("head unit: %02X %04X -> %s",svc,id,hx); }
-static int hu_ask(const uint8_t*q,int qn,uint8_t*a,int an){
-  if(hu_ext&&now()-hu_tp>2.0){ const uint8_t d[8]={2,0x3E,0x80}; if(op_can_send(hu->tx,d)<0)return -9; hu_tp=now(); }
-  return can_ask(hu->tx,hu->rx,q,qn,a,an); }
-static int hu_session(int sub,uint8_t*a){ const uint8_t q[2]={0x10,(uint8_t)sub}; int n=can_ask(hu->tx,hu->rx,q,2,a,32);
-  if(n>=2){ hu_ext=sub!=1; hu_tp=now(); } else if(sub==1)hu_ext=0; return n; }
-static void hu_at(int k){ E.scan_at=(int)(hu-E.scan)<<12|k; publish(); }
-static int hu_services(const char*where){ static const uint8_t S[]={0x10,0x19,0x22,0x23,0x24,0x27,0x29,0x2A,0x2C,0x2E,0x2F,0x31,0x34,0x35,0x36,0x37,0x38,0x3E,
-    0x83,0x84,0x86,0x87,0x12,0x17,0x18,0x1A,0x21,0x30,0x3B,0x81,0x82,0xA0,0xA1,0xA2,0xA3,0xA4,0xA5,0xA6,0xA7,0xA8,0xA9,0xAA,0xAB,0xAC,0xAD,0xAE,0xAF,
-    0xB0,0xB1,0xB2,0xB3,0xB4,0xB5,0xB6,0xB7,0xB8,0xB9,0xBA,0xBB,0xBC,0xBD,0xBE};
-  char ok[600]="",no[400]=""; int oo=0,no_=0; uint8_t a[64];
-  for(int i=0;i<(int)sizeof S;i++){ int n=hu_ask(S+i,1,a,sizeof a); if(n==-9)return -9;
-    if(n==-3&&a[0]==0x11)no_+=snprintf(no+no_,sizeof no-no_,"%02X ",S[i]);
-    else if(n==-3)oo+=snprintf(ok+oo,sizeof ok-oo,"%02X(%02x) ",S[i],a[0]);
-    else if(n<0)oo+=snprintf(ok+oo,sizeof ok-oo,"%02X(silent) ",S[i]);
-    else { char hx[200]; hu_hex(hx,a,n); oo+=snprintf(ok+oo,sizeof ok-oo,"%02X(answer %s) ",S[i],hx); } }
-  LOG("head unit: services, %s: there (code): %s",where,ok); LOG("head unit: services, %s: not supported: %s",where,no); return 0; }
-static int scan_probe(void){ uint8_t a[64]; char hx[200]; int i=0; while(i<E.scan_n&&E.scan[i].tx!=0x784)i++;
-  if(i>=E.scan_n){ LOG("head unit: 784 did not answer the scan, not probed"); return 0; }
-  hu=&E.scan[i]; hu_ext=0; double t1=now(); E.scan_state=SCAN_PROBING; hu_at(0);
-  LOG("head unit: probing 784 (answers from %03x); asks only, writes nothing",hu->rx);
-  int n=hu_session(3,a); if(n==-9)return -9;                                                  // 1. sessions
-  if(n>=2){ hu_hex(hx,a,n); LOG("head unit: session 03 accepted: %s",hx); }
-  else if(n==-3)LOG("head unit: session 03 refused (code %02x)",a[0]); else LOG("head unit: session 03: no answer");
-  char no[300]=""; int o=0;
-  for(int sub=4;sub<=0x7E;sub++){ if(!(sub&7))hu_at(sub*200/0x7E); n=hu_session(sub,a); if(n==-9)return -9;
-    if(n>=2){ hu_hex(hx,a,n); LOG("head unit: session %02X accepted: %s",sub,hx); if(hu_session(1,a)==-9)return -9; }
-    else if(n==-3&&a[0]==0x12)continue; else o+=snprintf(no+o,sizeof no-o,"%02X(%s%02x) ",sub,n==-3?"":"silent ",n==-3?a[0]:0); }
-  LOG("head unit: sessions 04-7E other than accepted or not-supported (12): %s",no);
-  hu_at(220); if(hu_session(1,a)==-9||hu_services("default session"))return -9;               // 2. services
-  hu_at(300); if(hu_session(3,a)==-9||hu_services("session 03"))return -9;
-  hu_at(380); char sd[1200]=""; o=0;                                                          // 3. security levels
-  for(int lv=1;lv<=0x7D;lv+=2){ const uint8_t q[2]={0x27,(uint8_t)lv}; n=hu_ask(q,2,a,sizeof a); if(n==-9)return -9;
-    if(n>=2){ hu_hex(hx,a,n); LOG("head unit: security level %02X gives a seed: %s",lv,hx); }
-    else if(n==-3&&a[0]==0x12)continue; else o+=snprintf(sd+o,sizeof sd-o,"%02X(%s%02x) ",lv,n==-3?"":"silent ",n==-3?a[0]:0); }
-  LOG("head unit: security levels other than a seed or not-supported (12): %s",sd);
-  if(hu_session(1,a)==-9)return -9; hu_at(512);
-  LOG("head unit: probe done in %.0f s",now()-t1); return 0; }
-// The head unit sweep while driving (hu_bg, OBD thread): 31 03 <id> (request a routine's results: runs nothing; a
-// routine that exists but was not started answers 24, one that does not 31) for 0000-FFFF, then 22 <id> for
-// 0000-FFFF, both in session 03, through an adapter filter for 784 -> 78C next to the gauge's own requests: one per
-// pass while our screen shows, up to 3 while it is hidden. An answer is logged; a refusal other than 31 too (33:
-// there but locked behind security access, 22: there but not now). Answers are cut at 64 bytes (the adapter's
-// packet). Where it is (stage, next id, session) is a `husweep` line in trips.txt, saved every 30 s with the fuel
-// totals, so it goes on where the last drive stopped; Car.hu_sweep (per mille) shows on SCAN. Session 03 stays open
-// because every request restarts its 5 s timer; after a gap it is asked again. If the head unit will not open 03
-// (it may refuse while moving) the sweep uses the default session after 20 tries. An id that gets no answer twice is
-// skipped only if Tester Present still answers (else the head unit is asleep and the same id is asked later).
-static int hb_stage, hb_next, hb_sess=3, hb_hits[2], hb_dirty, hb_try, hb_refuse03, hb_first=-1, hb_same=1, hb_logged, hb_mute; static double hb_wait, hb_last;
-static void hb_pub(void){ E.hu_sweep=hb_stage>=2?1000:(int)(((long)hb_stage*65536+hb_next)*1000/131072); }
-static void hb_load(const char*s){ const char*p=strstr(s,"\nhusweep "); if(!p&&!strncmp(s,"husweep ",8))p=s-1;
-  if(p&&sscanf(p+9,"%d %x %d %d %d",&hb_stage,&hb_next,&hb_sess,&hb_hits[0],&hb_hits[1])==5){ if(hb_stage<0||hb_stage>2||hb_next<0||hb_next>0xFFFF)hb_stage=hb_next=0;
-    LOG("head unit sweep: %s at %04X (session %02X), %d routines and %d values so far",hb_stage==0?"routines":hb_stage==1?"values":"done",hb_next,hb_sess,hb_hits[0],hb_hits[1]); }
-  hb_pub(); }
-static int hb_save(char*b,int max){ return snprintf(b,max,"# head unit sweep (gauge.c hu_bg): stage next-id session routines-found values-found\nhusweep %d %04X %d %d %d\n",hb_stage,hb_next,hb_sess,hb_hits[0],hb_hits[1]); }
-static int hb_req(const uint8_t*q,int qn,uint8_t*a,int ms){ int n=obd_to(0x784,0x78C,q,qn,a,ms); if(n==-9)lost(); else hb_last=now(); return n; }
-static void hb_advance(void){ hb_next++; hb_try=0; hb_mute=0; hb_dirty=1;
-  if(hb_next<=0xFFFF){ hb_pub(); return; }
-  LOG("head unit sweep: %s done, %d answered",hb_stage==0?"routines":"values",hb_hits[hb_stage]);
-  hb_stage++; hb_next=0; hb_first=-1; hb_same=1; hb_pub();
-  if(hb_stage>=2){ uint8_t a[64]; const uint8_t q[2]={0x10,0x01}; hb_req(q,2,a,150); LOG("head unit sweep: all done"); } }
-static void hu_bg(int k){ uint8_t a[64];
-  if(hb_stage>=2||!op_ok||now()<hb_wait)return;
-  if(!xmodule(0x784)){ hb_wait=now()+60; return; }
-  if(hb_sess==3&&now()-hb_last>3.0){ const uint8_t q[2]={0x10,0x03}; int n=hb_req(q,2,a,150); if(n==-9)return;
-    if(n==-1){ hb_wait=now()+10; return; }
-    if(n==-3){ if(hb_refuse03<3)LOG("head unit sweep: session 03 refused (code %02x)",a[0]);
-      if(++hb_refuse03>=20||a[0]==0x12||a[0]==0x11){ hb_sess=1; hb_dirty=1; LOG("head unit sweep: going on in the default session"); } else { hb_wait=now()+15; return; } } }
-  for(int j=0;j<k&&hb_stage<2;j++){ uint8_t q[4]; int qn=0, svc=hb_stage==0?0x31:0x22;
-    q[qn++]=(uint8_t)svc; if(svc==0x31)q[qn++]=3; q[qn++]=(uint8_t)(hb_next>>8); q[qn++]=(uint8_t)hb_next;
-    int n=hb_req(q,qn,a,hb_try?2000:100); if(n==-9)return;                                       // the retry waits for a long multi-frame answer
-    if(n==-1){ if(++hb_try<2){ hb_last=0; hb_wait=now()+1; return; }
-      const uint8_t tp[2]={0x3E,0x00}; int t=hb_req(tp,2,a,150); if(t==-9)return;
-      if(t==-1&&++hb_mute<3){ LOG("head unit: %02X %04X -> no answer, and none to Tester Present after it; again in 20 s",svc,hb_next);
-        hb_try=0; hb_last=0; hb_wait=now()+20; return; }                                          // asleep: the same id later
-      if(t==-1){ LOG("head unit: %02X %04X -> silent 3 times, Tester Present too; skipped",svc,hb_next); hb_advance(); continue; }  // car84-92 stuck at 22 D901 this way
-      LOG("head unit: %02X %04X -> no answer",svc,hb_next); hb_advance(); continue; }
-    if(n==-3){ int c=a[0];
-      if(c==0x7F||c==0x7E){ hb_last=0; if(hb_sess==1){ hb_advance(); continue; } return; }    // not in this session: 03 lapsed, asked again next pass
-      if(hb_next<64){ if(hb_first<0)hb_first=c; else if(c!=hb_first)hb_same=0;
-        if(hb_next==63&&hb_same&&hb_first!=0x31){ LOG("head unit sweep: %02X: the first 64 all refused with %02x, so it tells nothing; next stage",svc,c); hb_next=0xFFFF; hb_advance(); continue; } }
-      if(c!=0x31&&hb_logged++<5000)LOG("head unit: %02X %04X -> refused (code %02x)",svc,hb_next,c);
-      hb_advance(); continue; }
-    hb_hits[hb_stage]++; hu_log(svc,hb_next,a,n); hb_advance(); } }
-static void scan_end(int st){ E.scan_state=st; publish(); scan_end_iso(); }
-static void scan_run(void){ uint8_t seen[256]={0};
-  E.scan_state=SCAN_BUSY; E.scan_n=0; E.scan_at=0x700; publish();
-  if(!op_ok){ LOG("module scan: no adapter"); E.scan_state=SCAN_FAILED; publish(); return; }
-  int r=op_can_open(); if(r){ LOG("module scan: the raw CAN channel would not open (%d)",r); scan_end(SCAN_FAILED); return; }
-  LOG("module scan: Tester Present to 700-7FF");
-  for(uint32_t tx=0x700;tx<=0x7FF;tx++){
-    E.scan_at=(int)tx; if(!(tx&7))publish();
-    if(seen[tx&0xFF]||tx==0x7DF)continue;
-    const uint8_t d[8]={0x02,0x3E,0x00,0,0,0,0,0};
-    if(op_can_send(tx,d)<0){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
-    double end=now()+SCAN_WAIT; Rx x;
-    for(;;){ while(next(&x)){ if(x.kind!=2||x.ch!='5'||(x.type&0x20)||x.id<0x700||x.id>0x7FF||x.id==tx||x.dn<2)continue;   // 0x20: our own frame looped back
-        char hx[60]; hexs(hx,x.d,x.dn); LOG("module scan: %03x -> answer from %03x: %s",tx,x.id,hx);
-        if(seen[x.id&0xFF])continue; seen[x.id&0xFF]=1;
-        uint8_t code=x.d[1]==0x7E?0:x.d[1]==0x7F&&x.dn>=4?x.d[3]:0xFF;
-        if(E.scan_n<SCAN_MAX)E.scan[E.scan_n++]=(ScanHit){(uint16_t)tx,(uint16_t)x.id,code,""}; publish(); }
-      double left=end-now(); if(left<=0)break; fill((int)(left*1000)+1); } }
-  E.scan_at=0x800; LOG("module scan: done, %d module%s",E.scan_n,E.scan_n==1?"":"s");
-  if(scan_ident()||scan_probe()){ lost(); E.scan_state=SCAN_FAILED; publish(); return; }
-  scan_end(SCAN_DONE); }
 
 // ---------------------------------------------------------------- demo (-demo): made-up values, on the OBD thread
 static uint8_t u8(double v){ return v<0?0:v>255?255:(uint8_t)lround(v); }
@@ -585,12 +435,6 @@ static void demo_x(double t){ double mph=(60+40*sin(t*0.05))*0.621371;
     else if(i==X_BRAKE_SW||i==X_BRAKE_LT||i==X_BOO||i==X_BPA)d->n=0;                            // not on this made-up car
     else if(i==X_ODO){ int k=23456+(int)(t/60); d->b[0]=k>>16; d->b[1]=k>>8; d->b[2]=k; d->n=3; } } }
 static int demo_cleared;
-static void demo_scan(void){ static const ScanHit D[]={{0x706,0x70E,0,""},{0x720,0x728,0,""},{0x726,0x72E,0,""},{0x730,0x738,0,""},{0x760,0x768,0,""},{0x7E0,0x7E8,0,""},{0x7E1,0x7E9,0x11,""}};
-  static const char*ID[]={"BDTS-67-XC0","BCKA-55-430","BCKA-67-560","BCKA-32-881","BCKA-43-7A0","PX3J-18-881","PY8W-21-1C0"};
-  E.scan_state=SCAN_BUSY; E.scan_n=0; for(int tx=0x700;tx<=0x7FF;tx++){ E.scan_at=tx; for(int i=0;i<(int)(sizeof D/sizeof*D);i++)if(D[i].tx==tx)E.scan[E.scan_n++]=D[i];
-    if(!(tx&7)){ publish(); usleep(80000); } }
-  E.scan_state=SCAN_NAMING; for(int i=0;i<E.scan_n;i++){ E.scan_at=i; publish(); usleep(300000); snprintf(E.scan[i].id,sizeof E.scan[i].id,"%s",ID[i]); }
-  E.scan_at=0x800; E.scan_state=SCAN_DONE; LOG("demo module scan: %d modules",E.scan_n); publish(); }
 static void demo_step(void){ double t=now()-t0;
   map_kpa=(int)(101+(95*sin(t*0.7)+30*sin(t*2.1))*(sin(t*0.13)>-0.3)); if(map_kpa<25)map_kpa=25; if(map_kpa>250)map_kpa=250;
   E.have=1; E.tile[T_COOLANT]=192; E.tile[T_OIL]=205; E.tile[T_TRANS]=188; E.tile[T_IAT2]=(int)(96+14*sin(t*0.3)); strcpy(E.status,"DEMO VALUES");
@@ -607,14 +451,14 @@ static void demo_dtc(int r){ E.dtc_state=DTC_BUSY; publish(); usleep(r==2?150000
   LOG("demo trouble codes: %s, %d codes",r==2?"cleared":"read",E.dtc_n); dtc_done(1); }
 
 // ---------------------------------------------------------------- the OBD thread
-// 1 while parked: ask the car nothing this pass. user: a screen asked for codes or a scan (someone is in the car).
+// 1 while parked: ask the car nothing this pass. user: a screen asked for codes (someone is in the car).
 static int park_step(int user){ double t=now(); uint8_t a[16];
   if(alive_t==0)alive_t=t;                                                                   // 2 min of grace at start
   if(hu_act>alive_t)alive_t=hu_act; if(eng_t>alive_t)alive_t=eng_t; if(user)alive_t=t;
   if(parked){
     if(alive_t<=parked_t&&op_ok&&t-parked_t<600&&t-probe_t>=30){ const uint8_t q[]={0x01,0x0C}; probe_t=t; req(0x7E0,0x7E8,q,2,a,200); if(eng_t>alive_t)alive_t=eng_t; }
     if(alive_t<=parked_t)return 1;
-    parked=0; misses=0; LOG("car is on again (%s): asking the car again",user?"a screen asked":eng_t>=alive_t?"engine running":"head unit messages"); return 0; }
+    parked=0; misses=0; LOG("car is on again (%s): asking the car again",user?"a screen asked for codes":eng_t>=alive_t?"engine running":"head unit messages"); return 0; }
   if(op_ok&&ecu_ok&&t-rpm_t>5){ const uint8_t q[]={0x01,0x0C}; rpm_t=t; req(0x7E0,0x7E8,q,2,a,200); if(eng_t>alive_t)alive_t=eng_t; }   // is the engine turning?
   if(t-alive_t<120)return 0;
   parked=1; parked_t=probe_t=t; ecu_ok=E.have=0;
@@ -622,21 +466,20 @@ static int park_step(int user){ double t=now(); uint8_t a[16];
   publish(); return 1; }
 
 static void *obd_thread(void*arg){ (void)arg; uint8_t a[64];
-  for(;;){ double ps=now(), pass=0.05; int dr, sr, any, shown;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
-    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; sr=scan_req; scan_req=0; shown=sh_shown; pthread_mutex_unlock(&mu);
+  for(;;){ double ps=now(), pass=0.05; int dr, any;                 // a pass takes at least 50 ms, so the thread cannot hog the CPU
+    pthread_mutex_lock(&mu); memcpy(want,sh_want,sizeof want); memcpy(xwant,sh_xwant,sizeof xwant); wflags=sh_flags; any=sh_shown&&!surveyed; dr=dtc_req; dtc_req=0; pthread_mutex_unlock(&mu);
     // screens ask only for values the survey says are offered, so until it has run they may want nothing (DATA does):
     // while our screen shows, finding the engine computer and surveying it counts as wanted
     if(!any)any=wflags!=0; for(int p=0;p<256&&!any;p++)any=want[p]!=0; for(int i=0;i<X_COUNT&&!any;i++)any=xwant[i]!=0;
-    if(demo){ if(dr)demo_dtc(dr); if(sr)demo_scan(); demo_step(); publish(); }
+    if(demo){ if(dr)demo_dtc(dr); demo_step(); publish(); }
     else { obd_connect();
-      if(park_step(dr||sr)){ pass=0.5; rate_t0=now(); rate_n=0; }                       // parked: nothing goes to the car
+      if(park_step(dr)){ pass=0.5; rate_t0=now(); rate_n=0; }                       // parked: nothing goes to the car
       else if(dr)dtc_run(dr);
-      else if(sr)scan_run();
-      else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; if(op_ok&&ecu_ok)hu_bg(3); }   // no adapter, or nothing wanted: only the head unit sweep
+      else if(!op_ok||!any){ rate_t0=now(); rate_n=0; pass=0.1; }   // no adapter, or nothing wanted: the car is asked nothing
       else if(!ecu_ok){ const uint8_t q[]={0x01,0x00}; req(0x7E0,0x7E8,q,2,a,200); pass=0.2; }   // engine off or asleep: one probe per pass
       else { if(!surveyed&&now()>=survey_at)survey();
         if(ecu_ok&&(wflags&W_BOOST))boost_step(); else if(ecu_ok&&(wflags&W_TEMPS))temps_step();
-        poll_wanted(); poll_xwanted(); if(op_ok&&ecu_ok)hu_bg(shown?1:3); }
+        poll_wanted(); poll_xwanted(); }
       set_status(); publish(); }
     double left=ps+pass-now(); if(left>0)usleep((useconds_t)(left*1e6)); }
   return 0; }
@@ -712,17 +555,12 @@ static Car view;                                      // the main thread's copy 
 static int nobg, nobg_arg, keep_totals; static const char*trips="/mnt/UPAN/trips.txt",*trips_w; static double save_at;
 // The fuel totals on the stick: written to a new file, synced, then renamed over the old one, so pulling the power
 // mid-write leaves the previous copy.
-static char sc[32768]; static int scn=-1;            // the screens' part of trips.txt as last written (or read)
-static void totals_load(void){ static char b[32768]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); scn=0; return; }
-  size_t n=fread(b,1,sizeof b-1,f); fclose(f); b[n]=0; screen_load(b); hb_load(b); LOG("fuel totals read from %s",trips);
-  scn=0; for(char*l=b;*l;){ char*e=strchr(l,'\n'); int ln=e?(int)(e-l)+1:(int)strlen(l);                   // the screens' lines, for a save of the sweep alone
-    if(strncmp(l,"husweep ",8)&&strncmp(l,"# head unit sweep",17)&&scn+ln<(int)sizeof sc-1024){ memcpy(sc+scn,l,ln); scn+=ln; } l+=ln; } }
+static void totals_load(void){ static char b[32768]; FILE*f=fopen(trips,"r"); if(!f){ LOG("no fuel totals at %s yet",trips); return; }
+  size_t n=fread(b,1,sizeof b-1,f); fclose(f); b[n]=0; screen_load(b); LOG("fuel totals read from %s",trips); }
 static int quiet;                                     // the engine is off: write as little as possible to the stick (quiet_step)
 static void totals_save(void){ static char b[32768]; char tmp[300]; static int logged;
   if(!keep_totals||quiet||now()<save_at)return; save_at=now()+30;
-  // the screens' part only when it changed, so the last copy is kept for a save of the head unit sweep alone
-  int n=screen_save(sc,sizeof sc-1024); if(n>0)scn=n; else if(!hb_dirty||scn<0)return;
-  hb_dirty=0; memcpy(b,sc,scn); n=scn+hb_save(b+scn,(int)sizeof b-scn);
+  int n=screen_save(b,sizeof b); if(n<=0)return;                                      // only when they changed
   const char*to=trips_w?trips_w:trips; snprintf(tmp,sizeof tmp,"%s.new",to); FILE*f=fopen(tmp,"w");
   if(!f){ if(!logged++)LOG("cannot write %s (%s); fuel totals are not kept",tmp,strerror(errno)); return; }
   int ok=fwrite(b,1,n,f)==(size_t)n; ok&=fflush(f)==0; fsync(fileno(f)); ok&=fclose(f)==0;
@@ -969,7 +807,6 @@ static int act(int a){
   if(a==ACT_RADAR_MUTE)ds1_mute("RADAR pressed");
   if(a==ACT_RADAR_SET){ int n,v; char b[32]; screen_radar_setting(&n,&v); snprintf(b,sizeof b,"set %d %d",n,v); ds1_cmd(b); }
   if(a==ACT_RADAR_LOCK)ds1_cmd("lock");
-  if(a==ACT_SCAN){ LOG("screen asked for a module scan"); pthread_mutex_lock(&mu); scan_req=1; pub.scan_state=SCAN_BUSY; pthread_mutex_unlock(&mu); }
   if(a==ACT_EJECT&&!eject){ eject=1; eject_at=now(); quiet_enter("eject asked: quiet and the stick read-only until EJECT is pressed again or the next start"); }
   if(a==ACT_EJECT_CANCEL&&eject){ eject=0; if(quiet){ quiet=0; unlink("/tmp/quiet"); } LOG("eject undone: the stick is written to again (quiet again 5 s after the engine stops, as usual)"); }
   return a==ACT_CARPLAY?'C':a==ACT_MIRROR?'M':0; }

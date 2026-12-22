@@ -18,12 +18,12 @@ Logs on the stick: `logs/carN.log` (injector) and `logs/carN.gauge.log` (adapter
 frame rate, readings).
 
 **Parked (since 2026-12-21).** The car keeps the dongle powered after it is switched off, and `gauge` used to go on
-asking: one `01 00` probe every 0.2 s while the engine computer was silent, and full reading plus the head unit sweep
+asking: one `01 00` probe every 0.2 s while the engine computer was silent, and full reading plus the head unit sweep (since removed)
 whenever it answered. Requests on the OBD port can wake the car's modules, and the car went flat overnight (too dead to
 unlock). Now the car counts as on while the engine turns (`01 0C` rpm > 0 or `01 0D` speed > 0; rpm is read every 5 s if
 no screen asks for it) or the head unit sends anything through `mitm` (its GPS about once a second, commander input,
 hang-up, now playing). After 2 min of neither, nothing goes to the car: one `01 0C` probe every 30 s for the first
-10 min (a quick restart), then silence until the head unit speaks again or a screen asks for codes or a scan. The
+10 min (a quick restart), then silence until the head unit speaks again or a screen asks for codes. The
 status reads `CAR OFF: OBD QUIET`. Log lines: `car looks off ...` and `car is on again (...)`. The Tactrix itself has
 no sleep mode and still draws its idle current from pin 16; measure it before trusting a week parked.
 
@@ -397,53 +397,23 @@ shows, a small box with the title and artist sits at the top right, over the hea
   (stored, pending, permanent) of the engine (7E0) and transmission (7E1), 500 ms each. Clearing sends 04 to
   both, 3 s each, then reads again. Live values pause meanwhile. Codes and refusals go to the log.
   Since 2026-12-15 a read then asks every other module for its own codes, which a generic OBD reader never does:
-  UDS `19 02 0D` (codes failing now, pending or confirmed) over raw CAN like SCAN, to the last SCAN's modules or
-  else the 26 that answered in car90, then ISO 15765 again: about 2-5 s more. Each code is 3 bytes plus status;
+  UDS `19 02 0D` (codes failing now, pending or confirmed) over raw CAN to the 26 modules that answered the
+  module scan in car90, then ISO 15765 again: about 2-5 s more. Each code is 3 bytes plus status;
   the screen shows `B1D02-15` (the third byte is the failure type), the module's name and address, red when
   confirmed, amber when pending, 8 a page (tilt for more). Logged as `trouble codes, 726: 1` and `  B1D02-15 status
   2f`. CLEAR ENGINE still clears only engine and transmission; clearing other modules (`14`) is not sent. Not yet
   tried on the car.
-- **Module scan** (TESTS > SCAN, `ACT_SCAN`, added 2026-12-10). Which diagnostic addresses answer on this car, as
-  the starting point for identifier sweeps (the head unit, for the commander's touch sensor). The adapter swaps the
-  ISO 15765 channel for raw CAN (`ato5`, a pass filter for 700-7FF, as `optest`'s raw listen did on 2026-12-07),
-  sends Tester Present (`02 3E 00`) to each address 700-7FF and waits 80 ms: about 20 s. Any frame back counts,
-  a refusal too; the port is otherwise silent, so the frame belongs to the address just asked. Addresses already
-  seen answering are skipped (they are answer addresses). 7DF is skipped too: every engine-related module answers
-  it at once. Every answer is logged raw: `module scan: 7e0 -> answer from 7e8: ...`. The first run (car73,
-  2026-12-11, driving) found 28 modules, each answering at its address + 8, and no other frames.
-  Then each module found is asked who it is, still over raw CAN: `22 F113`, `F111`, `F188` and `F197` (part numbers,
-  software number, system name; a CX-5's modules answered the first three, `ref/`). `gauge` does the ISO 15765
-  framing itself (single frame out; first frame, our flow control `30 00 00`, consecutive frames back), so no
-  adapter filter per module is needed. Each frame is waited for 150 ms: 28 modules take 2-17 s. Every answer is
-  logged raw and as text: `module id: 726 F113 -> "BCKA-67-5X0" (raw 62 f1 13 ...)`, or `refused (code 31)`, or
-  `no answer`. The first answer that looks like a Mazda part number (4 letters or digits, then the 2-digit group:
-  18 engine, 21 transmission, 32 steering, 43 brakes, 51 lamps, 55 instrument cluster, 57 airbags, 61 air
-  conditioning, 66 audio, 67 body electrics) goes to the screen, which names the cell after the group. Then ISO
-  15765 again, with only the 7E0 and 7E1 filters (other modules get theirs back when next asked).
-  car78 (2026-12-11) answered `F113`, `F111` and `F188` on 27 modules; all refused `F197`, 7F1 refused all four.
-  `F113` is the hardware part number with a real group (720 `BFWM-55430` cluster, 737 `BHAA-57K30` airbags, 760
-  `BCKA-437A0` brakes, 7E0 `PX4L-18881`). `F188` is the software number and mostly reads `xxxx-66Sxx`, so its 66 says
-  nothing. The head unit is 784 (`BGMC-669C0`, software `7000C0A-NA06_12016`, the format of Mazda's head unit
-  updates). The head-up display is probably 7B2 (`BGKP-55HU0`). 707, 726 and 750 share `DN4J-67560-D` (body control).
-  FORScan does not support this car and the head unit's update packages are encrypted, so the way to the values of
-  these modules is OBD. car81 (2026-12-12) read `F100-F1FF` and `DD00-DDFF` from 720, 7B2 and 784: identity only.
-  The cluster gave 10 answers (part numbers, boot software `DFR5-554K6`, serial), the HUD 8, the head unit 35
-  (part numbers of seven sub-parts in `F117`-`F11D`, serials in `F141`-`F147`; `DD00`-`DD1B` all zero, so no
-  odometer or outside air there). None knows UDS `24` (scaling). The head unit is now mapped, to find what MDARS uses for its backup/restore. Everything only asks;
-  nothing is written, started, reset or erased, and no security key is sent. Parked, after naming, SCAN asks in
-  about 10 s which sessions open (`10 03`-`7E`, never `02`), which services exist (each sent with no parameters,
-  the flashing ones `34 36 37` included: "wrong length" means there), and which security levels give a seed.
-  While driving, the gauge sweeps in the background: `31 03` (a routine's results: runs nothing; an existing
-  routine that was not started answers 24) for `0000-FFFF`, then `22` for `0000-FFFF`, in session 03, through a
-  filter for 784 next to its own requests (1 a pass while our screen shows, 3 while hidden). Where it is goes into
-  trips.txt as a `husweep` line every 30 s, so each drive goes on from the last; SCAN shows the percentage, bottom
-  right. At ~22 ms a request, expect a few hours of driving. Logged as `head unit: ...`.
-  car90 (2026-12-14, parked): session 03 opens (`50 03 00 32 01 f4`), 04-7E do not. Services in both sessions: only
-  `10 19 22 27 31 3E`; `23 35` (memory read), `2E` (write), `34 36 37` (flashing) and `2F` are all "not supported".
-  Security level 23 gives a seed in session 03 (in the default session 27 says 7F); 27/2B/2F say 24, the rest 7E.
-  The sweep so far (car84): no routine answers `31 03` (all 31, a few 12/24); values `0202`, `032B`, `D100`, `D111`
-  answer one byte each. From car84 to car92 it sat at `22 D901`: no answer and no Tester Present after it, retried
-  every 20 s for ever. Since 2026-12-15 the retry waits 2 s (a long answer) and an id silent 3 times is skipped.
+- **Module scan and head unit sweep: removed (2026-12-21).** TESTS > SCAN sent Tester Present to every address
+  700-7FF over raw CAN, asked each module that answered who it is, and mapped the head unit's sessions, services and
+  seed levels; while driving, `gauge` swept the head unit's `31 03` and `22` for `0000-FFFF`. A friend's CX-5 kept a
+  module sending on the bus with the car off after a sweep like this, through ignition cycles and a start, so both
+  are gone and only known, read-only requests go to the car. What they found stays: 28 modules, each answering at
+  its address + 8 (706 707 720 721 726 730 733-737 740 741 750 754 760 764 784 7B2 7B7 7C1 7C2 7C4 7C5 7C7 7E0 7E1
+  7F1; car73, car78). Part numbers (`22 F113`): 720 `BFWM-55430` cluster, 737 `BHAA-57K30` airbags, 760 `BCKA-437A0`
+  brakes, 7E0 `PX4L-18881`, 784 `BGMC-669C0` head unit (software `7000C0A-NA06_12016`), 7B2 `BGKP-55HU0` probably the
+  head-up display; 707, 726 and 750 share `DN4J-67560-D` (body control). The head unit (car90): session 03 opens,
+  services `10 19 22 27 31 3E` only, level 23 gives a seed; no routine answered `31 03`, values `0202`, `032B`,
+  `D100`, `D111` answer one byte each. CODES still asks the 26 modules of car90 for their codes (read only).
 - **Slice headers match the phone.** The injector parses the phone's SPS and tells the gauge the two field
   widths that matter (`frame_num` bits, picture-order-count bits). x264, patched by
   `tools/x264-phone-headers.patch.py`, takes them from the environment. The x264 settings in `gauge.c`
@@ -500,8 +470,6 @@ On a computer: `gauge -demo -o out.h264 -n 100` writes a playable sample with ma
 
 - The song banner: `now playing:` lines in carN.log, the banner on a track skip, and that the screen under it comes back
 - BOOST read 20 times a second (was 10 until 2026-12-09): whether music still plays smoothly
-- SCAN (TESTS > SCAN, `docs/gauge.md` How the pieces fit): whether the adapter opens a raw CAN channel (`ato5`) and
-  takes the pass filter, which modules answer, and that ISO 15765 reading resumes after it
 - DATA (TESTS > DATA: every offered value) and CODES (read and clear trouble codes; whether the engine computer accepts 04
   with the engine running)
 - FUEL (whether `9D` gives sensible numbers; trip mpg against the car's own) and the reading while hidden

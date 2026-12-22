@@ -4,7 +4,7 @@
 // The shell: the car starts on BOOST. The Home key opens HOME, a grid of app tiles (turn the knob or tilt up/down to
 // pick, press to open): BOOST, FUEL (mpg and trip totals), CAR (tires, oil, battery, ...; press opens CODES, read
 // and clear trouble codes), DOOM, MIRROR, RADAR (the DS1 radar detector), the TESTS folder (KNOB, a button test; DATA,
-// every value the engine computer offers; SCAN, which modules answer; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
+// every value the engine computer offers; only in developer mode), CARPLAY and SETTINGS (the switches in settings.txt on the stick). A tile can be an app, a folder of more tiles (TESTS), or an action for the platform
 // (CARPLAY). EJECT makes the stick safe to pull. An app can also sit
 // under another app (CODES under CAR). Back leaves an app for where it was opened from; Home opens HOME. HOME is the
 // top: there Home and Back only go back to its first page, never into an app.
@@ -219,7 +219,7 @@ static Col grey(int v){ return rgb(v,v,v); }
 
 // ---- line icons, drawn in a 48 x 48 box scaled to s pixels around (cx,cy), lines sw pixels wide
 enum { LI_NONE, LI_BOOST, LI_FUEL, LI_CAR, LI_POWER, LI_TIMER, LI_RADAR, LI_MIRROR, LI_TESTS, LI_DOOM, LI_SETTINGS, LI_EJECT, LI_CARPLAY,
-       LI_KNOB, LI_DATA, LI_SCAN, LI_DISPLAY, LI_SYSTEM, LI_SOUND, LI_BANDS, LI_FILTERS, LI_GPS, LI_LOCK };
+       LI_KNOB, LI_DATA, LI_DISPLAY, LI_SYSTEM, LI_SOUND, LI_BANDS, LI_FILTERS, LI_GPS, LI_LOCK };
 static double ic_x,ic_y,ic_k,ic_w; static Col ic_c;
 #define IX(v) (ic_x+(v)*ic_k)
 #define IY(v) (ic_y+(v)*ic_k)
@@ -249,7 +249,6 @@ static void line_icon(int ic,double cx,double cy,double s,double sw,Col c){
   case LI_CARPLAY: { iR(6,6,36,36,9); double p[]={20,16,20,32,33,24,20,16}; iP(p,4); break; }
   case LI_KNOB: iC(24,24,17); aa_dot(IX(24),IY(14),3*ic_k,c); break;
   case LI_DATA: for(int i=0;i<4;i++){ iL(6,10+9.5*i,20,10+9.5*i); iL(28,10+9.5*i,42-(i&1)*8,10+9.5*i); } break;
-  case LI_SCAN: iL(5,30,43,30); for(int i=0;i<3;i++){ iR(8+13*i,12,8,10,1); iL(12+13*i,22,12+13*i,30); } break;
   case LI_DISPLAY: iR(4,10,40,24,3); iL(18,40,30,40); iL(24,34,24,40); break;
   case LI_SYSTEM: iR(12,12,24,24,2); iR(19,19,10,10,0); for(int i=0;i<3;i++){ double v=18+6*i; iL(v,6,v,12); iL(v,36,v,42); iL(6,v,12,v); iL(36,v,42,v); } break;
   case LI_SOUND: { double p[]={6,18,14,18,24,9,24,39,14,30,6,30,6,18}; iP(p,7); iA(25.34,24,9,-.891,.891); iA(25.42,24,16,-.848,.848); break; }
@@ -2380,58 +2379,6 @@ static void radar_draw(const Car*c){ char b[160], k[160]; int st=c->ds1<DS1_OFF|
     if(k[2]=='1')text_r(&FONT_SML,1220,470,"DS1: LOW BATTERY",235); }
   header(c); }
 
-// ---------------------------------------------------------------- MODULE SCAN (TESTS > SCAN): which modules answer on this car
-// A press asks the platform to scan (ACT_SCAN): Tester Present to every 11-bit address 700-7FF, about 20 s, then each
-// module found is asked who it is (up to 17 s more), then the head unit's sessions, services and seed levels (~10 s);
-// nothing else is read meanwhile. Bottom right: how far the head unit sweep that runs while driving has got. Each module found is a cell: the
-// address it is asked on, a name, and what it said it is (its part number), or the address it answers from until
-// then. The name is ours where we know the module, else guessed from the part number's group. Amber: it refused
-// Tester Present (it is there all the same; the code is in the log). The starting point for identifier sweeps.
-#define MS_N 28                                                 /* cells: 4 x 7 */
-static int ms_state=-1, ms_at=-1, ms_n=-1; static uint64_t ms_named;   /* ms_named bit i: cell i shows its part number */
-// Mazda part numbers: 4 letters or digits, then the group that says what the part is (BCKA-67-5X0: 67, body electrics), named after Mazda's parts catalogue sections
-static int ms_group(const char*s){ for(int i=0;i<4;i++){ char c=s[i]; if(!((c>='A'&&c<='Z')||(c>='0'&&c<='9')))return -1; }
-  if(s[4]=='-')s++; return s[4]>='0'&&s[4]<='9'&&s[5]>='0'&&s[5]<='9'?(s[4]-'0')*10+s[5]-'0':-1; }
-static const char*ms_name(const ScanHit*h){ switch(h->tx){ case 0x7E0: return "ENGINE"; case 0x7E1: return "TRANS"; case 0x726: return "BODY";
-  case 0x730: return "STEER"; case 0x760: return "ABS"; case 0x720: return "METER"; case 0x7B2: return "HUD"; case 0x784: return "HEAD"; }
-  switch(ms_group(h->id)){ case 18: return "ENGINE"; case 21: return "TRANS"; case 32: return "STEER"; case 43: return "BRAKES";
-  case 51: return "LAMPS"; case 55: return "METER"; case 57: return "AIRBAG"; case 61: return "HVAC"; case 66: return "AUDIO";
-  case 67: return "ELEC"; default: return ""; } }
-static int ms_hu=-1;
-static void modules_enter(void){ header_static("Module scan"); ms_state=ms_at=ms_n=ms_hu=-1;
-  text(&FONT_SML,60,462,"PARKED, ENGINE RUNNING.  RAW ANSWERS IN THE LOG",110); }
-static int modules_input(int code){
-  if(code==IN_PRESS){ if(ms_state!=SCAN_BUSY&&ms_state!=SCAN_NAMING&&ms_state!=SCAN_PROBING)pending_action=ACT_SCAN; return 1; }
-  return code==IN_RELEASE||code==IN_LEFT||code==IN_RIGHT||code==IN_TILT_LEFT||code==IN_TILT_RIGHT||code==IN_TILT_UP||code==IN_TILT_DOWN; }
-static void modules_draw(const Car*c){ char b[80]; int st=c->scan_state, n=c->scan_n<0?0:c->scan_n>SCAN_MAX?SCAN_MAX:c->scan_n;
-  if(st!=ms_state||((st==SCAN_BUSY||st==SCAN_NAMING||st==SCAN_PROBING)&&c->scan_at!=ms_at)||n!=ms_n){ rect(0,76,W,62,BG);
-    if(st==SCAN_BUSY){ int at=c->scan_at<0x700?0x700:c->scan_at>0x800?0x800:c->scan_at, w=(at-0x700)*1160/256;
-      rect(60,82,1160,10,PANEL); rect(60,82,w,10,LIVE); snprintf(b,sizeof b,"ASKING %03X ...  %d FOUND",at>0x7FF?0x7FF:at,n); text(&FONT_MED,60,128,b,235); }
-    else if(st==SCAN_NAMING){ int at=c->scan_at<0?0:c->scan_at>n?n:c->scan_at;
-      rect(60,82,1160,10,PANEL); if(n)rect(60,82,at*1160/n,10,LIVE);
-      snprintf(b,sizeof b,"ASKING WHO %03X IS ...  %d OF %d",at<n?c->scan[at].tx:0,at+1>n?n:at+1,n); text(&FONT_MED,60,128,b,235); }
-    else if(st==SCAN_PROBING){ int i=c->scan_at>>12, k=c->scan_at&4095; if(k>512)k=512;
-      rect(60,82,1160,10,PANEL); rect(60,82,k*1160/512,10,LIVE);
-      snprintf(b,sizeof b,"READING %03X ...",i>=0&&i<n?c->scan[i].tx:0); text(&FONT_MED,60,128,b,235); }
-    else if(st==SCAN_IDLE)text(&FONT_MED,60,128,"PRESS THE KNOB TO SCAN",235);
-    else if(st==SCAN_FAILED)text(&FONT_MED,60,128,"SCAN FAILED: NO ADAPTER?  PRESS TO RETRY",235);
-    else { int o=snprintf(b,sizeof b,"%d MODULE%s",n,n==1?"":"S"); if(n>MS_N)o+=snprintf(b+o,sizeof b-o," (%d ONLY IN THE LOG)",n-MS_N);
-      snprintf(b+o,sizeof b-o,".  PRESS TO SCAN AGAIN"); text(&FONT_MED,60,128,b,235); } }
-  int fresh=ms_n<0; if(n<ms_n||(st==SCAN_BUSY&&ms_state!=SCAN_BUSY)){ rect(0,146,W,298,BG); ms_named=0; fresh=1; }   // a new scan: clear the cells
-  for(int i=0;i<n&&i<MS_N;i++){ const ScanHit*h=&c->scan[i]; int x=60+i%4*295, y=148+i/4*42, named=h->id[0]!=0;
-    if(!fresh&&i<ms_n&&named==(int)(ms_named>>i&1))continue;                      // drawn already, and nothing new
-    rect(x,y,275,37,PANEL); rect(x,y,8,37,h->code?AMB:GRN);
-    snprintf(b,sizeof b,"%03X %s",h->tx,ms_name(h)); text(&FONT_SML,x+20,y+27,b,235); int lw=text_w(&FONT_SML,b);
-    if(named){ char id[16]; const char*p=h->id; if(ms_group(p)>=0)p+=p[4]=='-'?5:4;   // a part number: from the group on ("67-560")
-      snprintf(id,sizeof id,"%s",p); int k=(int)strlen(id);
-      while(k>0&&text_w(&FONT_SML,id)>262-(20+lw)-8)id[--k]=0;                       // cut to fit beside the name
-      text_r(&FONT_SML,x+262,y+27,id,170); ms_named|=1ull<<i; }
-    else { snprintf(b,sizeof b,"%03X",h->rx); text_r(&FONT_SML,x+262,y+27,b,130); ms_named&=~(1ull<<i); } }
-  if(c->hu_sweep!=ms_hu){ int p=c->hu_sweep<0?0:c->hu_sweep>1000?1000:c->hu_sweep; ms_hu=c->hu_sweep;     // the driving sweep
-    rect(860,440,W-860,32,BG); if(p>=1000)snprintf(b,sizeof b,"HEAD UNIT SWEEP DONE"); else snprintf(b,sizeof b,"HEAD UNIT SWEEP %d.%d%%",p/10,p%10);
-    text_r(&FONT_SML,1220,462,b,p>=1000?235:170); }
-  ms_state=st; ms_at=c->scan_at; ms_n=n; header(c); }
-
 // ---------------------------------------------------------------- screen 12: acceleration timer
 // 0-30 and 0-60 mph, 60 ft, 1/8 and 1/4 mile from a standing start, from vehicle speed (01 0D, whole km/h) read as
 // often as the bus allows, every reading (Car.spd_*), not only the one a frame sees. Standing still for AC_ARM s arms
@@ -2626,7 +2573,7 @@ enum { APP, MENU, ACTION };
 typedef struct { const char*name; const char*label; const char*desc; int kind, parent, action, ic;
                  void(*enter)(void); int(*input)(int); void(*draw)(const Car*); int(*wants)(uint8_t*,uint8_t*);
                  void(*pv)(const Car*,int); int(*pw)(uint8_t*,uint8_t*); } App;
-enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_RADAR, A_DATA, A_MIRRORING, A_TESTS, A_DOOM, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_EJECT, A_MODULES };     // index into APPS[]
+enum { A_HOME, A_BOOST, A_FUEL, A_CAR, A_POWER, A_ACCEL, A_RADAR, A_DATA, A_MIRRORING, A_TESTS, A_DOOM, A_CARPLAY, A_KNOB, A_CODES, A_SETTINGS, A_EJECT };     // index into APPS[]
 static const App APPS[]={
   //  name            label       sentence in the pane (at most two lines)                    kind    in folder action       icon
   { "home",         "Home",     "",                                                           MENU,   -1,     0,           LI_NONE },
@@ -2638,14 +2585,13 @@ static const App APPS[]={
   { "radar",        "Radar",    "Radenso DS1 alerts and cameras.",                            APP,    A_HOME, 0,           LI_RADAR, radar_enter, radar_input, radar_draw, 0, pv_radar, 0 },
   { "engine data",  "Data",     "Every value the engine computer offers.",                    APP,    A_TESTS, 0,          LI_DATA, data_enter, data_input, data_draw, data_wants },
   { "mirroring",    "Mirror",   "Shows the phone's own screen. Parked only.",                 APP,    A_HOME, 0,           LI_MIRROR, mm_enter, mm_input, mm_draw },
-  { "tests",        "Tests",    "Knob test, engine data and a module scan.",                  MENU,   A_HOME, 0,           LI_TESTS },
+  { "tests",        "Tests",    "Knob test and engine data.",                  MENU,   A_HOME, 0,           LI_TESTS },
   { "doom",         "Doom",     "Steer with the wheel, fire with the brake. Parked only.",    APP,    A_HOME, 0,           LI_DOOM, doom_enter, doom_input, doom_draw, doom_wants },
   { "carplay",      "CarPlay",  "Back to the phone. Hold call decline to come back.",         ACTION, A_HOME, ACT_CARPLAY, LI_CARPLAY },
   { "commander",    "Knob",     "Shows what every knob and button sends.",                    APP,    A_TESTS, 0,          LI_KNOB, test_enter, test_input, test_draw },
   { "trouble codes","Codes",    "Read and clear trouble codes.",                              APP,    A_CAR,  0,           LI_NONE, codes_enter, codes_input, codes_draw, codes_wants },   // opened from CAR
   { "settings",     "Settings", "Switches for the dongle, kept on the stick.",                APP,    A_HOME, 0,           LI_SETTINGS, settings_enter, settings_input, settings_draw },
   { "eject",        "Eject",    "Makes the stick safe to pull. Shortcut: hold Back for 5 s.", APP,    A_HOME, 0,           LI_EJECT, eject_enter, eject_input, eject_draw, 0, pv_eject, 0 },
-  { "modules",      "Scan",     "Which modules answer on this car.",                          APP,    A_TESTS, 0,          LI_SCAN, modules_enter, modules_input, modules_draw },
 };
 #define NAPPS ((int)(sizeof APPS/sizeof*APPS))
 static int cur=A_BOOST, entered;

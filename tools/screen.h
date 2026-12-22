@@ -45,16 +45,10 @@ enum { X_OIL_LEVEL, X_OIL_TEMP, X_OIL_P, X_BATT_SOC, X_BATT_V, X_BATT_I, X_ODO, 
 typedef struct { uint16_t tx, did; const char *what; uint8_t mode; } XReq;
 extern XReq XREQ[X_COUNT];
 
-// TESTS > SCAN: one module that answered the scan. tx: the address asked, rx: the address the answer came from,
-// code: 0 it answered Tester Present, else the refusal code of its 7F answer (a module is there either way);
-// id: what it says it is (a Mazda part number such as "BCKA-67-5X0" where it gives one), "" until asked or if it would not say
-typedef struct { uint16_t tx, rx; uint8_t code; char id[16]; } ScanHit;
 // RADAR: one alert from the DS1: band as sent, upper case ("K", "KA", "X", a laser band ..), frequency in GHz as sent
 // ("24.1230"), strength (1-3 seen so far), loud 1 / 0 muted (by its auto mute, a button, or us)
 typedef struct { char band[8], freq[12]; int rssi, loud; } Ds1Alert;
 #define DS1_AN 4
-#define SCAN_MAX 48
-enum { SCAN_IDLE, SCAN_BUSY, SCAN_DONE, SCAN_FAILED, SCAN_NAMING, SCAN_PROBING };   // Car.scan_state; SCAN_NAMING: after the sweep, asking each module found who it is; SCAN_PROBING: reading the values of a few (scan_at: index in scan[] << 12 | step of 512)
 enum { T_COOLANT, T_OIL, T_TRANS, T_IAT2, T_COUNT };
 enum { STICK_IN_USE, STICK_WAIT, STICK_SAFE, STICK_BUSY, STICK_NONE };   // Car.stick: waiting for read-only; read-only (pull it); still writable after 10 s; no stick
 #define SPD_N 32                      /* speed readings kept: pid[0x0D] holds only the last, and speed arrives up to twice a frame */
@@ -88,8 +82,6 @@ typedef struct {
   double gps_t, gps_lat, gps_lon, gps_kn, gps_course;
   // the phone's song (iAP2 NowPlayingInfo through mitm, ASCII): np_seq counts changes, np_t when the last came, on Car.t's clock (<0 never)
   char np_title[64], np_artist[64]; int np_seq; double np_t;
-  int scan_state, scan_at, scan_n; ScanHit scan[SCAN_MAX];   // TESTS > SCAN (ACT_SCAN): SCAN_.., the address being asked (SCAN_NAMING: the index in scan[]), the modules found
-  int hu_sweep;                             // the head unit sweep that runs while driving (gauge.c hu_bg): per mille done, 1000 = finished
 } Car;
 enum { DS1_OFF, DS1_LOOKING, DS1_CONNECTED, DS1_FAILED };   // Car.ds1: radar off in settings; looking for the detector; linked; ds1test missing or quit
 enum { DS1M_NONE, DS1M_MUTE, DS1M_VOLUME };                  // Car.ds1_mute: not muted by us; muted with BTreqMUTE; volume turned to 0 until the alerts end
@@ -110,8 +102,7 @@ enum { ACT_NONE, ACT_CARPLAY,                          // ACT_CARPLAY: CarPlay b
        ACT_EJECT, ACT_EJECT_CANCEL,                    // EJECT: stop writing to the stick and make it read-only, whatever the engine does; and undo that
        ACT_RADAR_MUTE,                                 // RADAR: mute the alerts showing now (as the steering wheel's hang-up button does)
        ACT_RADAR_SET,                                  // RADAR's DETECTOR page: write one DS1 setting (screen_radar_setting says which)
-       ACT_RADAR_LOCK,                                 // RADAR: lock the alerts now out (the DS1's mute memory); screens.c has noted the place
-       ACT_SCAN };                                     // TESTS > SCAN: ask every 11-bit address 700-7FF which modules are there (Car.scan*)
+       ACT_RADAR_LOCK };                               // RADAR: lock the alerts now out (the DS1's mute memory); screens.c has noted the place
 int screen_action(void);
 void screen_mirror_refused(void);                      // ACT_MIRROR was not carried out: no AirPlay receiver is running
 void screen_radar_setting(int *num, int *val);         // after ACT_RADAR_SET: the DS1 setting number and its new value
